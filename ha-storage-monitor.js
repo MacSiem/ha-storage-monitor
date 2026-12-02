@@ -3093,10 +3093,17 @@ class HAStorageMonitor extends HTMLElement {
     // down and up. Rebind only when the actual history presentation changes.
     if (content._storageTrendHtml === html) return;
     const details = this._captureDetails(content);
+    const table = content.querySelector('.trend-data');
+    const tableScroll = table && {left: table.scrollLeft, top: table.scrollTop};
     content.innerHTML = html;
     content._storageTrendHtml = html;
     this._restoreDetails(content, details);
     this._attachTrendEvents();
+    const newTable = content.querySelector('.trend-data');
+    if (newTable && tableScroll) {
+      newTable.scrollLeft = tableScroll.left;
+      newTable.scrollTop = tableScroll.top;
+    }
     if (focus) {
       const previous = content.querySelector(focus.startsWith('[') ? focus : '.' + focus);
       const target = previous && !previous.disabled ? previous :
