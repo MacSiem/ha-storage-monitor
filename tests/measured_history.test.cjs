@@ -134,6 +134,18 @@ test('Chart/Data use identical actual records, bounded state steps, 50-row pages
   f.card._trendSelected=0;f.card._trendView='chart';f.card._paintTrend();f.card.shadowRoot.querySelector('.storage-history').dispatchEvent(new f.dom.window.KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));assert.equal(f.card._trendSelected,1);
  }finally{f.dom.window.close();}
 });
+test('history repaint preserves table scroll and focused row when measured data changes',()=>{
+ const f=setup();try{
+  const project=n=>f.card._trendProject({[ids[0]]:[state(n,time),state(2,time+1)],[ids[1]]:[state(100,time)]},scope);
+  f.card._trendResult=project(1);f.card._trendState='loaded';f.card._activeTab='trend';f.card._trendView='data';f.card._render();f.card._doUpdateContent();
+  const table=f.card.shadowRoot.querySelector('.trend-data'),row=f.card.shadowRoot.querySelector('[data-trend-row="0"]');
+  table.scrollLeft=120;table.scrollTop=25;row.focus();
+  f.card._paintTrend();assert.equal(f.card.shadowRoot.querySelector('.trend-data'),table);assert.equal(f.card.shadowRoot.activeElement,row);
+  f.card._trendResult=project(3);f.card._paintTrend();
+  const updated=f.card.shadowRoot.querySelector('.trend-data');assert.notEqual(updated,table);assert.equal(updated.scrollLeft,120);assert.equal(updated.scrollTop,25);
+  assert.equal(f.card.shadowRoot.activeElement.dataset.trendRow,'0');assert.match(updated.textContent,/3 GiB/);
+ }finally{f.dom.window.close();}
+});
 test('current category Data preserves measured zero, unavailable, units, partial coverage and source',()=>{
  const f=setup();try{const d={categories:[{name:'Backups',size:0,measured:true,partial:false},{name:'Add-ons',size:2,measured:true,partial:true},{name:'System & Other',size:0,measured:false}]};
   const html=f.card._renderCategoryData(d);assert.match(html,/0 B/);assert.match(html,/2097152 B/);assert.match(html,/partial/i);assert.match(html,/Not measured/);assert.match(html,/size_bytes/);assert.match(html,/disk_usage/);
