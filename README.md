@@ -18,8 +18,10 @@ has the Supervisor.** The card needs no configuration:
    space in GiB, hostname and OS version. The usage ring covers the Supervisor data filesystem. The
    category chart includes measured sizes only and does not claim to
    account for all used disk space.
-2. **Real sizes where the API provides them.** Backups get their actual size
-   from `size_bytes` in `supervisor/api` → `/backups`. The card reads `/addons` and up to 30 per-addon info responses; the current
+2. **Real sizes where the API provides them.** Backup inventory sizes come from the
+   main copy's `size_bytes` in `supervisor/api` → `/backups`; the overview
+   category sums only proven local-copy sizes and marks incomplete data partial.
+   The local backup folder is not assumed to be on the data filesystem. The card reads `/addons` and up to 30 per-addon info responses; the current
    Supervisor info schema does not provide add-on disk usage, so these sizes
    show `N/A`. If a compatible response supplies `disk_usage` in bytes, the
    card can display it without estimating.
@@ -217,8 +219,10 @@ After restart, **Storage Monitor** appears in the HA sidebar.
 - **Add-ons & Integrations** — every installed add-on with available measured
   size/status/version, and config entries with their setup source and status. Setup source
   does not identify Core versus HACS provenance; storage remains N/A.
-- **Backups** — each backup with measured `size_bytes` when available, date
-  and type from Supervisor.
+- **Backups** — each backup with the main copy's measured `size_bytes` when
+  available, date and type from Supervisor. The overview category covers only
+  known local copies, using per-location bytes or bytes from a confirmed local
+  main copy; remote and unknown copies are not treated as local usage.
 - **Resources and folders**: known paths with `N/A` because this card does not
   measure directories: `/config`, `/config/www`,
   `/config/custom_components`, `/config/.storage`, `/backup`, `/addons`,
@@ -246,7 +250,9 @@ it. The Supervisor views show this notice; Measured history remains available
 with configured Recorder sources.
 
 **Are the sizes exact?**
-Backup sizes come from `size_bytes` when available. Current Supervisor add-on
+Backup inventory sizes come from the main copy's `size_bytes` when available.
+The local category uses confirmed local-copy bytes and may be partial; it does not
+claim that the backup folder shares the Supervisor data filesystem. Current Supervisor add-on
 info does not expose disk usage; the card retains support for a compatible
 `disk_usage` byte value if supplied. Missing values show `N/A`, and incomplete totals
 are labelled partial. The recorder

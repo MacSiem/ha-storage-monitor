@@ -138,7 +138,7 @@ async function verifyMeasuredStorageOnly() {
       if (message.endpoint === '/addons') return { addons: [{ slug: 'sample', name: 'Sample', state: 'started' }] };
       if (message.endpoint === '/addons/sample/info') return { disk_usage: 50 * 1024 * 1024 };
       if (message.endpoint === '/backups') return { backups: [
-        { slug: 'measured', name: 'Measured', size_bytes: 100 * 1024 * 1024 },
+        { slug: 'measured', name: 'Measured', location: null, size_bytes: 100 * 1024 * 1024 },
         { slug: 'unmeasured', name: 'Unmeasured', size: 10 },
       ] };
       throw new Error(`unexpected ${message.type}`);
