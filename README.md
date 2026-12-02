@@ -181,7 +181,11 @@ separately.
 A cross marks a missing value outside the value axis; zero remains a measured
 zero. Capacity changes have a Δ marker. Grey intervals indicate unknown continuity.
 Recorder events are not connected or interpolated; a recorded state does not prove
-continuous measurement. The card makes no fill-date forecast. Recorder coverage and retention remain unknown:
+continuous measurement. Recorder sensor history itself does not produce a fill-date
+forecast. For an Integration filesystem, the card can separately show a qualified
+estimate based on local samples; the optional forecast sensor is not required for
+the card to show it. When the evidence is insufficient, the forecast is unknown.
+Recorder coverage and retention remain unknown:
 a successful read does not prove a complete 7- or 30-day history. Requests are
 split into daily intervals; client inspection stops at 12,000 records or 2,400
 events and labels the result partial. Data pages show 50 events at a time.
