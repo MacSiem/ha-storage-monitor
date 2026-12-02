@@ -1,5 +1,15 @@
 # Changelog — Storage Monitor
 
+## Unreleased — 5.3
+
+- Read current capacity from the explicitly selected, confirmed same-filesystem sensor pair, including on HA Core / Container. Show source, scope and timestamps; label calculated free space. Invalid pairs never fall back to another disk or inherit Supervisor categories. Existing administrator and context protections remain.
+- Add an Integration that samples selected filesystems visible to the Home Assistant process and retains local measurement history. The card can show a qualified fill estimate when sufficient comparable samples exist; otherwise it explains that the forecast is unknown. A separate forecast sensor and sidebar panel are optional.
+- Add Full, Compact and Tile card variants and an optional initial tab. Existing cards without a variant remain Full; Compact can be opened in Full view.
+- Guide the transition from the Dashboard resource to the Integration resource while preserving card configuration; the repair avoids overwriting an existing resource and supports retry and rollback.
+- Count only known local backup copies in the local backup total. Remote and unknown locations do not inflate it; the backup list still shows the measured main-copy size.
+- Remove arbitrary folder and integration size estimates and the double-counted “System & Other” residual. Show unmeasured values and partial backup or add-on totals explicitly; cleanup guidance remains advisory.
+- Preserve both horizontal and vertical history-table scroll positions and the focused row when updated measurements repaint the table. Repeated local times during a daylight-saving transition include their offsets.
+
 ## 4.2.1 (2026-11-26)
 
 - Inform administrators in Polish or English about the planned Dashboard catalog retirement after a transition period and its Integration successor. The notice can be dismissed; existing cards and settings remain.
@@ -90,7 +100,3 @@ All notable changes to **Storage Monitor** are documented here.
 ### Compatibility
 
 - Home Assistant ≥ 2024.1.0
-## Unreleased — storage truthfulness
-
-- Remove arbitrary folder and integration size estimates and the double-counted "System & Other" residual. The category chart now covers measured sizes only; unknown sizes display `N/A`.
-- Use only Supervisor `size_bytes` for backup bytes, label partial totals, and replace count-only backup deletion advice with a retention review prompt.
