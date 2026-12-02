@@ -3146,7 +3146,7 @@ class HAStorageMonitor extends HTMLElement {
 
   _categorySource(category) {
     if (category.sourceUnavailable) return this._label('Unavailable for the selected filesystem', 'Niedostępne dla wybranego filesystemu');
-    if (category.name === 'Backups' || category.name === this._categoryLabel('Backups')) return 'Supervisor /backups · size_bytes';
+    if (category.name === 'Backups' || category.name === this._categoryLabel('Backups')) return this._label('Supervisor /backups · size_bytes · local backup folder', 'Supervisor /backups · size_bytes · lokalny folder kopii');
     if (category.name === 'Add-ons' || category.name === this._categoryLabel('Add-ons')) return 'Supervisor /addons/<slug>/info · disk_usage';
     return this._label('No measured size source', 'Brak źródła zmierzonego rozmiaru');
   }
@@ -3394,22 +3394,45 @@ class HAStorageMonitor extends HTMLElement {
       });
 
       // size_bytes is the unambiguous byte measurement; size has varied units.
+      // The inventory size describes the main copy, which may be remote.
+      // Local category totals require an explicit location and local byte size.
+      const localBackupBytes = b => {
+        const isLocal = value => value === null || value === '.local';
+        const validLocation = value => value === null || (typeof value === 'string' && value.length > 0);
+        const hasMain = Object.hasOwn(b, 'location');
+        if (hasMain && !validLocation(b.location)) return null;
+        const hasLocations = Object.hasOwn(b, 'locations');
+        if (hasLocations && (!Array.isArray(b.locations) || !b.locations.length || !b.locations.every(validLocation))) return null;
+        const listedLocal = hasLocations && b.locations.some(isLocal);
+        if (hasLocations && hasMain && isLocal(b.location) && !listedLocal) return null;
+        const attrs = b.location_attributes;
+        const localAttrs = attrs && typeof attrs === 'object' && !Array.isArray(attrs) && Object.hasOwn(attrs, '.local') ? attrs['.local'] : undefined;
+        if (localAttrs !== undefined) {
+          if (hasLocations && !listedLocal) return null;
+          return Number.isSafeInteger(localAttrs?.size_bytes) && localAttrs.size_bytes >= 0 ? localAttrs.size_bytes : null;
+        }
+        if (hasLocations && !listedLocal) return 0;
+        // size_bytes refers to the main location. Older replies may omit locations.
+        if (hasMain && isLocal(b.location) && Number.isSafeInteger(b.size_bytes) && b.size_bytes >= 0) return b.size_bytes;
+        return null;
+      };
       const backupSizes = backups.map(b => {
         const measured = Number.isFinite(b.size_bytes) && b.size_bytes >= 0;
         const sizeMB = measured ? b.size_bytes / (1024 * 1024) : 0;
+        const localBytes = localBackupBytes(b);
         return {
           name: b.name || b.slug,
           slug: b.slug,
-          size: sizeMB, // in MB
+          size: sizeMB, // main-copy inventory, in MiB
           measured,
+          localSize: localBytes === null ? null : localBytes / (1024 * 1024),
           date: b.date,
           type: b.type,
           compressed: b.compressed
         };
       }).sort((a, b) => b.size - a.size);
 
-      // All size calculations use MB as the standard unit
-      const totalBackupsMB = backupSizes.reduce((s, b) => s + b.size, 0); // sum of backup sizes (all in MB)
+      const totalBackupsMB = backupSizes.reduce((s, b) => s + (b.localSize ?? 0), 0);
       const dbSizeMB = dbSize > 0 ? (dbSize / (1024 * 1024)) : 0; // from bytes to MB (if available)
       
       // Config entries expose their count and setup state, but not disk usage
@@ -3436,14 +3459,14 @@ class HAStorageMonitor extends HTMLElement {
       const complete = diskTotal > 0 && diskUsed != null && diskUsed <= diskTotal &&
         diskFree != null && diskFree <= diskTotal &&
         Boolean(osInfo?.version || osInfo?.data?.version) && addonsAvailable && backupsAvailable &&
-        integrationsAvailable && addonSizes.every(a => a.measured) && backupSizes.every(b => b.measured);
+        integrationsAvailable && addonSizes.every(a => a.measured) && backupSizes.every(b => b.measured && b.localSize !== null);
       this._storageResult = complete ? 'success' : hasData ? 'partial' : 'no_data';
       this._storageData = {
         source: 'supervisor', scope: hostname, unit: 'GiB', freeComputed: false,
         sourceEntityIds: [], diskTotal, diskUsed, diskFree,
         usedPercent: diskTotal > 0 && diskUsed != null ? Math.round((diskUsed / diskTotal) * 100) : null,
         categories: [
-          { name: 'Backups', size: totalBackupsMB, color: '#9c27b0', icon: '\u{1F4BE}', items: backupSizes, measured: backupsAvailable && (backupSizes.length === 0 || backupSizes.some(b => b.measured)), partial: backupsMalformed || backupSizes.some(b => !b.measured) },
+          { name: 'Backups', size: totalBackupsMB, color: '#9c27b0', icon: '\u{1F4BE}', items: backupSizes, measured: backupsAvailable && (backupSizes.length === 0 || backupSizes.some(b => b.localSize !== null)), partial: backupsMalformed || backupSizes.some(b => b.localSize === null) },
           { name: 'Database (Recorder)', size: 0, color: '#ff9800', icon: '\u{1F5C4}\uFE0F', measured: false },
           { name: 'Add-ons', size: totalAddonsMB, color: '#4caf50', icon: '\u{1F9E9}', items: addonSizes, measured: addonsAvailable && (addonSizes.length === 0 || addonSizes.some(a => a.measured)), partial: addonsMalformed || addonSizes.some(a => !a.measured) },
           { name: 'Integrations', size: 0, color: '#2196f3', icon: '\u{1F50C}', intCount: intCount, measured: false },
@@ -4546,7 +4569,7 @@ ${STORAGE_PRESENTATION_CSS}
       </div>
 
       ${usedPct >= 90 ? `<div class="note-box" role="status">${this._label('Low free space.', 'Mało wolnego miejsca.')}</div>` : ''}
-      <div class="note-box">${this._lang === 'pl' ? 'Widok pokazuje tylko zmierzone kategorie; nie sumuje się do całego dysku.' : 'This view shows measured categories only; it does not add up to total disk usage.'}</div>
+      <div class="note-box">${this._lang === 'pl' ? 'Widok pokazuje tylko zmierzone kategorie; nie sumuje się do całego dysku.' : 'This view shows measured categories only; it does not add up to total disk usage.'}${d.source === 'supervisor' ? ' ' + this._label('Backups category covers the local backup folder; inventory sizes describe the main copy.', 'Kategoria kopii obejmuje lokalny folder kopii; rozmiary na liście dotyczą kopii głównej.') : ''}</div>
       <div class="category-controls" ${hasCategoryComparison ? '' : 'hidden'} role="group" aria-label="${this._label('Category view', 'Widok kategorii')}">
         <button type="button" data-category-view="chart" aria-pressed="${this._categoryView === 'chart'}">${this._label('Chart', 'Wykres')}</button>
         <button type="button" data-category-view="data" aria-pressed="${this._categoryView === 'data'}">${this._label('Data', 'Dane')}</button>
@@ -4654,7 +4677,7 @@ ${STORAGE_PRESENTATION_CSS}
         <table class="entity-table">
           <thead><tr>
             <th>${this._label('Backup', 'Kopia zapasowa')}</th>
-            <th>${this._label('Size', 'Rozmiar')}</th>
+            <th>${this._label('Main copy size', 'Rozmiar kopii głównej')}</th>
             <th>${this._label('Date', 'Data')}</th>
             <th>${this._label('Type', 'Typ')}</th>
             <th>${this._label('Visualization', 'Wykres')}</th>

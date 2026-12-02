@@ -347,3 +347,30 @@ test('cleanup identifies the actual capacity source at ordinary and warning leve
   }
  }finally{dom.window.close();}
 });
+
+test('backup category counts only proven local copies while inventory retains remote sizes',async()=>{
+ const mib=2**20;
+ const cases=[
+  ['local attributes', [{name:'local',location:null,locations:[null],size_bytes:9*mib,location_attributes:{'.local':{size_bytes:3*mib}}}], 3,true,false],
+  ['mixed external main', [{name:'mixed',location:'network',locations:['network',null],size_bytes:9*mib,location_attributes:{'.local':{size_bytes:2*mib}}}], 2,true,false],
+  ['remote only', [{name:'remote',location:'network',locations:['network'],size_bytes:9*mib}], 0,true,false],
+  ['unknown locations', [{name:'unknown',size_bytes:9*mib}], 0,false,true],
+  ['known and unknown', [{name:'local',location:null,size_bytes:mib},{name:'unknown',size_bytes:9*mib}], 1,true,true],
+  ['local zero', [{name:'zero',location:null,locations:[null],location_attributes:{'.local':{size_bytes:0}}}], 0,true,false],
+  ['local size missing', [{name:'missing',location:null,locations:[null]}], 0,false,true],
+  ['legacy local bytes', [{name:'legacy',location:null,size_bytes:4*mib}], 4,true,false],
+  ['legacy float only', [{name:'legacy',location:null,size:4}], 0,false,true],
+  ['mixed no local size', [{name:'mixed',location:'network',locations:['network',null],size_bytes:9*mib}], 0,false,true],
+  ['contradictory location', [{name:'invalid',location:null,locations:['network'],size_bytes:mib}], 0,false,true],
+  ['invalid location', [{name:'invalid',location:7,locations:['network'],size_bytes:mib}], 0,false,true],
+  ['empty inventory', [], 0,true,false]
+ ];
+ for(const [name,backups,size,measured,partial] of cases){
+  const {dom,card}=fixture({'/backups':{backups}});try{
+   await card._loadStorageData();const d=card._storageData,c=d.categories.find(x=>x.name==='Backups');
+   assert.equal(c.size,size,name+' size');assert.equal(c.measured,measured,name+' measured');assert.equal(c.partial,partial,name+' partial');
+   assert.match(card._categorySource(c),/local/i,name+' scope');
+   if(name==='remote only')assert.equal(d.backups[0].size,9,name+' inventory retained');
+  }finally{dom.window.close();}
+ }
+});
