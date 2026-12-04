@@ -21,8 +21,10 @@ has the Supervisor.** The card needs no configuration:
 2. **Real sizes where the API provides them.** Backups get their actual size
    from `size_bytes` in `supervisor/api` → `/backups`. Add-ons get their actual size from
    `supervisor/api` → `/addons` plus a per-addon `/addons/{slug}/info` call
-   (first 30 installed add-ons). Where a real size isn't available, the card
-   shows `N/A` rather than inventing a value.
+   (first 30 installed add-ons). The automatic refresh reads the add-on list
+   every time but reuses each add-on's details for up to 15 minutes (until its
+   version changes); the ⟳ Refresh button reads all details again. Where a real
+   size isn't available, the card shows `N/A` rather than inventing a value.
 3. **Clear unavailable and estimated values.** The recorder database size is
    not exposed by the `recorder/info` WebSocket call in current Home
    Assistant, so the card shows `N/A` instead of inventing a value. The
@@ -131,7 +133,10 @@ The result remains visible after refreshing. **Success** means the supported
 sources were read; unsupported size measurements remain `N/A`. **Partial** means
 some requested data is missing or malformed. **No data** means no measurements
 were returned or Supervisor is unavailable. **Error** reports a failed read without
-showing private server details. **Not checked** is shown while a read is pending.
+showing private server details. **Not checked** is shown while the first read or a
+manual refresh is pending; the previously loaded values stay on screen meanwhile.
+The automatic refresh keeps the current view and result, shows progress only on
+the ⟳ Refresh button and updates the content only when the values changed.
 After a connection or account change, refresh explicitly to obtain a current
 result. Cleanup suggestions are advisory and never delete backups or files.
 
@@ -143,12 +148,62 @@ panel_custom:
     sidebar_title: Storage Monitor
     sidebar_icon: mdi:harddisk
     url_path: ha-storage-monitor
-    js_url: /local/community/ha-storage-monitor/ha-storage-monitor.js
+    js_url: /hacsfiles/ha-storage-monitor/ha-storage-monitor.js
     embed_iframe: false
     config: {}
 ```
 
-After restart, **Storage Monitor** appears in the HA sidebar.
+After restart, **Storage Monitor** appears in the HA sidebar. The `js_url` is the
+same HACS path as the dashboard resource above; if you copied the file manually
+to `/config/www/`, use `/local/ha-storage-monitor.js` instead.
+
+## Automations
+
+The card is a display only: it creates no entities, services or events, so
+automations cannot use its values. Use the disk sensors Home Assistant already
+provides instead:
+
+- **Home Assistant Supervisor** integration (HA OS / Supervised): the *Home
+  Assistant Host* device has *Disk free*, *Disk used* and *Disk total* sensors.
+  They can be disabled by default; enable them under **Settings → Devices &
+  services → Home Assistant Supervisor**.
+- **System Monitor** integration: *Disk usage* (%), *Disk free* and *Disk use*
+  sensors for a chosen mount point, for example `/`.
+
+The entity IDs below are examples; copy the real ones from **Settings →
+Entities**, because they depend on your language and installation.
+
+```yaml
+# configuration.yaml: used space in percent from the Supervisor host sensors
+template:
+  - sensor:
+      - name: Host disk used percent
+        unit_of_measurement: "%"
+        state_class: measurement
+        availability: >
+          {{ has_value('sensor.home_assistant_host_disk_used')
+             and states('sensor.home_assistant_host_disk_total') | float(0) > 0 }}
+        state: >
+          {{ (states('sensor.home_assistant_host_disk_used') | float
+              / states('sensor.home_assistant_host_disk_total') | float * 100) | round(1) }}
+```
+
+```yaml
+# Automation: notify when the System Monitor disk usage stays above 90 %
+alias: Disk almost full
+triggers:
+  - trigger: numeric_state
+    entity_id: sensor.system_monitor_disk_usage
+    above: 90
+    for: "00:15:00"
+actions:
+  - action: persistent_notification.create
+    data:
+      title: Disk almost full
+      message: >
+        Disk usage is {{ states('sensor.system_monitor_disk_usage') }} %.
+        Open Storage Monitor to review backups and add-ons.
+```
 
 ## Features
 

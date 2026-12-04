@@ -1,4 +1,4 @@
-/* HA Tools split — ha-storage-monitor v4.2.1 (2026-11-26) — single-tool standalone repo */
+/* HA Tools split — ha-storage-monitor v4.2.2 (Unreleased) — single-tool standalone repo */
 (function() {
 'use strict';
 
@@ -8,8 +8,9 @@ const haToolsPersistence = { _cache: {}, _hass: null, setHass(h) { this._hass = 
 const _esc = ((s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]));
 
 /**
- * HA Storage Monitor - WinDirStat-like storage visualization for Home Assistant
- * Shows disk usage with treemap visualization, directory breakdown, and cleanup suggestions
+ * HA Storage Monitor - storage overview for Home Assistant
+ * Shows host disk usage, Supervisor backup and add-on sizes, Recorder database and
+ * integration overview, optional recorded storage history and cleanup review prompts.
  */
 /* ===== HA Tools split — inline shared infrastructure ===== */
 // Bento Design System CSS (inline copy — keeps tool standalone)
@@ -303,6 +304,11 @@ const HA_STORAGE_MONITOR_BENTO_CSS = `
   border-color: var(--bento-primary); transform: translateY(-1px);
   box-shadow: var(--bento-shadow-sm);
 }
+/* Background refresh indicator: rotation only, so no layout shift. */
+.refresh-btn .refresh-icon { display: inline-block; }
+.refresh-btn.is-refreshing { cursor: progress; }
+.refresh-btn.is-refreshing .refresh-icon { animation: bentoSpin 1s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .refresh-btn.is-refreshing .refresh-icon { opacity: 0.5; } }
 .toggle-btn, .action-btn {
   background: var(--bento-grad-primary); border: none;
   border-radius: var(--bento-radius-xs); padding: 8px 16px;
@@ -430,10 +436,6 @@ pre {
 .error-entry { background: var(--bento-error-light); border-color: var(--bento-error-border); }
 .warn-entry  { background: var(--bento-warning-light); border-color: var(--bento-warning-border); }
 .log-time { color: var(--bento-text-muted); font-feature-settings: "tnum" 1; flex-shrink: 0; font-family: "JetBrains Mono", monospace; }
-.log-domain {
-  font-weight: 700; flex-shrink: 1; min-width: 0; max-width: 100%;
-  overflow: hidden; text-overflow: ellipsis; word-break: break-all;
-}
 .error-domain { color: var(--bento-error); }
 .warn-domain  { color: var(--bento-warning); }
 .log-msg {
@@ -476,8 +478,10 @@ pre {
 .stats-grid > *:nth-child(5)  { animation-delay: 0.18s; }
 .stats-grid > *:nth-child(6)  { animation-delay: 0.22s; }
 
-/* ── Mobile — 768 px ─────────────────────────── */
-@media (max-width: 768px) {
+/* ── Narrow card — 768 px ────────────────────── */
+/* Container queries follow the card width: a narrow card in Sections on a wide
+   screen gets the compact tab strip and grids too. */
+@container (max-width: 768px) {
   .content { padding: 16px; }
   .header { padding: 16px 16px 0; }
   .tabs { gap: 2px !important; padding: 3px !important; }
@@ -489,7 +493,6 @@ pre {
   .stat-label, .stat-lbl, .kpi-lbl, .metric-lbl { font-size: 10px; }
   .send-grid, .schedule-grid { grid-template-columns: 1fr; }
   .log-entry { flex-wrap: wrap; gap: 2px 6px; padding: 8px 10px; }
-  .log-domain { max-width: 60%; font-size: 11.5px; }
   .log-msg { flex-basis: 100%; max-width: 100%; font-size: 11.5px; }
   pre { padding: 12px; font-size: 11.5px; }
   h2 { font-size: 18px; }
@@ -497,7 +500,7 @@ pre {
   table { font-size: 12.5px; }
   th, td { padding: 10px 12px; }
 }
-@media (max-width: 480px) {
+@container (max-width: 480px) {
   .tabs { gap: 1px !important; padding: 2px !important; }
   .tab, .tab-button, .tab-btn { padding: 5px 10px !important; font-size: 11px !important; }
   .overview-grid, .stats-grid, .summary-grid { grid-template-columns: 1fr 1fr; }
@@ -579,11 +582,15 @@ const STORAGE_HISTORY_CSS = `
 .category-data { display:grid; gap:8px; }.category-data-row { display:grid; gap:5px; padding:12px; border:1px solid var(--divider-color,#ddd); border-radius:8px; overflow-wrap:anywhere; font-size:13px; }
 .category-data-row small { color:var(--secondary-text-color,#555); }
 @container (max-width:500px) { .trend-data button { grid-template-columns:1fr; } }
-@media (max-width:500px) { .trend-data button { grid-template-columns:1fr; } }
 :host { container-type:inline-size; }
 `;
 
 const FAMILY_NAV='.tabs',FAMILY_ATTR='data-tab',FAMILY_ACTIVE='active';
+// Add-on details (disk usage) change slowly; the list is still read on every refresh.
+const STORAGE_ADDON_INFO_TTL_MS = 15 * 60 * 1000;
+const STORAGE_EDITOR_INPUT_DEBOUNCE_MS = 400;
+// Card content elements whose scroll position, open state or focus survive a repaint.
+const STORAGE_CONTENT_STATE_SELECTOR = '.table-container, .category-data, pre, details, summary, button, select, input, textarea, a[href], [tabindex]';
 
 // Adapted from Config/YAML family15: options come only from current native buttons.
 // Observe the actual navigation parent's content box, not the global viewport.
@@ -734,9 +741,16 @@ class HAStorageMonitor extends HTMLElement {
     if (!str) return str;
     try { return decodeURIComponent(escape(str)); } catch(e) { return str; }
   }
-  set hass(hass) {
+  // Theme luminance reads computed CSS. Only a new HA themes object or selected
+  // theme (or a first connection, see connectedCallback) can change it; ordinary
+  // state pushes reuse the same references and must not force style reads.
+  _applyTheme(hass) {
+    this._themeApplied = this.isConnected;
+    this._themeSource = hass?.themes;
+    this._themeSelected = hass?.selectedTheme;
     try {
-      var _bg = (getComputedStyle(this).getPropertyValue('--card-background-color') || getComputedStyle(this).getPropertyValue('--primary-background-color') || '').trim();
+      const style = this.isConnected ? getComputedStyle(this) : null;
+      var _bg = style ? (style.getPropertyValue('--card-background-color') || style.getPropertyValue('--primary-background-color') || '').trim() : '';
       var _d = false;
       if (_bg) {
         var _h, _r, _g, _b, _m;
@@ -746,6 +760,10 @@ class HAStorageMonitor extends HTMLElement {
       } else if (hass && hass.themes) { _d = !!hass.themes.darkMode; }
       this.classList.toggle('bento-dark', _d);
     } catch (e) {}
+  }
+
+  set hass(hass) {
+    if (!this._themeApplied || this._themeSource !== hass?.themes || this._themeSelected !== hass?.selectedTheme) this._applyTheme(hass);
     const previousLanguage = this._lang;
     const admin = hass?.user?.is_admin === true && hass.user.is_active !== false;
     const userId = hass?.user?.id;
@@ -759,6 +777,7 @@ class HAStorageMonitor extends HTMLElement {
     if (this._detached) return;
     if (authorityChanged || storageContextChanged || !admin) {
       this._storageEpoch = (this._storageEpoch || 0) + 1;
+      this._addonInfoCache = null;
       this._storageData = admin ? null : { permissionDenied: true };
       this._storageResult = 'not_checked';
       this._loading = admin && this._storageOnline();
@@ -789,9 +808,11 @@ class HAStorageMonitor extends HTMLElement {
       this._doUpdateContent();
     }
     // Storage data doesn't change often - only re-fetch every 2 minutes
+    // Background refreshes keep the current view (stale-while-revalidate) and
+    // reuse recent add-on details; the explicit Refresh button reads everything.
     if (now - (this._lastDataFetch || 0) > 120000) {
       this._lastDataFetch = now;
-      this._loadStorageData();
+      this._loadStorageData({ background: true });
     }
     // Throttle render to 30s — storage info is static
     if (now - (this._lastRenderTime || 0) < 30000) {
@@ -1236,7 +1257,14 @@ class HAStorageMonitor extends HTMLElement {
     const focus = active?.dataset?.trendRow !== undefined ? `[data-trend-row="${active.dataset.trendRow}"]` :
       active?.dataset?.trendView ? `[data-trend-view="${active.dataset.trendView}"]` :
       active?.classList ? ['trend-load','trend-range','trend-prev-record','trend-next-record','trend-prev-page','trend-next-page'].find(name => active.classList.contains(name)) : null;
-    content.innerHTML = this._renderStorageHistory();
+    const html = this._renderStorageHistory();
+    const painted = this._contentPaint;
+    // A storage refresh does not change recorded history; keep the open
+    // selector, scroll position and chart untouched when nothing changed.
+    if (painted?.mode === 'trend' && painted.content === content && painted.html === html &&
+      content.firstChild && painted.first === content.firstChild) return;
+    content.innerHTML = html;
+    this._contentPaint = { mode: 'trend', content, html, first: content.firstChild };
     this._attachTrendEvents();
     if (focus) {
       const previous = content.querySelector(focus.startsWith('[') ? focus : '.' + focus);
@@ -1324,6 +1352,7 @@ class HAStorageMonitor extends HTMLElement {
 
   _invalidateStorageRead() {
     this._storageEpoch = (this._storageEpoch || 0) + 1;
+    this._addonInfoCache = null;
     this._storageData = null;
     this._storageResult = 'not_checked';
     this._loading = false;
@@ -1333,12 +1362,39 @@ class HAStorageMonitor extends HTMLElement {
 
   _storageResultHtml() {
     const ui = createUiV3({ language: this._lang });
-    const message = this._loading ? this._t.loading : !this._storageOnline() ?
+    const pending = this._loading || (this._storageResult === 'not_checked' && this._storageRefreshBusy());
+    const message = pending ? this._t.loading : !this._storageOnline() ?
       this._label('Connection unavailable. Reconnect, then refresh.', 'Połączenie niedostępne. Połącz ponownie, potem odśwież.') : '';
     return `<p role="status" aria-live="polite" data-storage-result="${this._storageResult || 'not_checked'}">${ui.statusHtml(this._storageResult)} ${_esc(message)}</p>`;
   }
 
-  async _loadStorageData() {
+  _storageRefreshBusy() {
+    return this._storageRefreshEpoch != null && this._storageRefreshEpoch === this._storageEpoch && !this._detached;
+  }
+
+  // Progress for a read that keeps the current view: only the Refresh button
+  // changes (icon rotation, aria-busy), so nothing in the card moves.
+  _syncRefreshIndicator() {
+    const button = this.shadowRoot?.getElementById?.('refreshBtn');
+    if (!button?.classList) return;
+    const busy = this._storageRefreshBusy();
+    button.classList.toggle('is-refreshing', busy);
+    if (busy) button.setAttribute('aria-busy', 'true'); else button.removeAttribute('aria-busy');
+  }
+
+  async _loadStorageData(options = {}) {
+    // The read starts synchronously, so its epoch is current right after the call.
+    const pending = this._readStorageData(options);
+    const epoch = this._storageEpoch;
+    this._storageRefreshEpoch = epoch;
+    this._syncRefreshIndicator();
+    try { await pending; } finally {
+      if (this._storageRefreshEpoch === epoch) this._storageRefreshEpoch = null;
+      this._syncRefreshIndicator();
+    }
+  }
+
+  async _readStorageData({ background = false } = {}) {
     if (this._detached) return;
     if (this._hass?.user?.is_admin !== true || this._hass.user.is_active === false) {
       this._storageResult = 'not_checked';
@@ -1363,9 +1419,16 @@ class HAStorageMonitor extends HTMLElement {
       if (!current()) throw new Error('Storage request no longer belongs to current administrator');
       return result;
     };
-    this._loading = true;
-    this._storageResult = 'not_checked';
-    this._updateContent();
+    // Spinner only before the first view exists; afterwards the previous view
+    // stays visible. An explicit refresh re-reads every add-on and reports
+    // Not checked until it finishes; a background refresh keeps the last result.
+    const keepView = this._storageData != null;
+    if (!background) this._addonInfoCache = null;
+    this._loading = !keepView;
+    if (!background || !keepView) {
+      this._storageResult = 'not_checked';
+      this._updateContent();
+    }
 
     try {
       // Get host info for disk usage (requires Supervisor - HA OS / Supervised)
@@ -1393,12 +1456,24 @@ class HAStorageMonitor extends HTMLElement {
         addons = listedAddons.filter(a => a && typeof a === 'object' && !Array.isArray(a) && typeof a.slug === 'string' && a.slug.length > 0);
         addonsMalformed = addons.length !== listedAddons.length;
         addonsAvailable = !addonsMalformed;
-        // J3: Try to get detailed info for each addon (includes disk usage when available)
+        // J3: Try to get detailed info for each addon (includes disk usage when available).
+        // Details are cached per add-on version for STORAGE_ADDON_INFO_TTL_MS so the
+        // periodic refresh asks Supervisor only for the list; Refresh clears the cache.
+        const cache = this._addonInfoCache || (this._addonInfoCache = new Map());
+        const detailTargets = addons.filter(a => a.slug && a.state && a.state !== 'unknown').slice(0, 30);
+        const listedSlugs = new Set(detailTargets.map(a => a.slug));
+        for (const slug of cache.keys()) if (!listedSlugs.has(slug)) cache.delete(slug);
         const addonDetails = await Promise.allSettled(
-          addons.filter(a => a.slug && a.state && a.state !== 'unknown').slice(0, 30).map(a =>
-            callWS({ type: 'supervisor/api', endpoint: '/addons/' + a.slug + '/info', method: 'get' })
-              .then(info => ({ slug: a.slug, ...(info?.data || info || {}) }))
-          )
+          detailTargets.map(a => {
+            const cached = cache.get(a.slug);
+            if (cached && cached.version === a.version && Date.now() - cached.at < STORAGE_ADDON_INFO_TTL_MS) return Promise.resolve(cached.detail);
+            return callWS({ type: 'supervisor/api', endpoint: '/addons/' + a.slug + '/info', method: 'get' })
+              .then(info => {
+                const detail = { slug: a.slug, ...(info?.data || info || {}) };
+                if (this._addonInfoCache === cache) cache.set(a.slug, { detail, version: a.version, at: Date.now() });
+                return detail;
+              });
+          })
         );
         const detailMap = {};
         addonDetails.forEach(r => {
@@ -1602,7 +1677,7 @@ ${STORAGE_HISTORY_CSS}
 :host(.bento-dark) .donate-section { background: linear-gradient(135deg, rgba(129,140,248,0.10), rgba(244,114,182,0.10)); border-color: rgba(129,140,248,0.25); }
 :host(.bento-dark) .donate-section h3 { background: linear-gradient(135deg, #a5b4fc, #f9a8d4); -webkit-background-clip: text; background-clip: text; color: transparent; }
 :host(.bento-dark) .donate-section p { color: #d6d3d1; }
-@media (max-width: 600px) {  .donate-section { flex-direction: column; text-align: center; padding: 18px; }  .donate-buttons { justify-content: center; width: 100%; } }
+@container (max-width: 600px) {  .donate-section { flex-direction: column; text-align: center; padding: 18px; }  .donate-buttons { justify-content: center; width: 100%; } }
 
 /* Prereq banner — premium */
 .prereq-banner {  display: flex; align-items: flex-start; gap: 14px; padding: 16px 20px;  border-radius: var(--bento-radius-sm, 12px); margin: 0 0 16px;  font-size: 13px; line-height: 1.55; border: 1px solid;  font-family: 'Inter', sans-serif; letter-spacing: -0.005em;  position: relative; overflow: hidden;}
@@ -1620,7 +1695,7 @@ ${STORAGE_HISTORY_CSS}
 :host(.bento-dark) .prereq-banner.prereq-error { background: rgba(248,113,113,0.10); border-color: rgba(248,113,113,0.30); color: #fca5a5; }
 :host(.bento-dark) .prereq-banner.prereq-info { background: rgba(129,140,248,0.10); border-color: rgba(129,140,248,0.30); color: #c7d2fe; }
 :host(.bento-dark) .prereq-banner code { background: rgba(255,255,255,0.06); border-color: rgba(255,255,255,0.10); }
-@media (max-width: 600px) {  .prereq-banner { flex-direction: column; align-items: stretch; padding-left: 20px; }  .prereq-banner .prereq-cta { align-self: flex-start; } }
+@container (max-width: 600px) {  .prereq-banner { flex-direction: column; align-items: stretch; padding-left: 20px; }  .prereq-banner .prereq-cta { align-self: flex-start; } }
 
 /* First-run intro banner — premium */
 .intro-banner {  position: relative; padding: 18px 52px 18px 22px; margin: 0 0 18px;  background: linear-gradient(135deg, rgba(99,102,241,0.08), rgba(236,72,153,0.06));  border: 1px solid rgba(99,102,241,0.20);  border-radius: var(--bento-radius-sm, 12px);  font-size: 13px; line-height: 1.55; overflow: hidden;  font-family: 'Inter', sans-serif; letter-spacing: -0.005em;  animation: bentoSlideIn 0.4s cubic-bezier(0.4, 0, 0.2, 1);}
@@ -2125,7 +2200,7 @@ canvas, .canvas-container canvas { width: 100%; height: 200px; border: 1px solid
 ::-webkit-scrollbar-thumb { background: var(--bento-border); border-radius: 3px; }
 ::-webkit-scrollbar-thumb:hover { background: var(--bento-text-secondary); }
 
-@media (max-width: 768px) {
+@container (max-width: 768px) {
   .card, .card-container, .reports-card, .export-card { padding: 16px; }
   .stats, .stats-grid, .summary-grid { grid-template-columns: repeat(2, 1fr); }
   .panels { flex-direction: column; }
@@ -2194,8 +2269,8 @@ canvas, .canvas-container canvas { width: 100%; height: 200px; border: 1px solid
   }
 /* === DARK MODE ADDED - old comment below === */
 
-        /* === MOBILE FIX === */
-        @media (max-width: 768px) {
+        /* === NARROW CARD (container width, not viewport) === */
+        @container (max-width: 768px) {
           .tabs { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; gap: 2px; }
           .tab, .tab-btn, .tab-button { padding: 6px 10px; font-size: 12px; white-space: nowrap; }
           .card, .card-container { padding: 14px; }
@@ -2211,7 +2286,7 @@ canvas, .canvas-container canvas { width: 100%; height: 200px; border: 1px solid
           .gauge-ring svg { width: 100px; height: 100px; }
           .gi-row { font-size: 12px; }
         }
-        @media (max-width: 480px) {
+        @container (max-width: 480px) {
           .tabs { gap: 1px; }
           .tab, .tab-btn, .tab-button { padding: 5px 6px; font-size: 10px; }
           .stats, .stats-grid, .summary-grid, .stat-cards, .kpi-grid, .metrics-grid { grid-template-columns: 1fr 1fr; }
@@ -2228,7 +2303,7 @@ ${_FAMILY_CONTROL_CSS}
         <div class="card">
           <div class="card-header">
             <h2>${_esc(this._config.title || this._t.title)}</h2>
-            <button class="refresh-btn" id="refreshBtn" aria-label="${this._label('Refresh storage data', 'Odśwież dane dysku')}">\u{1F504} ${this._t.refresh}</button>
+            <button class="refresh-btn" id="refreshBtn" aria-label="${this._label('Refresh storage data', 'Odśwież dane dysku')}"><span class="refresh-icon" aria-hidden="true">\u{1F504}</span> ${this._t.refresh}</button>
           </div>
           ${this._hass?.user?.is_admin === true && this._hass.user.is_active !== false && !this._migrationNoticeDismissed && !storageMonitorMigrationDismissed() ? `<div class="migration-notice" role="status" style="padding:12px 16px;margin:8px;border-radius:8px;background:var(--secondary-background-color,#eee);color:var(--primary-text-color,#222)"><span>${this._label('After a transition period, the current Storage Monitor Dashboard listing will be removed from the catalog. Its successor will be an Integration. Update this Dashboard card in HACS as usual; the card and its settings remain. The date and migration instructions will be announced later.', 'Po okresie przejściowym obecny wpis Storage Monitor Dashboard zostanie wycofany z katalogu. Jego następcą będzie Integracja. Aktualizuj tę kartę Dashboard w HACS jak zwykle; karta i jej ustawienia pozostają. Termin i instrukcję migracji podamy później.')}</span> <a href="https://github.com/MacSiem/ha-storage-monitor#installation" target="_blank" rel="noopener noreferrer">${this._label('More information', 'Więcej informacji')}</a> <button type="button" class="migration-dismiss" aria-label="${this._label('Dismiss migration notice', 'Ukryj informację o migracji')}" style="min-width:44px;min-height:44px;border:0;background:transparent;color:inherit;cursor:pointer">×</button></div>` : ''}
           <div class="tabs" role="tablist">
@@ -2248,12 +2323,15 @@ ${_FAMILY_CONTROL_CSS}
     `;
     if (this._lastHtml === html) {
       this._syncTabSelection();
+      this._syncRefreshIndicator();
       _bindFamilyNavigation(this);
       return;
     }
     this._lastHtml = html;
     this.shadowRoot.innerHTML = html;
+    this._contentPaint = null;
     this._syncTabSelection();
+    this._syncRefreshIndicator();
     this.shadowRoot.querySelector('.migration-dismiss')?.addEventListener('click', () => {
       this._migrationNoticeDismissed = true;
       try { localStorage.setItem(STORAGE_MONITOR_MIGRATION_KEY, '1'); } catch (_) {}
@@ -2311,45 +2389,117 @@ ${_FAMILY_CONTROL_CSS}
   }
 
   _doUpdateContent() {
+    this._syncRefreshIndicator();
     const content = this.shadowRoot.getElementById('content');
     if (!content) return;
     if (this._activeTab === 'trend') { this._paintTrend(); return; }
 
     if (this._loading) {
-      content.innerHTML = `${this._storageResultHtml()}<div class="loading"><div class="spinner"></div>${this._t.loading}</div>`;
+      this._paintContent(content, `${this._storageResultHtml()}<div class="loading"><div class="spinner"></div>${this._t.loading}</div>`);
       return;
     }
 
     if (this._storageData?.permissionDenied || this._storageData?.noSupervisor) {
       const denied = this._storageData.permissionDenied;
-      content.innerHTML = `${this._storageResultHtml()}<div style="text-align:center;padding:48px 24px;color:var(--bento-text-secondary,#64748B)">
+      this._paintContent(content, `${this._storageResultHtml()}<div style="text-align:center;padding:48px 24px;color:var(--bento-text-secondary,#64748B)">
         <div style="font-size:48px;margin-bottom:16px">\u{1F4E6}</div>
         <div style="font-size:18px;font-weight:600;color:var(--bento-text,#1E293B);margin-bottom:8px">${denied ? this._t.supervisorAccessRequired : this._t.requiresSupervisor}</div>
         <div style="max-width:400px;margin:0 auto;line-height:1.5">${denied ? this._t.supervisorAccessRequiredDesc : this._t.requiresSupervisorDesc}</div>
-      </div>`;
+      </div>`);
       return;
     }
     if (!this._storageData || this._storageData.error) {
       const message = this._storageData?.error ? this._label('Supervisor data unavailable. Use Refresh to retry.', 'Dane Supervisor niedostępne. Użyj Odśwież, aby ponowić.') : this._t.noDataAvailable;
-      content.innerHTML = `${this._storageResultHtml()}<div class="error">${_esc(message)}</div>`;
+      this._paintContent(content, `${this._storageResultHtml()}<div class="error">${_esc(message)}</div>`);
       return;
     }
 
     const d = this._storageData;
-    if (this._activeTab === 'overview') content.innerHTML = this._renderOverview(d);
-    else if (this._activeTab === 'addons') content.innerHTML = this._renderAddonsAndIntegrations(d);
-    else if (this._activeTab === 'backups') content.innerHTML = this._renderBackups(d);
-    else if (this._activeTab === 'files') content.innerHTML = this._renderFiles(d);
-    else if (this._activeTab === 'top') content.innerHTML = this._renderTopConsumers(d);
-    else if (this._activeTab === 'cleanup') content.innerHTML = this._renderCleanup(d);
+    let body = '';
+    if (this._activeTab === 'overview') body = this._renderOverview(d);
+    else if (this._activeTab === 'addons') body = this._renderAddonsAndIntegrations(d);
+    else if (this._activeTab === 'backups') body = this._renderBackups(d);
+    else if (this._activeTab === 'files') body = this._renderFiles(d);
+    else if (this._activeTab === 'top') body = this._renderTopConsumers(d);
+    else if (this._activeTab === 'cleanup') body = this._renderCleanup(d);
+    const note = Number.isFinite(d.measuredAt) ? `<div class="note-box">${this._label('Source: Home Assistant / Supervisor. Last successful read:', 'Źródło: Home Assistant / Supervisor. Ostatni udany odczyt:')} ${_esc(new Date(d.measuredAt).toLocaleString(this._t.locale))}</div>` : '';
+    this._paintStorageView(content, { status: this._storageResultHtml(), body, note });
+  }
 
-    content.insertAdjacentHTML('afterbegin', this._storageResultHtml());
-    if (Number.isFinite(d.measuredAt)) content.insertAdjacentHTML('beforeend', `<div class="note-box">${this._label('Source: Home Assistant / Supervisor. Last successful read:', 'Źródło: Home Assistant / Supervisor. Ostatni udany odczyt:')} ${_esc(new Date(d.measuredAt).toLocaleString(this._t.locale))}</div>`);
+  // Stale-while-revalidate painting: unchanged markup is never rewritten, so a
+  // periodic refresh with the same result leaves scroll, focus and open
+  // <details> untouched. Changed parts are replaced and that UI state is
+  // restored synchronously.
+  _paintContent(content, html) {
+    const painted = this._contentPaint;
+    if (painted?.mode === 'state' && painted.content === content && painted.html === html &&
+      (content.firstChild ? painted.first === content.firstChild : !html)) return;
+    if (painted?.mode === 'state' && painted.content === content) this._replaceContentHtml(content, html);
+    else content.innerHTML = html;
+    this._contentPaint = { mode: 'state', content, html, first: content.firstChild };
+  }
 
-    this._attachContentEvents();
-    this.shadowRoot.querySelectorAll('[data-category-view]').forEach(button => button.addEventListener('click', () => {
+  _paintStorageView(content, parts) {
+    const names = ['status', 'body', 'note'];
+    let painted = this._contentPaint;
+    if (!(painted?.mode === 'storage' && painted.content === content && painted.tab === this._activeTab &&
+      names.every(name => painted.nodes[name]?.parentNode === content))) {
+      content.innerHTML = names.map(name => `<div data-storage-part="${name}"></div>`).join('');
+      painted = this._contentPaint = { mode: 'storage', content, tab: this._activeTab, html: {}, nodes: {} };
+      for (const name of names) painted.nodes[name] = content.querySelector(`[data-storage-part="${name}"]`);
+      for (const name of names) { painted.html[name] = parts[name]; painted.nodes[name].innerHTML = parts[name]; }
+      this._bindStorageBody(painted.nodes.body);
+      return;
+    }
+    for (const name of names) {
+      if (painted.html[name] === parts[name]) continue;
+      painted.html[name] = parts[name];
+      if (name === 'body') {
+        this._replaceContentHtml(painted.nodes.body, parts.body);
+        this._bindStorageBody(painted.nodes.body);
+      } else painted.nodes[name].innerHTML = parts[name];
+    }
+  }
+
+  _bindStorageBody(body) {
+    this._attachContentEvents(body);
+    body.querySelectorAll('[data-category-view]').forEach(button => button.addEventListener('click', () => {
       this._categoryView = button.dataset.categoryView === 'data' ? 'data' : 'chart'; this._doUpdateContent();
     }));
+  }
+
+  _replaceContentHtml(root, html) {
+    const state = this._captureContentState(root);
+    root.innerHTML = html;
+    this._restoreContentState(root, state);
+  }
+
+  _captureContentState(root) {
+    const all = Array.from(root.querySelectorAll(STORAGE_CONTENT_STATE_SELECTOR));
+    const scroll = [], details = [];
+    all.forEach((element, index) => {
+      if (element.scrollTop || element.scrollLeft) scroll.push([index, element.scrollTop, element.scrollLeft]);
+      if (element.tagName === 'DETAILS') details.push([index, element.open]);
+    });
+    const active = this.shadowRoot.activeElement;
+    let focus = null;
+    if (active && root.contains(active)) {
+      const attribute = ['id', 'data-sort', 'data-category-view', 'data-page', 'data-action'].find(name => active.hasAttribute(name));
+      focus = { index: all.indexOf(active), tag: active.tagName, attribute, value: attribute ? active.getAttribute(attribute) : null };
+    }
+    return { scroll, details, focus };
+  }
+
+  _restoreContentState(root, state) {
+    if (!state) return;
+    const all = Array.from(root.querySelectorAll(STORAGE_CONTENT_STATE_SELECTOR));
+    for (const [index, open] of state.details) if (all[index]?.tagName === 'DETAILS') all[index].open = open;
+    for (const [index, top, left] of state.scroll) if (all[index]) { all[index].scrollTop = top; all[index].scrollLeft = left; }
+    const f = state.focus;
+    if (!f) return;
+    const target = (f.attribute && all.find(element => element.getAttribute(f.attribute) === f.value)) ||
+      (all[f.index]?.tagName === f.tag ? all[f.index] : null);
+    if (target && !target.disabled && typeof target.focus === 'function') target.focus({ preventScroll: true });
   }
 
   _renderOverview(d) {
@@ -2698,12 +2848,12 @@ ${_FAMILY_CONTROL_CSS}
     return suggestions.map(s => `<div class="suggestion"><div class="suggestion-title">${_esc(s.title)}</div><div class="suggestion-desc">${_esc(s.desc)}</div>${s.savings ? `<div class="suggestion-savings">${_esc(s.savings)}</div>` : ''}</div>`).join('');
   }
 
-  _attachContentEvents() {
-    this.shadowRoot.querySelectorAll('.entity-table th').forEach(th => {
+  _attachContentEvents(root = this.shadowRoot) {
+    root.querySelectorAll('.entity-table th').forEach(th => {
       th.addEventListener('click', () => {});
     });
     // Sort buttons for files tab
-    this.shadowRoot.querySelectorAll('.sort-btn').forEach(btn => {
+    root.querySelectorAll('.sort-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         const newSort = btn.dataset.sort;
         if (this._sortBy === newSort) {
@@ -2764,6 +2914,7 @@ ${_FAMILY_CONTROL_CSS}
   }
 
   connectedCallback() {
+    if (this._hass) this._applyTheme(this._hass);
     this._syncTrendContext();
     _bindFamilyNavigation(this);
     // HA can reparent this instance after editing without assigning hass again.
@@ -2794,10 +2945,12 @@ ${_FAMILY_CONTROL_CSS}
     if (this._updateContentRAF) cancelAnimationFrame(this._updateContentRAF);
     this._updateContentRAF = null;
     this._storageData = null;
+    this._addonInfoCache = null;
     this._loading = false;
     this._firstHassRender = false;
     const content = this.shadowRoot.getElementById('content');
     if (content) content.replaceChildren();
+    this._contentPaint = null;
   }
 
   setActiveTab(tabId) {
@@ -2810,7 +2963,7 @@ ${_FAMILY_CONTROL_CSS}
 if (!customElements.get('ha-storage-monitor')) customElements.define('ha-storage-monitor', HAStorageMonitor);
 
 console.info(
-  '%c  HA-STORAGE-MONITOR  %c v4.2.1 ',
+  '%c  HA-STORAGE-MONITOR  %c v4.2.2 ',
   'background: #4caf50; color: white; font-weight: bold; padding: 2px 6px; border-radius: 4px 0 0 4px;',
   'background: #e8f5e9; color: #4caf50; font-weight: bold; padding: 2px 6px; border-radius: 0 4px 4px 0;'
 );
@@ -2851,7 +3004,18 @@ class HaStorageMonitorEditor extends HTMLElement {
     return `<fieldset class="history-editor"><legend>${label('Measured Recorder history (administrator)', 'Zmierzona historia Recorder (administrator)')}</legend><p>${label('Use two existing recorded data-size sensors for the same filesystem. This card reads them; it does not create sensors.', 'Użyj dwóch istniejących, zapisywanych sensorów rozmiaru tego samego filesystemu. Karta je odczytuje; nie tworzy sensorów.')}</p>${field('used_entity',label('Used sensor', 'Sensor użycia'))}${field('total_entity',label('Capacity sensor', 'Sensor pojemności'))}<label>${label('Filesystem / scope', 'Filesystem / zakres')}<input id="cf_scope" type="text" value="${_esc(c.scope || '')}"></label><label class="history-confirm"><input id="cf_same_filesystem" type="checkbox" ${c.same_filesystem === true ? 'checked' : ''}>${label('I confirm both sources measure the same filesystem', 'Potwierdzam, że oba źródła mierzą ten sam filesystem')}</label><p>${label('Loading history does not prove Recorder retention or completeness. Source pairing is your explicit confirmation.', 'Pobranie historii nie dowodzi retencji ani kompletności Recorder. Powiązanie źródeł wymaga Twojego jawnego potwierdzenia.')}</p></fieldset>`;
   }
   _dispatch() {
+    clearTimeout(this._dispatchTimer);
+    this._dispatchTimer = null;
     this.dispatchEvent(new CustomEvent('config-changed', { detail: { config: this._config }, bubbles: true, composed: true }));
+  }
+  // Typing keeps the draft locally and reports it once the user pauses or
+  // leaves the field (change), instead of rebuilding the preview per keystroke.
+  _dispatchSoon() {
+    clearTimeout(this._dispatchTimer);
+    this._dispatchTimer = setTimeout(() => this._dispatch(), STORAGE_EDITOR_INPUT_DEBOUNCE_MS);
+  }
+  _flushDispatch() {
+    if (this._dispatchTimer) this._dispatch();
   }
   _render() {
     const familyFocus = _rememberFamilyEditorFocus(this);
@@ -2877,30 +3041,35 @@ class HaStorageMonitorEditor extends HTMLElement {
     `;
     _restoreFamilyEditorFocus(this, familyFocus);
         const f_title = this.shadowRoot.querySelector('#cf_title');
-        if (f_title) f_title.addEventListener('input', (e) => {
-          this._config = { ...this._config, title: e.target.value };
-          this._dispatch();
-        });
+        if (f_title) {
+          f_title.addEventListener('input', (e) => {
+            this._config = { ...this._config, title: e.target.value };
+            this._dispatchSoon();
+          });
+          f_title.addEventListener('change', () => this._flushDispatch());
+        }
     for (const key of ['used_entity', 'total_entity', 'scope', 'same_filesystem']) {
       this.shadowRoot.querySelector('#cf_' + key)?.addEventListener(key === 'scope' ? 'input' : 'change', event => {
         this._config = {...this._config, measured_history: {...this._config.measured_history,
           [key]: key === 'same_filesystem' ? event.target.checked : event.target.value,
           ...(key === 'same_filesystem' ? {} : {same_filesystem: false})}};
         if (key !== 'same_filesystem') this.shadowRoot.querySelector('#cf_same_filesystem').checked = false;
-        this._dispatch();
+        if (key === 'scope') this._dispatchSoon(); else this._dispatch();
       });
     }
+    this.shadowRoot.querySelector('#cf_scope')?.addEventListener('change', () => this._flushDispatch());
   }
   connectedCallback() { this._render(); }
+  disconnectedCallback() { this._flushDispatch(); }
 }
 if (!customElements.get('ha-storage-monitor-editor')) { customElements.define('ha-storage-monitor-editor', HaStorageMonitorEditor); }
 
 })();
 
 window.customCards = window.customCards || [];
-window.customCards.push({
+if (!window.customCards.some(c => c && c.type === 'ha-storage-monitor')) window.customCards.push({
   type: 'ha-storage-monitor',
   name: 'Storage Monitor',
-  description: 'WinDirStat-like storage visualization for Home Assistant',
+  description: 'Host disk usage, backup and add-on sizes from the Supervisor, Recorder database and integration overview, and optional recorded storage history.',
   preview: true
 });

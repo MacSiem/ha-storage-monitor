@@ -1,5 +1,16 @@
 # Changelog — Storage Monitor
 
+## 4.2.2 (Unreleased)
+
+- The automatic refresh every 2 minutes no longer replaces the card with a loading spinner. Current values, scroll position, focus and the selected tab stay in place; progress shows only on the Refresh button, and the content changes only when the values changed. Manual Refresh also keeps the loaded values visible.
+- Reduce Supervisor load: the automatic refresh reads the add-on list each time but reuses each add-on's details for up to 15 minutes (until its version changes). Refresh reads everything again.
+- The Measured history tab is no longer redrawn by the storage refresh.
+- Faster updates: the theme is checked only when the Home Assistant theme changes, not on every state update.
+- The card picker shows one correct description of what the card displays.
+- The visual editor reports the title and filesystem scope after you pause typing or leave the field, instead of on every keystroke.
+- Tabs and grids follow the card's own width, so a narrow card in a Sections dashboard on a wide screen gets the compact layout.
+- README: consistent HACS path for the optional sidebar panel and a new section on automations with disk sensors.
+
 ## 4.2.1 (2026-11-26)
 
 - Inform administrators in Polish or English about the planned Dashboard catalog retirement after a transition period and its Integration successor. The notice can be dismissed; existing cards and settings remain.
@@ -90,7 +101,7 @@ All notable changes to **Storage Monitor** are documented here.
 ### Compatibility
 
 - Home Assistant ≥ 2024.1.0
-## Unreleased — storage truthfulness
+## 4.1.16 (2026-10-06) — storage truthfulness
 
 - Remove arbitrary folder and integration size estimates and the double-counted "System & Other" residual. The category chart now covers measured sizes only; unknown sizes display `N/A`.
 - Use only Supervisor `size_bytes` for backup bytes, label partial totals, and replace count-only backup deletion advice with a retention review prompt.

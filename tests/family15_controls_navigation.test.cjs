@@ -170,7 +170,7 @@ test('optional support dismiss stays named and removes only its own footer', asy
 });
 
 
-test('editor repaint retains committed input draft and caret without emitting another configuration change', async () => {
+test('editor repaint retains the typed draft and caret; the draft is reported once on change', async () => {
   const f = await setup();
   try {
     const editor = f.dom.window.document.createElement('ha-storage-monitor-editor');
@@ -182,6 +182,8 @@ test('editor repaint retains committed input draft and caret without emitting an
     input = editor.shadowRoot.getElementById('cf_title');
     assert.equal(input.value, 'Family draft'); assert.equal(editor.shadowRoot.activeElement, input);
     assert.deepEqual([input.selectionStart, input.selectionEnd, input.selectionDirection], [2, 6, 'backward']);
+    assert.equal(changes, 0, 'Typing is not reported per keystroke');
+    input.dispatchEvent(new f.dom.window.Event('change', { bubbles: true }));
     assert.equal(changes, 1);
   } finally { f.dom.window.close(); }
 });
