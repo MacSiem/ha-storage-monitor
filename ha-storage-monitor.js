@@ -1181,6 +1181,7 @@ ha-icon {--mdc-icon-size:22px;color:var(--hat-s4,var(--primary-color,#2563eb));}
 [data-storage-native-surface] label {display:flex;flex-wrap:wrap;align-items:center;gap:8px;color:var(--primary-text-color,var(--_hat-text));}
 @container (max-width: 480px) {
   .table-container {overflow-x:visible!important;}
+  .table-container:not(:has(tbody tr)) {display:none;}
   .entity-table thead {display:none;}
   .entity-table,.entity-table tbody,.entity-table tr,.entity-table td {display:block;width:auto;}
   .entity-table tr {padding:10px 12px;border-bottom:1px solid var(--divider-color,var(--_hat-border));}
