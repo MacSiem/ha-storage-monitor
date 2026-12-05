@@ -238,7 +238,9 @@ to `/config/www/`, use `/local/ha-storage-monitor.js` instead.
 
 The card is a display only: it creates no entities, services or events, so
 automations cannot use its values. The optional Integration can expose a
-*days until full* sensor per filesystem (enable it in the Integration options).
+*days until full* sensor per filesystem (enable it in the Integration options),
+for example `sensor.storage_monitor_config_full_in_days` for `/config`; the entity ID
+is the same in every language.
 For occupancy, use the disk sensors Home Assistant already provides:
 
 - **Home Assistant Supervisor** integration (HA OS / Supervised): the *Home

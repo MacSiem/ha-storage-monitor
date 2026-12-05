@@ -5,8 +5,9 @@ from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, Sen
 from homeassistant.const import UnitOfTime
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import slugify
 
-from .const import CONF_NATIVE_FORECAST, DOMAIN, NAME
+from .const import CONF_NATIVE_FORECAST, DOMAIN, NAME, VERSION
 from .runtime import RuntimeUnavailable
 
 
@@ -30,9 +31,12 @@ class StorageForecastSensor(CoordinatorEntity, SensorEntity):
         self._source_uuid = binding["source_uuid"]
         self._attr_unique_id = f"{self._source_uuid}_full_in_days"
         self._attr_translation_placeholders = {"filesystem": binding.get("label", binding["mountpoint"])}
+        # Same entity ID in every language, e.g. sensor.storage_monitor_config_full_in_days.
+        mount = slugify(binding["mountpoint"]) or "root"
+        self.entity_id = f"sensor.storage_monitor_{mount}_full_in_days"
         self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, coordinator.entry.entry_id)},
-            entry_type=DeviceEntryType.SERVICE, name=NAME, manufacturer="MacSiem")
+            identifiers={(DOMAIN, coordinator.entry.entry_id)}, entry_type=DeviceEntryType.SERVICE,
+            name=NAME, manufacturer="MacSiem", model=NAME, sw_version=VERSION)
 
     def _item(self):
         try:

@@ -7,7 +7,7 @@ Storage Monitor is now also a Home Assistant integration. The dashboard card sta
 **New**
 
 - Optional integration (Settings → Devices & services → Add integration → Storage Monitor). Setup needs no input: the filesystem that holds the Home Assistant configuration is preselected, and you can add others. It measures used and free space every 30 minutes, keeps that history locally and shows a fill estimate once there are enough comparable measurements (at least about a day); before that the estimate is shown as unknown, never guessed.
-- Optional "days until full" sensor per filesystem (off by default; it follows normal entity permissions, so household members may see it) and an administrator-only sidebar panel (on by default). Both can be changed in the integration options.
+- Optional "days until full" sensor per filesystem, for example `sensor.storage_monitor_config_full_in_days` in every language (off by default; it follows normal entity permissions, so household members may see it) and an administrator-only sidebar panel (on by default). Both can be changed in the integration options.
 - Full, Compact and Tile card variants and an optional starting tab. Existing cards without a variant stay Full; Compact opens a Full view.
 - On Core / Container installations the card can show current capacity from two existing sensors you confirm measure the same filesystem. With the integration installed, the card editor can suggest a matching System Monitor sensor pair; you confirm it before it is used.
 - The integration's history and status are available only to active administrators.

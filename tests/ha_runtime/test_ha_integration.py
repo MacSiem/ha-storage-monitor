@@ -167,8 +167,19 @@ async def test_forecast_sensor_is_translated_and_belongs_to_a_service_device(has
     assert entity.unique_id.endswith("_full_in_days")
     state = hass.states.get(entity.entity_id)
     assert state is not None and state.name == "Storage Monitor /config days until full"
+    assert entity.entity_id == "sensor.storage_monitor_config_full_in_days"
     device = dr.async_get(hass).async_get(entity.device_id)
     assert device.entry_type is dr.DeviceEntryType.SERVICE and device.name == "Storage Monitor"
+    assert device.sw_version == "5.3.0"
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_forecast_entity_id_does_not_depend_on_language(hass, disk):
+    hass.config.language = "pl"
+    assert await async_setup_component(hass, "lovelace", {})
+    entry = await _create_entry(hass, mountpoints=["/config"], native_forecast=True)
+    entities = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
+    assert [item.entity_id for item in entities] == ["sensor.storage_monitor_config_full_in_days"]
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
