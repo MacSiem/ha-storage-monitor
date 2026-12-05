@@ -63,15 +63,17 @@ They do not show the variants, five-tab navigation or the current Not measured l
 
 ## Dashboard transition
 
-Dashboard 4.2.1 announced the move to Integration. Keep using that release until
-an Integration release is available in HACS, then follow the migration steps below.
-The transition preserves your existing cards and settings. The notice in 4.2.1
-can be dismissed by an administrator.
+Version 5.3.0 adds an optional Integration that serves the same card. Card-only
+installations keep working without it. When the Integration finds the 4.2.x
+Dashboard resource it keeps that copy, never loads a second one and guides you
+through the migration below in Settings → System → Repairs. Your cards and
+settings are preserved; the Integration never edits or deletes resources.
 
-Dashboard 4.2.1 zapowiedział przejście do Integration. Korzystaj z tego wydania
-do czasu udostępnienia Integration w HACS, a następnie wykonaj poniższe kroki.
-Migracja zachowuje istniejące karty i ustawienia. Administrator może ukryć
-komunikat w wersji 4.2.1.
+Wersja 5.3.0 dodaje opcjonalną Integrację, która dostarcza tę samą kartę.
+Instalacje z samą kartą działają dalej bez niej. Gdy Integracja znajdzie zasób
+Dashboard 4.2.x, korzysta z tej kopii, nie ładuje drugiej i prowadzi przez
+migrację opisaną niżej w Ustawienia → System → Naprawy. Karty i ustawienia
+pozostają; Integracja nigdy nie zmienia ani nie usuwa zasobów.
 
 ## Installation
 
@@ -83,8 +85,11 @@ Measured history also requires Recorder and History to be enabled.
 
 Once the Integration release is available in HACS, install **Storage Monitor**
 from **Integrations**, restart HA and add it in Settings → Devices & services.
-Select the filesystems visible to HA. For a new storage-mode dashboard, reload
-the browser and add `custom:ha-storage-monitor`. The optional panel and native
+The filesystem holding the HA configuration is preselected, so the setup form can
+be submitted unchanged; add other filesystems visible to HA if needed. For a
+storage-mode dashboard, reload the browser and add `custom:ha-storage-monitor`.
+With YAML-managed resources the Integration does not add the card; a repair shows
+the resource URL to add. The optional panel and native
 forecast sensor can be selected during setup. The sensor follows normal HA entity
 permissions and may be visible to household users.
 
@@ -105,7 +110,7 @@ the same URL can be added in the Resources UI after removing the old copy.
 Never load both copies simultaneously; they define the same card element.
 
 To roll back, remove the Integration and its resource (including a manually
-added module), restore Dashboard 4.2.1 in HACS and its original
+added module), restore Dashboard 4.2.2 in HACS and its original
 resource, then refresh and verify the existing cards. Restore the dashboard
 backup only if needed; migration does not edit dashboard configuration.
 
@@ -124,7 +129,7 @@ W YAML zastąp tylko stary zasób Storage Monitor adresem
 uruchom HA ponownie i odśwież przeglądarkę. Bez Napraw można dodać ten adres w
 Zasobach po usunięciu starej kopii. Nie ładuj obu kopii jednocześnie.
 Powrót: usuń integrację oraz jej zasób (również ręczny), przywróć wydanie
-Dashboard 4.2.1 w HACS i jego zasób, odśwież przeglądarkę i sprawdź karty.
+Dashboard 4.2.2 w HACS i jego zasób, odśwież przeglądarkę i sprawdź karty.
 Migracja nie zmienia konfiguracji pulpitów; kopię przywróć tylko w razie potrzeby.
 
 ## Quick start
@@ -208,6 +213,9 @@ result. Cleanup suggestions are advisory and never delete backups or files.
 
 ### Optional sidebar panel (`configuration.yaml`)
 
+With the Integration, enable **Show administrator panel** in its options instead.
+The YAML below is only for installations that use the card without the Integration.
+
 ```yaml
 panel_custom:
   - name: ha-storage-monitor
@@ -226,8 +234,9 @@ to `/config/www/`, use `/local/ha-storage-monitor.js` instead.
 ## Automations
 
 The card is a display only: it creates no entities, services or events, so
-automations cannot use its values. Use the disk sensors Home Assistant already
-provides instead:
+automations cannot use its values. The optional Integration can expose a
+*days until full* sensor per filesystem (enable it in the Integration options).
+For occupancy, use the disk sensors Home Assistant already provides:
 
 - **Home Assistant Supervisor** integration (HA OS / Supervised): the *Home
   Assistant Host* device has *Disk free*, *Disk used* and *Disk total* sensors.

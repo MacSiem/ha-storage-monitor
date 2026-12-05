@@ -19,3 +19,17 @@ test('frontend diagnostic version matches the integration cache version', () => 
   assert.equal(banner?.[1], manifest.version);
   assert.equal(diagnostic?.[1], manifest.version);
 });
+
+test('every shipped version marker and documented cache-bust URL matches the manifest', () => {
+  const {version} = JSON.parse(readFileSync(join(root, 'custom_components/ha_storage_monitor/manifest.json')));
+  const constants = readFileSync(join(root, 'custom_components/ha_storage_monitor/const.py'), 'utf8');
+  assert.equal(constants.match(/^VERSION = "([\d.]+)"$/m)?.[1], version);
+  const panel = readFileSync(join(root, 'custom_components/ha_storage_monitor/www/storage-panel.js'), 'utf8');
+  assert.equal(panel.match(/Storage Monitor ([\d.]+) /)?.[1], version);
+  const readme = readFileSync(join(root, 'README.md'), 'utf8');
+  const urls = [...readme.matchAll(/ha-storage-monitor\.js\?v=([\d.]+)/g)].map(match => match[1]);
+  assert.ok(urls.length > 0);
+  assert.deepEqual([...new Set(urls)], [version]);
+  const changelog = readFileSync(join(root, 'CHANGELOG.md'), 'utf8');
+  assert.equal(changelog.match(/^## (\S+)/m)?.[1], version, 'Newest CHANGELOG entry is the shipped version');
+});

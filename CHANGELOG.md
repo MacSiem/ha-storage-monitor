@@ -1,14 +1,37 @@
 # Changelog — Storage Monitor
 
-## Unreleased — 5.3
+## 5.3.0 (2026-12-06)
 
-- Read current capacity from the explicitly selected, confirmed same-filesystem sensor pair, including on HA Core / Container. Show source, scope and timestamps; label calculated free space. Invalid pairs never fall back to another disk or inherit Supervisor categories. Existing administrator and context protections remain.
-- Add an Integration that samples selected filesystems visible to the Home Assistant process and retains local measurement history. The card can show a qualified fill estimate when sufficient comparable samples exist; otherwise it explains that the forecast is unknown. A separate forecast sensor and sidebar panel are optional.
-- Add Full, Compact and Tile card variants and an optional initial tab. Existing cards without a variant remain Full; Compact can be opened in Full view.
-- Guide the transition from the Dashboard resource to the Integration resource while preserving card configuration; the repair avoids overwriting an existing resource and supports retry and rollback.
-- Count only known local backup copies in the local backup total. Remote and unknown locations do not inflate it; the backup list still shows the measured main-copy size.
-- Remove arbitrary folder and integration size estimates and the double-counted “System & Other” residual. Show unmeasured values and partial backup or add-on totals explicitly; cleanup guidance remains advisory.
-- Preserve both horizontal and vertical history-table scroll positions and the focused row when updated measurements repaint the table. Repeated local times during a daylight-saving transition include their offsets.
+Storage Monitor is now also a Home Assistant integration. The dashboard card stays the same card; the integration is optional and adds measured history for filesystems that Home Assistant itself can see.
+
+**New**
+
+- Optional integration (Settings → Devices & services → Add integration → Storage Monitor). Setup needs no input: the filesystem that holds the Home Assistant configuration is preselected, and you can add others. It measures used and free space every 30 minutes, keeps that history locally and shows a fill estimate once there are enough comparable measurements (at least about a day); before that the estimate is shown as unknown, never guessed.
+- Optional "days until full" sensor per filesystem (off by default; it follows normal entity permissions, so household members may see it) and an administrator-only sidebar panel (on by default). Both can be changed in the integration options.
+- Full, Compact and Tile card variants and an optional starting tab. Existing cards without a variant stay Full; Compact opens a Full view.
+- On Core / Container installations the card can show current capacity from two existing sensors you confirm measure the same filesystem. With the integration installed, the card editor can suggest a matching System Monitor sensor pair; you confirm it before it is used.
+- The integration's history and status are available only to active administrators.
+
+**Changed**
+
+- Five tabs: Overview, Add-ons & integrations, Backups, Resources and folders, Measured history. "Top consumers" moved into Resources and folders; cleanup is now the explicit "Review cleanup options" action above the tabs and still never deletes anything.
+- Sizes are labelled in the units the source uses (GiB/MiB for Supervisor values, GB for sensor values). Folder and integration size estimates and the double-counted "System & Other" remainder are gone; unmeasured values say so.
+- The local backup total counts only copies known to be local; remote or unknown backup locations no longer inflate it.
+- Everything from 4.2.2 is kept: the automatic refresh does not show a spinner or reset scroll, focus or open sections (now also when the data comes from the integration), add-on details are reused for 15 minutes, and the theme is only re-read when the Home Assistant theme changes.
+
+**Upgrading from the 4.2.x dashboard card**
+
+- If you only use the card, nothing is required. Cards and their settings keep working without the integration, reading the Supervisor as before.
+- If you add the integration, it serves the card itself, but only when no other Storage Monitor card resource exists. When it finds the 4.2.x resource (for example `/hacsfiles/ha-storage-monitor/ha-storage-monitor.js`), it keeps using that copy, never loads a second one and opens a repair in Settings → System → Repairs. Remove only the old Storage Monitor resource in Settings → Dashboards → Resources, submit the repair and refresh the browser. Your cards and their configuration are not changed; the integration never edits or deletes resources.
+- If your dashboard resources are managed in YAML, the integration does not add the card; a repair shows the URL to put in place of the old resource (`/ha-storage-monitor-assets/ha-storage-monitor.js?v=5.3.0`, type module).
+- Removing the integration removes only what it added (its card module and panel). The measured history file is kept so that adding the integration again does not lose it.
+
+**Known limits**
+
+- The integration measures filesystems as the Home Assistant process sees them. On Home Assistant OS that is the Home Assistant container's view (for example `/config`, `/media`, `/share`), not the whole host disk and not add-on data; a NAS appears only if it is mounted into Home Assistant. It has been tested in Home Assistant containers, not yet on a Home Assistant OS installation.
+- On Home Assistant OS, once the integration is set up, cards without an explicit data source show the integration's filesystem instead of the Supervisor view, so the add-on and backup lists are empty there. To keep the Supervisor view (host disk, add-ons, backups), choose "Existing sensors / Supervisor" as the data source in the card editor.
+- The current Supervisor API does not report add-on disk usage and Home Assistant does not report the Recorder database size; both stay "Not measured".
+- History starts when the integration is first set up; earlier usage is not backfilled.
 
 ## 4.2.2 (2026-12-05)
 

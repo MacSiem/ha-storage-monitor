@@ -4617,7 +4617,7 @@ ${STORAGE_PRESENTATION_CSS}
 
   _paintStorageView(content, parts) {
     const names = ['status', 'body', 'note'];
-    // Opening or closing Clean up is a different view of the same tab.
+    // Opening or closing the cleanup review is a different view of the same tab.
     const view = this._activeTab + (this._cleanupOpen ? ':cleanup' : '');
     let painted = this._contentPaint;
     if (!(painted?.mode === 'storage' && painted.content === content && painted.tab === view &&
