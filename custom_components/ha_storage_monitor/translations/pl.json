@@ -62,6 +62,10 @@
           "unavailable": "Integracja jest niedostępna. Spróbuj po jej uruchomieniu."
         }
       }
+    },
+    "manual_card_resource": {
+      "title": "Dodaj zasób karty Storage Monitor",
+      "description": "Zasoby pulpitów są zarządzane w YAML, więc Storage Monitor nie dodaje karty automatycznie. Zastąp ewentualny stary zasób Storage Monitor adresem `{url}` (type: module), uruchom ponownie Home Assistant i odśwież przeglądarkę."
     }
   }
 }

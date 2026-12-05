@@ -28,7 +28,16 @@ async def _async_reconcile_card(hass, receipt):
     mode = getattr(lovelace, "resource_mode", None) or getattr(lovelace, "mode", None)
     if isinstance(lovelace, dict):
         mode = mode or lovelace.get("resource_mode") or lovelace.get("mode")
-    if resources is None or mode == "yaml":
+    if resources is None:
+        return "manual_required"
+    if mode == "yaml":
+        # YAML resources are the administrator's; never inject next to them.
+        # Only an exact integration resource counts as done.
+        urls = [item.get("url", "") for item in resources.async_items() or ()]
+        existing = [url for url in urls if isinstance(url, str)
+                    and url.split("?", 1)[0].rsplit("/", 1)[-1] == "ha-storage-monitor.js"]
+        if len(existing) == 1 and existing[0].split("?", 1)[0] == CARD_URL.split("?", 1)[0]:
+            return "existing_resource"
         return "manual_required"
     if not getattr(resources, "loaded", True):
         await resources.async_load()

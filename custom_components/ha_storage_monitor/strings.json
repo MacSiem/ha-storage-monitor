@@ -62,6 +62,10 @@
           "unavailable": "The integration is unavailable. Retry after it starts."
         }
       }
+    },
+    "manual_card_resource": {
+      "title": "Add the Storage Monitor card resource",
+      "description": "Dashboard resources are managed in YAML, so Storage Monitor does not add its card automatically. Replace any old Storage Monitor resource with `{url}` (type: module), restart Home Assistant and refresh the browser."
     }
   }
 }

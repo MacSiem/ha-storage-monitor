@@ -7,7 +7,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import issue_registry as ir
 
 from . import frontend, websocket_api
-from .const import DOMAIN
+from .const import CARD_URL, DOMAIN
 from .coordinator import StorageCoordinator
 from .persistence import PersistenceError
 from .runtime import RuntimeUnavailable
@@ -51,6 +51,15 @@ async def async_setup_entry(hass, entry):
                               translation_key="legacy_card_resource")
     else:
         ir.async_delete_issue(hass, DOMAIN, "legacy_card_resource")
+    if receipt["result"] == "manual_required":
+        # YAML-managed resources: the card is not loaded until the administrator
+        # adds it, so say so instead of failing silently.
+        ir.async_create_issue(hass, DOMAIN, "manual_card_resource", is_fixable=False,
+                              severity=ir.IssueSeverity.WARNING,
+                              translation_key="manual_card_resource",
+                              translation_placeholders={"url": CARD_URL})
+    else:
+        ir.async_delete_issue(hass, DOMAIN, "manual_card_resource")
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     return True
 
@@ -74,4 +83,5 @@ async def async_remove_entry(hass, entry):
     # Keep the measured Store as a recovery source. Removing/re-adding an entry
     # must never silently erase history, including a corrupt original file.
     ir.async_delete_issue(hass, DOMAIN, "legacy_card_resource")
+    ir.async_delete_issue(hass, DOMAIN, "manual_card_resource")
     return None

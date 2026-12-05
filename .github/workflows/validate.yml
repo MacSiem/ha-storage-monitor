@@ -49,3 +49,14 @@ jobs:
         run: |
           node .github/smoke.cjs
           node --test tests/*.test.cjs
+  ha-runtime:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install the Home Assistant test harness (HA 2026.2)
+        run: pip install pytest-homeassistant-custom-component==0.13.316
+      - name: Integration tests in a real Home Assistant core
+        run: python -m pytest tests/ha_runtime -q

@@ -61,6 +61,19 @@ class MigrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await self.m.async_reconcile_card(self.hass, self.receipt), 'manual_required')
             self.assertFalse(self.urls)
 
+    async def test_yaml_resources_are_read_but_never_changed(self):
+        self.hass.data['lovelace'] = {'mode': 'yaml', 'resources': self.resources}
+        own = {'url': '/ha-storage-monitor-assets/ha-storage-monitor.js?v=5.3.0', 'type': 'module'}
+        old = {'url': '/hacsfiles/ha-storage-monitor/ha-storage-monitor.js', 'type': 'module'}
+        self.items[:] = [own.copy()]
+        self.assertEqual(await self.m.async_reconcile_card(self.hass, self.receipt), 'existing_resource')
+        self.items[:] = [old.copy()]
+        self.assertEqual(await self.m.async_reconcile_card(self.hass, self.receipt), 'manual_required')
+        self.items[:] = [own.copy(), old.copy()]
+        self.assertEqual(await self.m.async_reconcile_card(self.hass, self.receipt), 'manual_required')
+        self.assertEqual(self.items, [own, old])
+        self.assertFalse(self.urls)
+
     async def test_manual_integration_resource_is_not_adopted(self):
         item = {'id': 'manual', 'url': '/ha-storage-monitor-assets/ha-storage-monitor.js?v=5.3.0',
                 'type': 'module'}

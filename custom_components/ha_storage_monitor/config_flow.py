@@ -12,6 +12,19 @@ from .const import CONF_BINDINGS, CONF_NATIVE_FORECAST, CONF_SHOW_PANEL, DOMAIN,
 from .filesystem import SourceUnavailable, enumerate_sources
 
 
+def _default_mountpoints(available, config_dir):
+    """Preselect the filesystem holding the HA configuration, so setup needs no input.
+
+    Pure path comparison of enumerated mountpoints; no filesystem access.
+    """
+    if len(available) == 1:
+        return list(available)
+    config_dir = (config_dir or "").rstrip("/") or "/"
+    holding = [path for path in available
+               if config_dir == path or config_dir.startswith(path.rstrip("/") + "/")]
+    return [max(holding, key=len)] if holding else []
+
+
 async def _form(handler, step_id, user_input, previous, options):
     errors = {}
     try:
@@ -33,7 +46,9 @@ async def _form(handler, step_id, user_input, previous, options):
                       CONF_SHOW_PANEL: user_input.get(CONF_SHOW_PANEL, True)})
     available = [item["mountpoint"] for item in inventory]
     selected = [b["mountpoint"] for b in previous if b["mountpoint"] in available]
-    if not selected and len(available) == 1:
+    if not selected and not previous:
+        selected = _default_mountpoints(available, handler.hass.config.config_dir)
+    elif not selected and len(available) == 1:
         selected = available
     return handler.async_show_form(step_id=step_id, errors=errors, data_schema=vol.Schema({
         vol.Required("mountpoints", default=selected): SelectSelector(SelectSelectorConfig(
