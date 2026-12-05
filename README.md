@@ -1,6 +1,6 @@
 # Storage Monitor
 
-![Preview](banner.png)
+![Storage Monitor — disk, database and backup usage](banner.png)
 
 Inspect Home Assistant host disk usage and the storage sizes the Supervisor
 actually exposes — backups and, on some installations, add-ons. Add the card to read Supervisor data directly. Optionally select existing
