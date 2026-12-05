@@ -167,6 +167,9 @@ to decimal GB; **Free (calculated)** is capacity minus used space. Source IDs, s
 and source timestamps are shown. Supervisor categories are unavailable for this scope;
 the card does not attribute disk usage to backups or add-ons on another filesystem.
 The administrator requirement remains. Without a selected pair, the default is Supervisor.
+With the automatic data source, Home Assistant OS and Supervised installations keep
+the Supervisor view even when the integration is installed; other installations use
+the integration. Choose the integration in the card editor to use it explicitly.
 
 If the integration is installed, the editor can also find System Monitor sensor
 pairs per filesystem. Review a unique active **used / free** pair and explicitly

@@ -2319,8 +2319,11 @@ class HAStorageMonitor extends HTMLElement {
   _usesNativeStorage() {
     if (this._config.data_source === 'legacy') return false;
     if (this._config.data_source === 'native') return true;
+    // Automatic mode keeps the Supervisor view on HA OS / Supervised: it also covers
+    // the host disk, add-ons and backups, which the integration cannot see.
+    const components = this._hass?.config?.components || [];
     return typeof this._config.backend_source === 'string' ||
-      (!this._hasCapacitySelection() && this._hass?.config?.components?.includes('ha_storage_monitor'));
+      (!this._hasCapacitySelection() && components.includes('ha_storage_monitor') && !components.includes('hassio'));
   }
 
   _nativeEntryId() {

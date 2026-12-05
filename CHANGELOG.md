@@ -22,6 +22,7 @@ Storage Monitor is now also a Home Assistant integration. The dashboard card sta
 **Upgrading from the 4.2.x dashboard card**
 
 - If you only use the card, nothing is required. Cards and their settings keep working without the integration, reading the Supervisor as before.
+- On Home Assistant OS and Supervised, cards with the automatic data source keep the Supervisor view (host disk, add-ons, backups) also after you add the integration. To show the integration's measured filesystem in a card, choose the integration as the data source in the card editor; the integration's own panel always uses it.
 - If you add the integration, it serves the card itself, but only when no other Storage Monitor card resource exists. When it finds the 4.2.x resource (for example `/hacsfiles/ha-storage-monitor/ha-storage-monitor.js`), it keeps using that copy, never loads a second one and opens a repair in Settings → System → Repairs. Remove only the old Storage Monitor resource in Settings → Dashboards → Resources, submit the repair and refresh the browser. Your cards and their configuration are not changed; the integration never edits or deletes resources.
 - If your dashboard resources are managed in YAML, the integration does not add the card; a repair shows the URL to put in place of the old resource (`/ha-storage-monitor-assets/ha-storage-monitor.js?v=5.3.0`, type module).
 - Removing the integration removes only what it added (its card module and panel). The measured history file is kept so that adding the integration again does not lose it.
@@ -29,7 +30,6 @@ Storage Monitor is now also a Home Assistant integration. The dashboard card sta
 **Known limits**
 
 - The integration measures filesystems as the Home Assistant process sees them. On Home Assistant OS that is the Home Assistant container's view (for example `/config`, `/media`, `/share`), not the whole host disk and not add-on data; a NAS appears only if it is mounted into Home Assistant. It has been tested in Home Assistant containers, not yet on a Home Assistant OS installation.
-- On Home Assistant OS, once the integration is set up, cards without an explicit data source show the integration's filesystem instead of the Supervisor view, so the add-on and backup lists are empty there. To keep the Supervisor view (host disk, add-ons, backups), choose "Existing sensors / Supervisor" as the data source in the card editor.
 - The current Supervisor API does not report add-on disk usage and Home Assistant does not report the Recorder database size; both stay "Not measured".
 - History starts when the integration is first set up; earlier usage is not backfilled.
 
