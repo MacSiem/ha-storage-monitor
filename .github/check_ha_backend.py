@@ -3,7 +3,9 @@
 Run with repository mounted at /work, network disabled, and normal build FIFO.
 Does not substitute for HACS/UI/migration or tests of the running HA integration.
 """
+import asyncio
 from importlib import import_module
+import inspect
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -33,25 +35,37 @@ validated = Sample("probe", "1", "probe-boot", "probe-sample", sample["timestamp
                    sample["reserved_bytes"])
 assert validated.free_bytes >= 0
 def panel_object():
-    return frontend.Panel("custom", const.NAME, "mdi:harddisk", True, const.PANEL_PATH,
-                          {"entry_id": "probe-entry", "storage_owner": "probe-token"}, True, None, True)
+    # Panel's constructor differs between HA versions; pass only what it accepts.
+    values = {"component_name": "custom", "sidebar_title": const.NAME, "sidebar_icon": "mdi:harddisk",
+              "sidebar_default_visible": True, "frontend_url_path": const.PANEL_PATH,
+              "config": {"entry_id": "probe-entry", "storage_owner": "probe-token"},
+              "require_admin": True, "config_panel_domain": None, "show_in_sidebar": True}
+    accepted = inspect.signature(frontend.Panel.__init__).parameters
+    return frontend.Panel(**{key: value for key, value in values.items() if key in accepted})
+
+
+def unregister(receipt):
+    # async_unregister is a coroutine that takes the receipt lock.
+    asyncio.run(storage_frontend.async_unregister(fake_hass, {"lock": asyncio.Lock(), "closed": False, **receipt}))
+
+
 panel = panel_object()
 fake_hass = SimpleNamespace(data={frontend.DATA_PANELS: {const.PANEL_PATH: panel},
                                   frontend.DATA_EXTRA_MODULE_URL: frontend.UrlManager(lambda *args: None, [])},
                             bus=SimpleNamespace(async_fire=lambda *args: None))
 receipt = {"panel": panel, "panel_snapshot": deepcopy(panel.to_response()), "extra_url": None}
 panel.config["foreign_change"] = True
-storage_frontend.async_unregister(fake_hass, receipt)
+unregister(receipt)
 assert fake_hass.data[frontend.DATA_PANELS].get(const.PANEL_PATH) is panel, "Foreign in-place panel edits must survive"
 panel = panel_object()
 fake_hass.data[frontend.DATA_PANELS][const.PANEL_PATH] = panel
 receipt = {"panel": panel, "panel_snapshot": deepcopy(panel.to_response()), "extra_url": None}
-storage_frontend.async_unregister(fake_hass, receipt)
+unregister(receipt)
 assert const.PANEL_PATH not in fake_hass.data[frontend.DATA_PANELS], "Unchanged owned panel must unload"
 urls = fake_hass.data[frontend.DATA_EXTRA_MODULE_URL]
 urls.add("/foreign-card.js")
 urls.add("/storage-owned.js")
-storage_frontend.async_unregister(fake_hass, {"extra_url": "/storage-owned.js"})
+unregister({"extra_url": "/storage-owned.js"})
 assert urls.urls == frozenset({"/foreign-card.js"}), "Only the owned URL may be removed"
 print(json.dumps({"ha_version": HA_VERSION, "modules_imported": len(MODULES)+1,
                   "manifest_parity": True, "process_filesystem_sample": "VALID",

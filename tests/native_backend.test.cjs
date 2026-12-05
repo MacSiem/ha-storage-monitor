@@ -335,3 +335,33 @@ test('unchanged HA configuration preserves both refresh controls and their click
     assert.ok(f.card.shadowRoot.querySelector('.trend-load'));
   } finally { f.close(); }
 });
+
+test('native periodic refresh keeps the current view without a spinner and keeps its result', async () => {
+  let release = null;
+  const f = fixture({ws: async (msg, status) => {
+    if (msg.type !== 'ha_storage_monitor/status') throw Object.assign(new Error('unexpected'), {code: 'unknown_command'});
+    if (release) await new Promise(resolve => { const go = release; release = null; go(resolve); });
+    return clone(status);
+  }});
+  try {
+    f.card.setConfig({...f.card._config, default_tab: 'overview'});
+    f.mount(); await f.card._loadStorageData(); f.card._doUpdateContent();
+    const content = () => f.card.shadowRoot.getElementById('content');
+    const body = content().querySelector('[data-storage-part="body"]');
+    assert.ok(body?.firstElementChild, 'native overview rendered');
+    const before = f.card._storageResult;
+    let resume; release = go => { resume = go; };
+    f.card._lastDataFetch = Date.now() - 121000;
+    f.card.hass = {...f.hass};
+    f.card._doUpdateContent();
+    assert.equal(content().querySelector('.spinner'), null, 'No spinner while native data exists');
+    assert.equal(f.card._storageResult, before, 'Periodic refresh keeps the last result');
+    assert.equal(f.card.shadowRoot.getElementById('refreshBtn').getAttribute('aria-busy'), 'true');
+    for (let i = 0; i < 20 && !resume; i++) await new Promise(r => setImmediate(r));
+    assert.ok(resume, 'Periodic refresh asked the integration again');
+    assert.equal(content().querySelector('.spinner'), null, 'Still no spinner while the request is pending');
+    resume(); await f.card._nativeWire; f.card._doUpdateContent();
+    assert.equal(content().querySelector('[data-storage-part="body"]'), body, 'Unchanged native result keeps the body');
+    assert.equal(f.card.shadowRoot.getElementById('refreshBtn').hasAttribute('aria-busy'), false);
+  } finally { f.close(); }
+});
