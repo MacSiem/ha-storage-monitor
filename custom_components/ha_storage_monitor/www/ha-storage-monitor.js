@@ -1179,7 +1179,10 @@ ha-icon {--mdc-icon-size:22px;color:var(--hat-s4,var(--primary-color,#2563eb));}
 [data-storage-native-surface] {display:grid;gap:8px;padding:0 16px 12px;font-size:13px;line-height:1.45;color:var(--secondary-text-color,var(--_hat-text-2));}
 [data-storage-native-surface] p {margin:0;overflow-wrap:anywhere;}
 [data-storage-native-surface] label {display:flex;flex-wrap:wrap;align-items:center;gap:8px;color:var(--primary-text-color,var(--_hat-text));}
+.table-container > .entity-table {margin-bottom:0!important;}
+.entity-table tbody tr:last-child > td {border-bottom:0!important;}
 @container (max-width: 480px) {
+  .entity-table tbody tr:last-child {border-bottom:0;}
   .table-container {overflow-x:visible!important;}
   .table-container:not(:has(tbody tr)) {display:none;}
   .entity-table thead {display:none;}
