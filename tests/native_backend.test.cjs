@@ -365,3 +365,19 @@ test('native periodic refresh keeps the current view without a spinner and keeps
     assert.equal(f.card.shadowRoot.getElementById('refreshBtn').hasAttribute('aria-busy'), false);
   } finally { f.close(); }
 });
+
+test('native source controls follow the card header with regular-size header buttons', async () => {
+  const f = fixture();
+  try {
+    f.mount(); await f.card._loadStorageData();
+    f.card._doUpdateContent(); f.card._syncNativeSurface(); f.card._syncNativeSurface();
+    const card = f.card.shadowRoot.querySelector('.card');
+    const surface = card.querySelector('[data-storage-native-surface]');
+    assert.ok(surface, 'native source surface rendered');
+    assert.equal(card.querySelectorAll('[data-storage-native-surface]').length, 1);
+    assert.ok(surface.previousElementSibling?.classList.contains('card-header'), 'surface sits right after the header');
+    assert.ok(/ht-tab-picker|tabs/.test(surface.nextElementSibling?.className || ''), 'tab navigation follows the source surface');
+    const css = [...f.card.shadowRoot.querySelectorAll('style')].map(style => style.textContent).join('\n');
+    assert.match(css, /:host \.card-header button \{font-size:14px!important;font-weight:500!important/);
+  } finally { f.close(); }
+});

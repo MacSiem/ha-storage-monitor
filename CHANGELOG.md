@@ -14,6 +14,7 @@ Storage Monitor is now also a Home Assistant integration. The dashboard card sta
 
 **Changed**
 
+- With the integration as the data source, the filesystem choice and fill forecast appear below the card title, and the title buttons use the normal text size.
 - Five tabs: Overview, Add-ons & integrations, Backups, Resources and folders, Measured history. "Top consumers" moved into Resources and folders; cleanup is now the explicit "Review cleanup options" action above the tabs and still never deletes anything.
 - Sizes are labelled in the units the source uses (GiB/MiB for Supervisor values, GB for sensor values). Folder and integration size estimates and the double-counted "System & Other" remainder are gone; unmeasured values say so.
 - The local backup total counts only copies known to be local; remote or unknown backup locations no longer inflate it.

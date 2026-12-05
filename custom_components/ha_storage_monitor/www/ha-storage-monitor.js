@@ -1173,6 +1173,12 @@ ha-icon {--mdc-icon-size:22px;color:var(--hat-s4,var(--primary-color,#2563eb));}
 .trend-data code {overflow-wrap:anywhere;font-size:12px;}
 .category-data small,.cat-size,.note-box {font-size:12px!important;}
 [hidden] {display:none!important;}
+.card-header {font-size:14px!important;font-weight:400!important;}
+.card-header h2 {font-weight:700!important;}
+:host .card-header button {font-size:14px!important;font-weight:500!important;line-height:1.3!important;}
+[data-storage-native-surface] {display:grid;gap:8px;padding:0 16px 12px;font-size:13px;line-height:1.45;color:var(--secondary-text-color,var(--_hat-text-2));}
+[data-storage-native-surface] p {margin:0;overflow-wrap:anywhere;}
+[data-storage-native-surface] label {display:flex;flex-wrap:wrap;align-items:center;gap:8px;color:var(--primary-text-color,var(--_hat-text));}
 .storage-compact {padding:12px 16px;max-height:248px;overflow:auto;}
 .storage-compact header {display:flex;align-items:center;gap:8px;min-width:0;}
 .storage-compact header strong {flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
@@ -2401,8 +2407,10 @@ class HAStorageMonitor extends HTMLElement {
     if (!surface) {
       surface = this.ownerDocument.createElement('section');
       surface.dataset.storageNativeSurface = '';
-      target.insertBefore(surface, target.firstChild);
     }
+    const header = [...target.children].find(child => child.classList?.contains('card-header'));
+    const anchor = header ? header.nextSibling : target.firstChild;
+    if (anchor !== surface) target.insertBefore(surface, anchor);
     const sources = this._nativeStatus?.sources || [], item = this._nativeItem();
     const selected = item?.source.source_uuid || this._nativeSourceChoice() || '';
     const html = '<p role="status">' + _esc(this._nativeReason()) + '</p>' +
