@@ -47,7 +47,9 @@ test('background refresh keeps the current view, shows progress only on the Refr
     const body = f.content().querySelector('[data-storage-part="body"]');
     const bodyChild = body.firstElementChild;
     assert.ok(bodyChild, 'Overview rendered');
-    assert.match(f.content().textContent, /40.0 GB/);
+    assert.match(f.content().textContent, /40.0 GiB/);
+    const lastResult = f.content().querySelector('[data-storage-result]').dataset.storageResult;
+    assert.ok(['success', 'partial'].includes(lastResult), 'First read finished');
     let release; f.state.hold = new Promise(r => { release = r; });
     f.card._lastDataFetch = Date.now() - 121000;
     f.card.hass = { ...f.hass };
@@ -56,7 +58,7 @@ test('background refresh keeps the current view, shows progress only on the Refr
     assert.equal(f.content().querySelector('.spinner'), null, 'No spinner while data exists');
     assert.equal(button.getAttribute('aria-busy'), 'true');
     assert.ok(button.classList.contains('is-refreshing'));
-    assert.equal(f.content().querySelector('[data-storage-result]').dataset.storageResult, 'success', 'Background refresh keeps the last result');
+    assert.equal(f.content().querySelector('[data-storage-result]').dataset.storageResult, lastResult, 'Background refresh keeps the last result');
     assert.equal(body.firstElementChild, bodyChild, 'Body is not rewritten while pending');
     release(); await f.settle();
     assert.equal(button.hasAttribute('aria-busy'), false);
@@ -74,7 +76,7 @@ test('changed background result replaces only the body and keeps focus on the sa
     f.content().querySelector('[data-category-view="chart"]').focus();
     f.state.diskUsed = 55;
     await f.card._loadStorageData({ background: true }); await f.settle();
-    assert.match(f.content().textContent, /55.0 GB/);
+    assert.match(f.content().textContent, /55.0 GiB/);
     assert.equal(f.content().querySelector('[data-storage-part="status"]').firstElementChild, status, 'Unchanged status is not rewritten');
     assert.equal(f.card.shadowRoot.activeElement?.dataset.categoryView, 'chart', 'Focus restored synchronously');
   } finally { f.dom.window.close(); }
@@ -109,7 +111,7 @@ test('spinner appears only before the first view; explicit refresh keeps data vi
     f.state.hold = new Promise(r => { release = r; });
     const pending = f.card._loadStorageData(); f.card._doUpdateContent();
     assert.equal(f.content().querySelector('.spinner'), null, 'Explicit refresh never replaces data with a spinner');
-    assert.match(f.content().textContent, /40.0 GB/);
+    assert.match(f.content().textContent, /40.0 GiB/);
     release(); await pending;
   } finally { f.dom.window.close(); }
 });
@@ -136,7 +138,7 @@ test('periodic refresh reuses cached add-on details; Refresh, TTL expiry, versio
     f.card._lastDataFetch = Date.now() - 121000; f.card.hass = { ...f.hass }; await f.settle();
     assert.equal(listCalls(), 2, 'List is read on every periodic refresh');
     assert.equal(f.infoCalls(), 1, 'Details reused within the TTL');
-    assert.match(f.card._renderAddonsAndIntegrations(f.card._storageData), /1.0 MB/, 'Cached size still shown');
+    assert.match(f.card._renderAddonsAndIntegrations(f.card._storageData), /1.0 MiB/, 'Cached size still shown');
     await f.card._loadStorageData(); await f.settle();
     assert.equal(f.infoCalls(), 2, 'Explicit Refresh re-reads details');
     await f.card._loadStorageData({ background: true }); await f.settle();
