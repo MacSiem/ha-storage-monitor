@@ -1,6 +1,6 @@
 # Changelog — Storage Monitor
 
-## 4.2.2 (Unreleased)
+## 4.2.2 (2026-12-05)
 
 - The automatic refresh every 2 minutes no longer replaces the card with a loading spinner. Current values, scroll position, focus and the selected tab stay in place; progress shows only on the Refresh button, and the content changes only when the values changed. Manual Refresh also keeps the loaded values visible.
 - Reduce Supervisor load: the automatic refresh reads the add-on list each time but reuses each add-on's details for up to 15 minutes (until its version changes). Refresh reads everything again.
