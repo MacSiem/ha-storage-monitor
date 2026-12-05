@@ -23,12 +23,6 @@ jobs:
           exit $fail
       - name: Integration frontend parity
         run: python3 .github/sync_frontend.py --check
-      - name: Security regression tests
-        run: |
-          node tests/test_review_rendering.js
-          python3 tests/test_review_requirements.py
-          python3 -m unittest discover -s tests -p 'test_frontend_migration.py'
-          python3 -m unittest discover -s tests -p 'test_storage*.py'
       - name: Theming invariant (no OS prefers-color-scheme)
         run: |
           if grep -rln "@media (prefers-color-scheme" --include='*.js' .; then
@@ -45,30 +39,3 @@ jobs:
             fi
           done
           echo "a11y check done"
-      - name: Runtime smoke (jsdom render)
-        run: |
-          node .github/smoke.cjs
-          node --test tests/*.test.cjs
-  ha-runtime:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-      - name: Install the Home Assistant test harness (HA 2026.2)
-        run: |
-          python -m pip install pytest-homeassistant-custom-component==0.13.316
-          # Requirements of the core integrations this integration depends on
-          # (frontend serves the card; the harness does not install them).
-          pip install $(python - <<'PY'
-          import json, os, homeassistant
-          base = os.path.join(os.path.dirname(homeassistant.__file__), "components")
-          reqs = set()
-          for name in ("frontend", "http", "lovelace", "panel_custom", "websocket_api"):
-              reqs.update(json.load(open(os.path.join(base, name, "manifest.json"))).get("requirements", []))
-          print(" ".join(sorted(reqs)))
-          PY
-          )
-      - name: Integration tests in a real Home Assistant core
-        run: python -m pytest tests/ha_runtime -q

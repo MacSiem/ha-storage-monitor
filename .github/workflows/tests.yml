@@ -1,0 +1,31 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned dependencies
+        run: npm ci
+      - name: Security regression tests
+        run: |
+          node tests/test_review_rendering.js
+          python3 tests/test_review_requirements.py
+          python3 -m unittest discover -s tests -p 'test_frontend_migration.py'
+          python3 -m unittest discover -s tests -p 'test_storage*.py'
+      - name: Runtime smoke (jsdom render)
+        run: |
+          node .github/smoke.cjs
+          node --test tests/*.test.cjs
