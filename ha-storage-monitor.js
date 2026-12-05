@@ -1179,6 +1179,16 @@ ha-icon {--mdc-icon-size:22px;color:var(--hat-s4,var(--primary-color,#2563eb));}
 [data-storage-native-surface] {display:grid;gap:8px;padding:0 16px 12px;font-size:13px;line-height:1.45;color:var(--secondary-text-color,var(--_hat-text-2));}
 [data-storage-native-surface] p {margin:0;overflow-wrap:anywhere;}
 [data-storage-native-surface] label {display:flex;flex-wrap:wrap;align-items:center;gap:8px;color:var(--primary-text-color,var(--_hat-text));}
+@container (max-width: 480px) {
+  .table-container {overflow-x:visible!important;}
+  .entity-table thead {display:none;}
+  .entity-table,.entity-table tbody,.entity-table tr,.entity-table td {display:block;width:auto;}
+  .entity-table tr {padding:10px 12px;border-bottom:1px solid var(--divider-color,var(--_hat-border));}
+  .entity-table td {padding:2px 0!important;border:0!important;overflow-wrap:anywhere;white-space:normal!important;}
+  .entity-table td:empty {display:none;}
+  .entity-table td:first-child {font-weight:600;}
+  .entity-table td[data-label]:not(:first-child)::before {content:attr(data-label) ": ";font-size:12px;color:var(--secondary-text-color,var(--_hat-text-2));}
+}
 .storage-compact {padding:12px 16px;max-height:248px;overflow:auto;}
 .storage-compact header {display:flex;align-items:center;gap:8px;min-width:0;}
 .storage-compact header strong {flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
@@ -4654,6 +4664,13 @@ ${STORAGE_PRESENTATION_CSS}
   // Binds controls inside one freshly written content part only, so unchanged
   // parts never receive duplicate listeners.
   _bindStorageBody(body) {
+    // Narrow cards stack table rows; each value keeps its column name.
+    for (const table of body.querySelectorAll('.entity-table')) {
+      const heads = [...table.querySelectorAll('thead th')].map(th => th.textContent.replace(/\s+/g, ' ').trim());
+      for (const row of table.querySelectorAll('tbody tr')) {
+        [...row.cells].forEach((cell, index) => { if (heads[index] && cell.colSpan === 1) cell.dataset.label = heads[index]; });
+      }
+    }
     body.querySelector('#closeCleanup')?.addEventListener('click', () => {
       this._cleanupOpen = false; this._doUpdateContent();
       this.shadowRoot.getElementById('cleanupBtn')?.focus({preventScroll: true});

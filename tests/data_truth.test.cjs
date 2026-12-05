@@ -374,3 +374,12 @@ test('backup category counts only proven local copies while inventory retains re
   }finally{dom.window.close();}
  }
 });
+test('narrow cards label every stacked table value with its column name',async()=>{
+ const {dom,card}=fixture({'/backups':{backups:[{name:'Labelled Backup',slug:'qa',size_bytes:2**20,date:'2026-10-06',type:'full'}]}});
+ try{await card._loadStorageData();card.setActiveTab('backups');card._doUpdateContent();
+  const row=[...card.shadowRoot.querySelectorAll('.entity-table tbody tr')].find(r=>r.textContent.includes('Labelled Backup'));
+  assert.ok(row,'backup row rendered');assert.equal(row.cells[1].dataset.label,'Main copy size');assert.equal(row.cells[2].dataset.label,'Date');
+  const css=[...card.shadowRoot.querySelectorAll('style')].map(s=>s.textContent).join('\n');
+  assert.match(css,/\.entity-table td\[data-label\]:not\(:first-child\)::before \{content:attr\(data-label\)/);
+ }finally{dom.window.close();}
+});
