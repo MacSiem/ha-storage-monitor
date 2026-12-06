@@ -1,5 +1,24 @@
 # Changelog — Storage Monitor
 
+## 5.4.0 (Unreleased)
+
+**New**
+
+- Card sizes for dashboards: `variant: button`, `tile` and `compact` with `appearance: card | flat | pill`, an optional `name` and `icon`, tap / hold / double-tap actions and the *Refresh now* quick action. Button and Tile can be a quarter-width card (at least 3 grid columns). They show one summary, for example *Disk · 72% · Backups OK, last 05:12*, coloured by the Full card's thresholds.
+- A tap opens the Full card in a dialog that keeps focus inside and closes with Esc, the close button or the browser back button.
+- Household members (not administrators) see the small sizes from the Integration entities, without any administrator request; a tap opens the entity details.
+- Integration entities: `binary_sensor.storage_monitor_problem` (disk at the error level or a failed automatic backup), used share per filesystem, Recorder database size, last automatic backup and a *Refresh now* button. Diagnostics hold counts and codes only.
+- Administrator action `ha_storage_monitor.refresh` measures now and can return the current values; the 30-minute sampling is unchanged.
+- Full card options `tabs`, `show_header` and `show_help`. The visual editor uses Home Assistant's form for size, appearance, interactions, tabs and title; clearing the size returns to the Full card.
+
+**Fixed**
+
+- The Recorder database category no longer always reads "Not measured": with the Integration it shows the measured database size (the same estimate as Home Assistant's System information), and after a restart the last size is kept until the Recorder has started.
+
+**Unchanged**
+
+- Cards without `variant` render the Full card exactly as in 5.3.0. Existing `tile` and `compact` cards keep their settings and now use the new small layout.
+
 ## 5.3.0 (2026-12-06)
 
 Storage Monitor is now also a Home Assistant integration. The dashboard card stays the same card; the integration is optional and adds measured history for filesystems that Home Assistant itself can see.

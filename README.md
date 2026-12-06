@@ -104,7 +104,7 @@ integration does not remove or overwrite existing resources. If another copy
 remains, identify it before removing it and retry the repair.
 
 For YAML-managed resources, replace only the old Storage Monitor resource with
-`/ha-storage-monitor-assets/ha-storage-monitor.js?v=5.3.0` as `type: module`,
+`/ha-storage-monitor-assets/ha-storage-monitor.js?v=5.4.0` as `type: module`,
 restart HA and refresh the browser. Keep all other resources. Without Repairs,
 the same URL can be added in the Resources UI after removing the old copy.
 Never load both copies simultaneously; they define the same card element.
@@ -125,7 +125,7 @@ odśwież przeglądarkę i sprawdź karty. Integracja nie przejmuje ani nie usuw
 cudzych zasobów; jeśli inna kopia pozostała, ustal jej pochodzenie przed usunięciem.
 
 W YAML zastąp tylko stary zasób Storage Monitor adresem
-`/ha-storage-monitor-assets/ha-storage-monitor.js?v=5.3.0` i `type: module`,
+`/ha-storage-monitor-assets/ha-storage-monitor.js?v=5.4.0` i `type: module`,
 uruchom HA ponownie i odśwież przeglądarkę. Bez Napraw można dodać ten adres w
 Zasobach po usunięciu starej kopii. Nie ładuj obu kopii jednocześnie.
 Powrót: usuń integrację oraz jej zasób (również ręczny), przywróć wydanie
@@ -236,12 +236,28 @@ to `/config/www/`, use `/local/ha-storage-monitor.js` instead.
 
 ## Automations
 
-The card is a display only: it creates no entities, services or events, so
-automations cannot use its values. The optional Integration can expose a
-*days until full* sensor per filesystem (enable it in the Integration options),
-for example `sensor.storage_monitor_config_full_in_days` for `/config`; the entity ID
-is the same in every language.
-For occupancy, use the disk sensors Home Assistant already provides:
+The card itself creates no entities. The optional Integration adds these
+entities on its *Storage Monitor* device (entity IDs are the same in every
+language; `config` is the slug of the measured filesystem):
+
+| Entity | Meaning |
+|---|---|
+| `binary_sensor.storage_monitor_problem` | On when a filesystem is at least 90 % full or full within 30 days, or the last automatic backup failed. Attribute `reasons`: `disk_critical`, `backup_failed`. |
+| `sensor.storage_monitor_config_used_percent` | Used share of each measured filesystem (%), sampled every 30 minutes. |
+| `sensor.storage_monitor_database_size` | Recorder database size, the same estimate as Settings → System → Repairs → System information (diagnostic). After a restart it keeps the last size until the Recorder has started. |
+| `sensor.storage_monitor_last_backup` | Time of the last successful automatic backup; attribute `last_attempt_failed`. |
+| `button.storage_monitor_refresh` | Measures now (diagnostic, administrators). |
+| `sensor.storage_monitor_config_full_in_days` | Optional *days until full* per filesystem (enable it in the Integration options). |
+
+The action `ha_storage_monitor.refresh` (administrators only) measures now
+without changing the 30-minute sampling and can return the current values:
+
+```yaml
+action: ha_storage_monitor.refresh
+response_variable: storage
+```
+
+The disk sensors Home Assistant already provides work as well:
 
 - **Home Assistant Supervisor** integration (HA OS / Supervised): the *Home
   Assistant Host* device has *Disk free*, *Disk used* and *Disk total* sensors.
@@ -266,6 +282,23 @@ template:
         state: >
           {{ (states('sensor.home_assistant_host_disk_used') | float
               / states('sensor.home_assistant_host_disk_total') | float * 100) | round(1) }}
+```
+
+```yaml
+# Automation: notify when Storage Monitor reports a problem
+alias: Storage problem
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.storage_monitor_problem
+    to: "on"
+    for: "00:15:00"
+actions:
+  - action: persistent_notification.create
+    data:
+      title: Storage problem
+      message: >
+        {{ state_attr('binary_sensor.storage_monitor_problem', 'reasons') | join(', ') }}.
+        Open Storage Monitor to review the disk and backups.
 ```
 
 ```yaml
@@ -342,27 +375,69 @@ install links, which only open if you click them.
 
 ## Variants, history and comparison
 
+### Card sizes for dashboards
+
 | Setting | Values | Behavior |
 |---|---|---|
-| `variant` | `tile`, `compact`, `full` | Missing or unrecognized values render Full. The card picker creates Compact. |
+| `variant` | `button`, `tile`, `compact`, `full` | Missing or unrecognized values render the Full card exactly as in 5.3. The card picker creates Compact. |
+| `appearance` | `card`, `flat`, `pill` | Look of the small sizes; `pill` matches round dashboard buttons. |
+| `name`, `icon` | text, `mdi:` icon | Override the small-size label (default *Disk*, or your `title`) and icon. |
+| `quick_actions` | `refresh` | Administrator *Refresh now* button on the small sizes (shown by default). |
+| `tap_target`, `hold_action`, `double_tap_action` | `full`, `more-info`, `navigate`, `none` | Tap opens the Full card in a dialog by default. |
+| `tabs`, `show_header`, `show_help` | tab list, true/false | Full card only: visible tabs, title and help sections. |
 | `default_tab` | `overview`, `addons`, `backups`, `files`, `trend` | An explicit value selects the initial Full tab. Otherwise the saved tab or Overview is used. |
 | Legacy `top` | Saved key or `default_tab` | Opens Resources and folders with the measured ranking expanded. |
 | Legacy `cleanup` | Saved key or `default_tab` | Opens Overview with a notice about the cleanup review action. It performs no cleanup. |
 
+The small sizes show one summary, for example *Disk · 72% · Backups OK, last
+05:12*: the used share, then the last automatic backup (or free space without
+the Integration). The colour follows the Full card's thresholds: warning at
+80 % or a forecast below 60 days, error at 90 %, a forecast below 30 days or a
+failed automatic backup.
+
+- **Button** (6 × 1 grid cells, at least 3 columns) and **Tile** (6 × 1, up to 2
+  rows): label, value and the Refresh action; on half-width phone cards only the
+  value is shown.
+- **Compact** (full width, automatic height): the same summary on two lines.
+- **Full**: the complete card. From a small size it opens in a dialog that keeps
+  focus inside, closes with Esc, the close button or the browser back button and
+  shares the small card's current measurement.
+
+Administrators see the card's own measurement; before the first read the last
+known values of the Integration entities are shown. Household members (not
+administrators) see the same summary read from the Integration entities, with
+no administrator requests; a tap opens the entity details. Without the
+Integration they see *No access*.
+
+```yaml
+type: custom:ha-storage-monitor
+variant: button
+appearance: pill
+```
+
+```yaml
+type: custom:ha-storage-monitor
+variant: tile
+name: NAS
+```
+
+```yaml
+type: custom:ha-storage-monitor
+variant: compact
+tap_target: more-info
+tap_entity: binary_sensor.storage_monitor_problem
+```
+
 `default_tab` applies when a card is created or that setting changes. Title edits
 preserve current navigation. Reading a saved tab performs no migration write.
-Navigation writes preserve unrelated saved fields.
-
-Tile uses six section columns and one row. Compact has a small capacity summary
-and at most two actions: Open full view and Refresh. Both share the selected
-filesystem, snapshot, original source times and administrator policy with Full.
-An invalid or unavailable pair never falls back to another disk.
-
-Open full view uses the product-owned `ha-storage-monitor-full-view` element.
-It receives current `hass`, shares the current snapshot and returns focus when
-closed. Account, authority, instance, connection or online-session changes close
-the view and invalidate pending history. Opening Full does not request Recorder
-automatically. No variant creates sensors or changes dashboards.
+Navigation writes preserve unrelated saved fields. All small sizes share the
+selected filesystem, snapshot, original source times and administrator policy
+with Full. An invalid or unavailable pair never falls back to another disk.
+Account, authority, instance, connection or online-session changes close the
+Full dialog and invalidate pending history. Opening Full does not request
+Recorder automatically. No variant creates sensors or changes dashboards. The
+visual editor sets size, appearance, interactions, tabs and title with Home
+Assistant's own form; clearing the size returns to the Full card.
 
 Example for a new card, using existing sensors:
 
@@ -425,8 +500,11 @@ Pomiary encji są pokazywane w dziesiętnych GB, a pomiar Supervisor w GiB.
 
 Edytor integracji może zaproponować jednoznaczną aktywną parę zajęte / wolne z System Monitor dla danego filesystemu. Zastosowanie wymaga jawnego potwierdzenia; istniejące ręczne mapowanie ma pierwszeństwo. Para pokazuje oba pomiary, bez wyliczania pojemności, procentu ani historii. Brak, wyłączenie lub kolizja pozostają nieznane.
 
-Stary YAML bez `variant` zachowuje Full. Nowy picker daje Compact. Tile i Compact
-pokazują wybrany dysk, zajętość, wolne miejsce i jakość źródła. Wolne obliczone
+Stary YAML bez `variant` zachowuje Full. Nowy picker daje Compact. Rozmiary
+`button`, `tile` i `compact` (z `appearance: card | flat | pill`) pokazują jedno
+podsumowanie, np. „Dysk · 72% · Kopie OK, ostatnia 05:12”; dotknięcie otwiera
+pełną kartę w oknie. Domownicy bez uprawnień administratora widzą to samo
+podsumowanie z encji integracji, bez zapytań administracyjnych. Wolne obliczone
 z pary encji nie jest trzecim pomiarem. Kategorie Supervisor mają inny zakres
 i nie tworzą pełnego bilansu tego filesystemu. Błędna para nie przełącza dysku.
 

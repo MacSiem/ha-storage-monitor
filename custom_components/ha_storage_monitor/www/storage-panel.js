@@ -1,4 +1,4 @@
-/* Storage Monitor 5.3.0 — native panel adapter. Public code, no household data. */
+/* Storage Monitor 5.4.0 — native panel adapter. Public code, no household data. */
 (() => {
   'use strict';
   class StorageMonitorPanel extends HTMLElement {
