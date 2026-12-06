@@ -1,6 +1,6 @@
 # Changelog — Storage Monitor
 
-## 5.4.0 (Unreleased)
+## 5.4.0 (2026-12-06)
 
 **New**
 
