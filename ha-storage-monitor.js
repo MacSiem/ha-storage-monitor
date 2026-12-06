@@ -2603,6 +2603,44 @@ dialog[data-ha-tools-placement]{box-sizing:border-box;width:min(640px,calc(100vw
 
 // END STORAGE_DASHBOARD_PLACEMENT
 
+// Read-only values from the Storage Monitor integration's own entities. Every
+// signed-in user can read entity states, so these work without the
+// administrator-only WebSocket commands. Entities are found in the entity
+// registry by platform and translation key (renamed entity IDs keep working);
+// without a registry the default entity IDs are used.
+const SMON_DOMAIN = 'ha_storage_monitor';
+const SMON_DEFAULT_IDS = {database_size: 'sensor.storage_monitor_database_size', last_backup: 'sensor.storage_monitor_last_backup',
+  problem: 'binary_sensor.storage_monitor_problem', refresh: 'button.storage_monitor_refresh'};
+const _smonEntityIndex = new WeakMap();
+function smonEntityIds(hass) {
+  const registry = hass?.entities;
+  if (!registry || typeof registry !== 'object') {
+    const states = Object.keys(hass?.states || {});
+    const pick = suffix => states.filter(id => id.startsWith('sensor.storage_monitor_') && id.endsWith('_' + suffix)).sort();
+    return {used_percent: pick('used_percent'), full_in_days: pick('full_in_days'),
+      ...Object.fromEntries(Object.entries(SMON_DEFAULT_IDS).map(([key, id]) => [key, hass?.states?.[id] ? id : null]))};
+  }
+  let index = _smonEntityIndex.get(registry);
+  if (!index) {
+    const own = Object.values(registry).filter(item => item && item.platform === SMON_DOMAIN && typeof item.entity_id === 'string');
+    const all = (key, domain) => own.filter(item => item.translation_key === key && item.entity_id.startsWith(domain + '.')).map(item => item.entity_id).sort();
+    index = {used_percent: all('used_percent', 'sensor'), full_in_days: all('full_in_days', 'sensor'),
+      database_size: all('database_size', 'sensor')[0] || null, last_backup: all('last_backup', 'sensor')[0] || null,
+      problem: all('problem', 'binary_sensor')[0] || null, refresh: all('refresh', 'button')[0] || null};
+    _smonEntityIndex.set(registry, index);
+  }
+  return index;
+}
+const _smonLive = state => state && !['unavailable', 'unknown', ''].includes(state.state) ? state : null;
+// Recorder database size in MiB, or null when the integration has not measured it.
+function smonDatabaseSize(hass) {
+  const id = smonEntityIds(hass).database_size, state = _smonLive(id && hass?.states?.[id]);
+  const bytes = state ? _storageBytes(state.state, state.attributes) : null;
+  if (bytes === null || bytes <= 0) return null;
+  const engine = typeof state.attributes?.engine === 'string' && /^[a-z]+$/.test(state.attributes.engine) ? state.attributes.engine : null;
+  return {mib: bytes / 2 ** 20, engine};
+}
+
 class HAStorageMonitor extends HTMLElement {
   static get storageBackendSchemaVersion() { return 1; }
   static getConfigElement() { return document.createElement('ha-storage-monitor-editor'); }
@@ -3763,10 +3801,22 @@ class HAStorageMonitor extends HTMLElement {
   }
 
   _categorySource(category) {
+    if (category.recorderSize) return this._label('Storage Monitor integration · Recorder database size', 'Integracja Storage Monitor · rozmiar bazy Recorder') + (category.engine ? ' (' + category.engine + ')' : '');
     if (category.sourceUnavailable) return this._label('Unavailable for the selected filesystem', 'Niedostępne dla wybranego filesystemu');
     if (category.name === 'Backups' || category.name === this._categoryLabel('Backups')) return this._label('Supervisor /backups · size_bytes · local backup folder', 'Supervisor /backups · size_bytes · lokalny folder kopii');
     if (category.name === 'Add-ons' || category.name === this._categoryLabel('Add-ons')) return 'Supervisor /addons/<slug>/info · disk_usage';
     return this._label('No measured size source', 'Brak źródła zmierzonego rozmiaru');
+  }
+
+  // S1: Supervisor and the HA process filesystem have no Recorder size of
+  // their own. The integration measures it (database_size sensor); the size is
+  // overlaid at render time and the stored measurement stays unchanged.
+  _withDatabaseSize(d) {
+    if (!d || !Array.isArray(d.categories) || !['supervisor', 'local_fs_samples'].includes(d.source)) return d;
+    const db = smonDatabaseSize(this._hass);
+    if (!db) return d;
+    return {...d, dbSizeMB: db.engine === 'sqlite' ? db.mib : 0, categories: d.categories.map(category => category.name !== 'Database (Recorder)' ? category :
+      {...category, size: db.mib, measured: true, sourceUnavailable: false, recorderSize: true, engine: db.engine})};
   }
 
   _categorySize(mib) {
@@ -5181,7 +5231,7 @@ ${STORAGE_PRESENTATION_CSS}
       return;
     }
 
-    const d = this._storageData;
+    const d = this._withDatabaseSize(this._storageData);
     let body = '';
     if (this._cleanupOpen) body = this._renderCleanupAction(d);
     else if (this._activeTab === 'overview') body = this._renderOverview(d);
