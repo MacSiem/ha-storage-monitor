@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
+from homeassistant.components.sensor import RestoreSensor, SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfInformation, UnitOfTime
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import slugify
@@ -96,8 +96,12 @@ class StorageForecastSensor(_SourceSensor):
                 ("quality", "reason", "sample_count", "method", "measured_at")}
 
 
-class StorageDatabaseSensor(StorageEntity, SensorEntity):
-    """Recorder database size, the same estimate as HA's System information."""
+class StorageDatabaseSensor(StorageEntity, RestoreSensor):
+    """Recorder database size, the same estimate as HA's System information.
+
+    The Recorder starts after Home Assistant; until its first measurement the
+    last known size is kept (reason recorder_starting), never "unknown".
+    """
 
     _attr_device_class = SensorDeviceClass.DATA_SIZE
     _attr_native_unit_of_measurement = UnitOfInformation.BYTES
@@ -108,14 +112,32 @@ class StorageDatabaseSensor(StorageEntity, SensorEntity):
 
     def __init__(self, coordinator):
         super().__init__(coordinator, "database_size", "sensor")
+        self._restored = None
+
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        data = await self.async_get_last_sensor_data()
+        last = await self.async_get_last_state()
+        value = data.native_value if data else None
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 and last is not None:
+            measured = last.attributes.get("measured_at")
+            engine = last.attributes.get("engine")
+            self._restored = {"bytes": int(value), "engine": engine if isinstance(engine, str) else None,
+                              "measured_at": measured if isinstance(measured, (int, float)) else None}
+
+    def _value(self):
+        database = self.coordinator.database
+        if database.get("bytes") is None and database.get("reason") == "recorder_starting" and self._restored:
+            return {**self._restored, "reason": "recorder_starting"}
+        return database
 
     @property
     def native_value(self):
-        return self.coordinator.database.get("bytes")
+        return self._value().get("bytes")
 
     @property
     def extra_state_attributes(self):
-        database = self.coordinator.database
+        database = self._value()
         return {"engine": database.get("engine"), "reason": database.get("reason"),
                 "measured_at": database.get("measured_at")}
 

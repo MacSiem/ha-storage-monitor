@@ -345,3 +345,37 @@ async def test_diagnostics_hold_counts_and_codes_only(hass, disk):
     assert result["options"] == {"show_panel": True, "native_forecast": True}
     assert _no_paths(result)
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_database_size_keeps_the_last_known_value_until_the_recorder_is_ready(hass, disk):
+    """After a restart the tile shows the last size, never "unknown", until the first measurement."""
+    from homeassistant.core import State
+    from pytest_homeassistant_custom_component.common import mock_restore_cache_with_extra_data
+
+    entity_id = "sensor.storage_monitor_database_size"
+    mock_restore_cache_with_extra_data(hass, [(
+        State(entity_id, "512.0", {"engine": "sqlite", "measured_at": 1_700_000_000.0}),
+        {"native_value": 536870912, "native_unit_of_measurement": "B"},
+    )])
+    starting = {"bytes": None, "engine": "sqlite", "reason": "recorder_starting", "measured_at": None}
+
+    async def _starting(_hass, **_kwargs):
+        return dict(starting)
+
+    with patch.object(coordinator_module, "async_measure_database", _starting):
+        entry = await _create_entry(hass, mountpoints=["/config"])
+        await hass.async_block_till_done()
+        state = hass.states.get(entity_id)
+        assert float(state.state) == 512.0, state
+        assert state.attributes["reason"] == "recorder_starting"
+        assert state.attributes["measured_at"] == 1_700_000_000.0
+        coordinator = entry.runtime_data
+        coordinator.database = {"bytes": 1048576, "engine": "sqlite", "reason": None, "measured_at": 1_700_000_100.0}
+        coordinator.async_update_listeners()
+        await hass.async_block_till_done()
+        assert float(hass.states.get(entity_id).state) == 1.0
+        coordinator.database = {"bytes": None, "engine": None, "reason": "query_failed", "measured_at": None}
+        coordinator.async_update_listeners()
+        await hass.async_block_till_done()
+        assert hass.states.get(entity_id).state == "unknown"
+        assert await hass.config_entries.async_unload(entry.entry_id)
