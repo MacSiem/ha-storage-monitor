@@ -139,7 +139,8 @@ test('tap opens the full card in the shared dialog with the owner\'s data and fu
   const view=f.card._fullView;assert.equal(view.localName,'ha-tools-full-card-dialog-v1');
   assert.equal(view.shadowRoot.querySelector('#t').textContent,'Home server');
   const full=view._card;assert.equal(full._variant(),'full');
-  assert.deepEqual({...full._raw},{title:'Home server',default_tab:'backups',tabs:['overview','backups'],show_help:false,variant:'full',show_support:false});
+  assert.deepEqual({...full._raw},{title:'Home server',default_tab:'backups',tabs:['overview','backups'],show_help:false,variant:'full',show_support:false,show_header:false});
+  assert.match(full.shadowRoot.innerHTML,/\.card-header h2\{display:none\}/,'The dialog header carries the title once');
   assert.equal(full._storageData,f.card._storageData);assert.equal(f.calls.length,reads,'The dialog reuses the owner measurement');
   assert.deepEqual([...full.shadowRoot.querySelectorAll('.tab-button')].map(b=>b.dataset.tab),['overview','backups']);
   assert.equal(full._activeTab,'backups');assert.match(full.shadowRoot.innerHTML,/\.storage-help\{display:none!important\}/);

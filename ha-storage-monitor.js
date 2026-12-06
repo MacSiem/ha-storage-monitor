@@ -4385,6 +4385,8 @@ class HAStorageMonitor extends HTMLElement {
     const tabs = this._layout?.tabs || SMON_TABS;
     if (out.default_tab === undefined && tabs.includes('trend')) out.default_tab = 'trend';
     out.show_support = false;
+    // The dialog header already shows the title.
+    if (out.show_header === undefined) out.show_header = false;
     return out;
   }
 
