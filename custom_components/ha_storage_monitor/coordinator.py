@@ -12,6 +12,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from .const import CONF_BINDINGS, DOMAIN
 from .filesystem import sample_source
+from .health import async_measure_database, backup_status
 from .persistence import VerifiedStore
 from .runtime import RuntimeUnavailable, StorageRuntime
 
@@ -31,7 +32,11 @@ class StorageCoordinator(DataUpdateCoordinator):
         self.engine = StorageRuntime(bindings, self._async_sample, self._verified.save)
         self._cancel_timer = None
         self._cancel_stop = None
+        self._cancel_backup = None
         self.active = False
+        # Recorder size and backup results; refreshed with every sample tick.
+        self.database = {"bytes": None, "engine": None, "reason": "not_measured", "measured_at": None}
+        self.backup = {"available": False, "last_completed": None, "last_attempted": None, "last_attempt_failed": False}
 
     async def _async_sample(self, binding):
         return await self.hass.async_add_executor_job(sample_source, binding)
@@ -54,6 +59,50 @@ class StorageCoordinator(DataUpdateCoordinator):
         self._cancel_timer = async_track_time_interval(
             self.hass, self._async_tick, timedelta(minutes=30))
         self._cancel_stop = self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, self._async_hass_stop)
+        self._subscribe_backup_events()
+        if self.database["reason"] == "recorder_starting":
+            self.entry.async_create_background_task(
+                self.hass, self._async_measure_when_recorder_ready(), f"{DOMAIN} database size")
+
+    def _subscribe_backup_events(self):
+        """Backup results change at the end of a backup, not on the sample tick."""
+        if "backup" not in self.hass.config.components:
+            return
+        try:
+            from homeassistant.components.backup import async_get_manager  # noqa: PLC0415
+
+            subscribe = async_get_manager(self.hass).async_subscribe_events
+        except Exception:  # noqa: BLE001 - optional dependency
+            return
+
+        def _on_event(_event):
+            if not self.active:
+                return
+            backup = backup_status(self.hass)
+            if backup != self.backup:
+                self.backup = backup
+                self.async_update_listeners()
+
+        self._cancel_backup = subscribe(_on_event)
+
+    async def _async_measure_when_recorder_ready(self):
+        from homeassistant.helpers.recorder import get_instance  # noqa: PLC0415
+
+        try:
+            await get_instance(self.hass).async_db_ready
+        except Exception:  # noqa: BLE001 - the next tick reports the reason
+            return
+        if self.active:
+            self.database = await async_measure_database(self.hass)
+            self.async_update_listeners()
+
+    async def async_refresh_now(self):
+        """Service/button refresh: same throttled sampling as the 30 minute tick."""
+        if not self.active:
+            raise RuntimeUnavailable("integration_unloaded")
+        await self.async_refresh()
+        if not self.last_update_success:
+            raise RuntimeUnavailable("refresh_failed")
 
     async def _async_hass_stop(self, _event):
         # The event bus removes a once-listener before invoking it.
@@ -67,9 +116,12 @@ class StorageCoordinator(DataUpdateCoordinator):
     async def _async_update_data(self):
         try:
             await self.engine.refresh()
-            return self.engine.status()
+            status = self.engine.status()
         except RuntimeUnavailable as err:
             raise UpdateFailed(str(err)) from err
+        self.database = await async_measure_database(self.hass)
+        self.backup = backup_status(self.hass)
+        return status
 
     async def async_stop(self):
         self.active = False
@@ -79,4 +131,7 @@ class StorageCoordinator(DataUpdateCoordinator):
         if self._cancel_stop:
             self._cancel_stop()
             self._cancel_stop = None
+        if self._cancel_backup:
+            self._cancel_backup()
+            self._cancel_backup = None
         await self.engine.stop()

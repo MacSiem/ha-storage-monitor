@@ -1,7 +1,7 @@
 {
   "domain": "ha_storage_monitor",
   "name": "Storage Monitor",
-  "after_dependencies": ["systemmonitor"],
+  "after_dependencies": ["backup", "recorder", "systemmonitor"],
   "codeowners": ["@MacSiem"],
   "config_flow": true,
   "dependencies": ["frontend", "http", "lovelace", "panel_custom", "websocket_api"],

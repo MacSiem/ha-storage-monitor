@@ -2,22 +2,63 @@
 from __future__ import annotations
 
 from homeassistant.const import Platform
-from homeassistant.exceptions import ConfigEntryError
+from homeassistant.core import SupportsResponse
+from homeassistant.exceptions import ConfigEntryError, HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.service import async_register_admin_service
 
 from . import frontend, websocket_api
-from .const import CARD_URL, DOMAIN
+from .const import CARD_URL, DOMAIN, SERVICE_REFRESH
 from .coordinator import StorageCoordinator
+from .health import used_percent
 from .persistence import PersistenceError
 from .runtime import RuntimeUnavailable
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
-PLATFORMS = [Platform.SENSOR]
+PLATFORMS = [Platform.BINARY_SENSOR, Platform.BUTTON, Platform.SENSOR]
 
 
 async def async_setup(hass, config):
+    async def refresh(call):
+        return await _async_refresh_service(hass, call)
+
+    async_register_admin_service(hass, DOMAIN, SERVICE_REFRESH, refresh,
+                                 supports_response=SupportsResponse.OPTIONAL)
     return True
+
+
+async def _async_refresh_service(hass, call):
+    """Administrator refresh. Filesystems keep the 30 minute sample interval:
+    a source sampled less than 30 minutes ago is not sampled again."""
+    coordinators = [item for item in hass.data.get(DOMAIN, {}).values() if item.active]
+    if not coordinators:
+        raise ServiceValidationError("Storage Monitor is not loaded", translation_domain=DOMAIN,
+                                     translation_key="not_loaded")
+    result = []
+    for coordinator in coordinators:
+        try:
+            await coordinator.async_refresh_now()
+            status = coordinator.engine.status()
+        except RuntimeUnavailable as err:
+            raise HomeAssistantError("Storage history is unavailable", translation_domain=DOMAIN,
+                                     translation_key="refresh_failed") from err
+        database, backup = coordinator.database, coordinator.backup
+        # Codes, numbers and timestamps only: no labels, paths or file names.
+        result.append({
+            "entry_id": coordinator.entry.entry_id,
+            "sources": [{"source_uuid": item["source"]["source_uuid"],
+                         "used_percent": used_percent(item["current"]),
+                         "measured_at": item["current"]["measured_at"] if item["current"] else None,
+                         "full_in_days": item["forecast"]["full_in_days"],
+                         "quality": item["forecast"]["quality"], "error": item["error"]}
+                        for item in status["sources"]],
+            "database": {"bytes": database.get("bytes"), "engine": database.get("engine"),
+                         "reason": database.get("reason")},
+            "backup": {"last_completed": backup.get("last_completed"),
+                       "last_attempt_failed": backup.get("last_attempt_failed") is True},
+        })
+    return {"entries": result} if call.return_response else None
 
 
 async def async_setup_entry(hass, entry):

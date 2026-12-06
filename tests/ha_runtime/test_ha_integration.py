@@ -18,7 +18,7 @@ from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.ha_storage_monitor import coordinator as coordinator_module
-from custom_components.ha_storage_monitor.const import CARD_URL, DOMAIN, PANEL_PATH
+from custom_components.ha_storage_monitor.const import CARD_URL, DOMAIN, PANEL_PATH, VERSION
 
 MOUNTS = {
     "/": {"mountpoint": "/", "root": "/", "major_minor": "0:40", "fstype": "overlay", "device": "overlay"},
@@ -35,6 +35,8 @@ class FakeDisk:
 
     def __init__(self):
         self.threads = []
+        self.samples = 0
+        self.used_bytes = 40 * 10**9
 
     def inventory(self):
         self.threads.append(threading.current_thread())
@@ -43,9 +45,11 @@ class FakeDisk:
 
     def sample(self, binding):
         self.threads.append(threading.current_thread())
+        self.samples += 1
         import time
         return {"timestamp": time.time(), "identity": "id-" + binding["mountpoint"],
-                "total_bytes": 100 * 10**9, "used_bytes": 40 * 10**9, "free_bytes": 55 * 10**9,
+                "total_bytes": 100 * 10**9, "used_bytes": self.used_bytes,
+                "free_bytes": 95 * 10**9 - self.used_bytes,
                 "reserved_bytes": 5 * 10**9, "free_semantics": "available_to_process",
                 "scope": "ha_process_filesystem"}
 
@@ -161,8 +165,9 @@ async def test_forecast_sensor_is_translated_and_belongs_to_a_service_device(has
     assert await async_setup_component(hass, "lovelace", {})
     entry = await _create_entry(hass, mountpoints=["/config"], native_forecast=True)
     entities = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
-    assert len(entities) == 1
-    entity = entities[0]
+    forecast = [item for item in entities if item.translation_key == "full_in_days"]
+    assert len(forecast) == 1
+    entity = forecast[0]
     assert entity.translation_key == "full_in_days"
     assert entity.unique_id.endswith("_full_in_days")
     state = hass.states.get(entity.entity_id)
@@ -170,7 +175,7 @@ async def test_forecast_sensor_is_translated_and_belongs_to_a_service_device(has
     assert entity.entity_id == "sensor.storage_monitor_config_full_in_days"
     device = dr.async_get(hass).async_get(entity.device_id)
     assert device.entry_type is dr.DeviceEntryType.SERVICE and device.name == "Storage Monitor"
-    assert device.sw_version == "5.3.0"
+    assert device.sw_version == VERSION
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
@@ -179,7 +184,10 @@ async def test_forecast_entity_id_does_not_depend_on_language(hass, disk):
     assert await async_setup_component(hass, "lovelace", {})
     entry = await _create_entry(hass, mountpoints=["/config"], native_forecast=True)
     entities = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
-    assert [item.entity_id for item in entities] == ["sensor.storage_monitor_config_full_in_days"]
+    assert sorted(item.entity_id for item in entities) == [
+        "binary_sensor.storage_monitor_problem", "button.storage_monitor_refresh",
+        "sensor.storage_monitor_config_full_in_days", "sensor.storage_monitor_config_used_percent",
+        "sensor.storage_monitor_database_size", "sensor.storage_monitor_last_backup"]
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
@@ -204,3 +212,136 @@ async def test_sampling_interval_is_thirty_minutes(hass, disk):
     assert coordinator_module.timedelta(minutes=30).total_seconds() == 1800
     from custom_components.ha_storage_monitor.runtime import SAMPLE_SECONDS
     assert SAMPLE_SECONDS == 1800
+
+
+# ---- 5.4 entities, refresh action and Recorder database size -------------
+
+def _no_paths(value):
+    """Attributes and responses carry codes and numbers, never paths or file names."""
+    text = json.dumps(value, default=str)
+    return "/config" not in text and ".db" not in text and "home-assistant_v2" not in text
+
+
+async def test_entities_have_stable_ids_categories_and_no_paths(hass, disk):
+    assert await async_setup_component(hass, "lovelace", {})
+    entry = await _create_entry(hass, mountpoints=["/config"])
+    registry = er.async_get(hass)
+    entities = {item.entity_id: item for item in er.async_entries_for_config_entry(registry, entry.entry_id)}
+    assert sorted(entities) == [
+        "binary_sensor.storage_monitor_problem", "button.storage_monitor_refresh",
+        "sensor.storage_monitor_config_used_percent", "sensor.storage_monitor_database_size",
+        "sensor.storage_monitor_last_backup"]
+    used = entities["sensor.storage_monitor_config_used_percent"]
+    assert used.unique_id.endswith("_used_percent") and used.translation_key == "used_percent"
+    assert used.entity_category is None
+    for key in ("problem", "refresh", "database_size", "last_backup"):
+        item = next(e for e in entities.values() if e.translation_key == key)
+        assert item.unique_id == f"{entry.entry_id}_{key}"
+    assert entities["sensor.storage_monitor_database_size"].entity_category is er.EntityCategory.DIAGNOSTIC
+    assert entities["button.storage_monitor_refresh"].entity_category is er.EntityCategory.DIAGNOSTIC
+    state = hass.states.get("sensor.storage_monitor_config_used_percent")
+    assert float(state.state) == 40.0
+    assert state.attributes["unit_of_measurement"] == "%" and state.attributes["state_class"] == "measurement"
+    assert state.name == "Storage Monitor /config used"
+    problem = hass.states.get("binary_sensor.storage_monitor_problem")
+    assert problem.state == "off" and problem.attributes["device_class"] == "problem"
+    assert problem.attributes["reasons"] == []
+    database = hass.states.get("sensor.storage_monitor_database_size")
+    assert database.state == "unknown" and database.attributes["reason"] == "recorder_not_loaded"
+    assert database.attributes["device_class"] == "data_size" and database.attributes["state_class"] == "measurement"
+    assert hass.states.get("sensor.storage_monitor_last_backup").state == "unavailable"
+    for entity_id in entities:
+        # The friendly name keeps the 5.3 per-filesystem label; attributes never carry it.
+        attributes = {k: v for k, v in hass.states.get(entity_id).attributes.items() if k != "friendly_name"}
+        assert _no_paths(attributes), entity_id
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_problem_sensor_turns_on_at_the_card_error_level(hass, disk):
+    disk.used_bytes = 91 * 10**9
+    assert await async_setup_component(hass, "lovelace", {})
+    entry = await _create_entry(hass, mountpoints=["/config"])
+    problem = hass.states.get("binary_sensor.storage_monitor_problem")
+    assert problem.state == "on" and problem.attributes["reasons"] == ["disk_critical"]
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_refresh_action_is_admin_only_and_keeps_the_sample_interval(hass, disk, hass_admin_user, hass_read_only_user):
+    from homeassistant.core import Context
+    from homeassistant.exceptions import Unauthorized
+    assert await async_setup_component(hass, "lovelace", {})
+    entry = await _create_entry(hass, mountpoints=["/config"])
+    assert hass.services.has_service(DOMAIN, "refresh")
+    samples = disk.samples
+    response = await hass.services.async_call(DOMAIN, "refresh", {}, blocking=True, return_response=True,
+                                              context=Context(user_id=hass_admin_user.id))
+    assert disk.samples == samples, "a source sampled less than 30 minutes ago is not sampled again"
+    [result] = response["entries"]
+    assert result["entry_id"] == entry.entry_id
+    assert result["sources"][0]["used_percent"] == 40.0 and result["sources"][0]["error"] is None
+    assert set(result["database"]) == {"bytes", "engine", "reason"}
+    assert _no_paths(response)
+    with pytest.raises(Unauthorized):
+        await hass.services.async_call(DOMAIN, "refresh", {}, blocking=True,
+                                       context=Context(user_id=hass_read_only_user.id))
+    # Automations (no user) may refresh; the action is read-only and throttled.
+    await hass.services.async_call(DOMAIN, "refresh", {}, blocking=True)
+    assert disk.samples == samples
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_refresh_button_passes_the_pressing_user_to_the_action(hass, disk, hass_admin_user, hass_read_only_user):
+    from homeassistant.core import Context
+    from homeassistant.exceptions import Unauthorized
+    assert await async_setup_component(hass, "lovelace", {})
+    entry = await _create_entry(hass, mountpoints=["/config"])
+    calls = []
+    original = hass.data[DOMAIN][entry.entry_id].async_refresh_now
+
+    async def spy():
+        calls.append(True)
+        await original()
+
+    hass.data[DOMAIN][entry.entry_id].async_refresh_now = spy
+    await hass.services.async_call("button", "press", {"entity_id": "button.storage_monitor_refresh"},
+                                   blocking=True, context=Context(user_id=hass_admin_user.id))
+    assert calls == [True]
+    with pytest.raises(Unauthorized):
+        await hass.services.async_call("button", "press", {"entity_id": "button.storage_monitor_refresh"},
+                                       blocking=True, context=Context(user_id=hass_read_only_user.id))
+    assert calls == [True]
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_backup_status_reports_the_last_automatic_backup_and_a_failed_attempt(hass, disk):
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    completed = datetime(2026, 12, 6, 5, 12, tzinfo=timezone.utc)
+    data = SimpleNamespace(last_completed_automatic_backup=completed, last_attempted_automatic_backup=completed)
+    manager = SimpleNamespace(config=SimpleNamespace(data=data), async_subscribe_events=lambda callback: (lambda: None))
+    hass.config.components.add("backup")
+    with patch("homeassistant.components.backup.async_get_manager", return_value=manager):
+        assert await async_setup_component(hass, "lovelace", {})
+        entry = await _create_entry(hass, mountpoints=["/config"])
+        state = hass.states.get("sensor.storage_monitor_last_backup")
+        assert state.state == "2026-12-06T05:12:00+00:00"
+        assert state.attributes["last_attempt_failed"] is False
+        assert hass.states.get("binary_sensor.storage_monitor_problem").state == "off"
+        data.last_attempted_automatic_backup = datetime(2026, 12, 7, 5, 0, tzinfo=timezone.utc)
+        await hass.services.async_call(DOMAIN, "refresh", {}, blocking=True)
+        await hass.async_block_till_done()
+        assert hass.states.get("sensor.storage_monitor_last_backup").attributes["last_attempt_failed"] is True
+        problem = hass.states.get("binary_sensor.storage_monitor_problem")
+        assert problem.state == "on" and problem.attributes["reasons"] == ["backup_failed"]
+        assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_diagnostics_hold_counts_and_codes_only(hass, disk):
+    from custom_components.ha_storage_monitor.diagnostics import async_get_config_entry_diagnostics
+    assert await async_setup_component(hass, "lovelace", {})
+    entry = await _create_entry(hass, mountpoints=["/config"], native_forecast=True)
+    result = await async_get_config_entry_diagnostics(hass, entry)
+    assert result["sources"]["bound"] == 1 and result["sources"]["with_current_sample"] == 1
+    assert result["options"] == {"show_panel": True, "native_forecast": True}
+    assert _no_paths(result)
+    assert await hass.config_entries.async_unload(entry.entry_id)

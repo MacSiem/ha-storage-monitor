@@ -1,0 +1,19 @@
+{
+  "entity": {
+    "binary_sensor": {
+      "problem": {"default": "mdi:harddisk", "state": {"on": "mdi:harddisk-remove"}}
+    },
+    "button": {
+      "refresh": {"default": "mdi:refresh"}
+    },
+    "sensor": {
+      "used_percent": {"default": "mdi:harddisk"},
+      "full_in_days": {"default": "mdi:harddisk"},
+      "database_size": {"default": "mdi:database"},
+      "last_backup": {"default": "mdi:backup-restore"}
+    }
+  },
+  "services": {
+    "refresh": {"service": "mdi:refresh"}
+  }
+}

@@ -40,9 +40,57 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "problem": {
+        "name": "Storage problem",
+        "state_attributes": {
+          "reasons": {
+            "name": "Reasons"
+          }
+        }
+      }
+    },
+    "button": {
+      "refresh": {
+        "name": "Refresh now"
+      }
+    },
     "sensor": {
+      "used_percent": {
+        "name": "{filesystem} used",
+        "state_attributes": {
+          "measured_at": {
+            "name": "Measured at"
+          }
+        }
+      },
       "full_in_days": {
         "name": "{filesystem} days until full"
+      },
+      "database_size": {
+        "name": "Database size",
+        "state_attributes": {
+          "engine": {
+            "name": "Engine"
+          },
+          "reason": {
+            "name": "Reason"
+          },
+          "measured_at": {
+            "name": "Measured at"
+          }
+        }
+      },
+      "last_backup": {
+        "name": "Last automatic backup",
+        "state_attributes": {
+          "last_attempted": {
+            "name": "Last attempt"
+          },
+          "last_attempt_failed": {
+            "name": "Last attempt failed"
+          }
+        }
       }
     }
   },
@@ -66,6 +114,20 @@
     "manual_card_resource": {
       "title": "Add the Storage Monitor card resource",
       "description": "Dashboard resources are managed in YAML, so Storage Monitor does not add its card automatically. Replace any old Storage Monitor resource with `{url}` (type: module), restart Home Assistant and refresh the browser."
+    }
+  },
+  "services": {
+    "refresh": {
+      "name": "Refresh storage",
+      "description": "Administrator only. Reads the database size and backup status now and samples each filesystem that was not sampled in the last 30 minutes."
+    }
+  },
+  "exceptions": {
+    "not_loaded": {
+      "message": "Storage Monitor is not loaded."
+    },
+    "refresh_failed": {
+      "message": "Storage history is unavailable; the refresh did not run."
     }
   }
 }

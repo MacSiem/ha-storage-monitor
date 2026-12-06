@@ -40,9 +40,57 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "problem": {
+        "name": "Problem z miejscem",
+        "state_attributes": {
+          "reasons": {
+            "name": "Przyczyny"
+          }
+        }
+      }
+    },
+    "button": {
+      "refresh": {
+        "name": "Odśwież teraz"
+      }
+    },
     "sensor": {
+      "used_percent": {
+        "name": "{filesystem} zajęte",
+        "state_attributes": {
+          "measured_at": {
+            "name": "Zmierzono"
+          }
+        }
+      },
       "full_in_days": {
         "name": "{filesystem} dni do zapełnienia"
+      },
+      "database_size": {
+        "name": "Rozmiar bazy danych",
+        "state_attributes": {
+          "engine": {
+            "name": "Silnik"
+          },
+          "reason": {
+            "name": "Powód"
+          },
+          "measured_at": {
+            "name": "Zmierzono"
+          }
+        }
+      },
+      "last_backup": {
+        "name": "Ostatnia automatyczna kopia",
+        "state_attributes": {
+          "last_attempted": {
+            "name": "Ostatnia próba"
+          },
+          "last_attempt_failed": {
+            "name": "Ostatnia próba nieudana"
+          }
+        }
       }
     }
   },
@@ -66,6 +114,20 @@
     "manual_card_resource": {
       "title": "Dodaj zasób karty Storage Monitor",
       "description": "Zasoby pulpitów są zarządzane w YAML, więc Storage Monitor nie dodaje karty automatycznie. Zastąp ewentualny stary zasób Storage Monitor adresem `{url}` (type: module), uruchom ponownie Home Assistant i odśwież przeglądarkę."
+    }
+  },
+  "services": {
+    "refresh": {
+      "name": "Odśwież dane dysku",
+      "description": "Tylko administrator. Odczytuje teraz rozmiar bazy danych i stan kopii zapasowych oraz próbkuje każdy system plików, którego nie próbkowano w ostatnich 30 minutach."
+    }
+  },
+  "exceptions": {
+    "not_loaded": {
+      "message": "Storage Monitor nie jest załadowany."
+    },
+    "refresh_failed": {
+      "message": "Historia dysku jest niedostępna; odświeżenie nie zostało wykonane."
     }
   }
 }
