@@ -187,34 +187,28 @@ test('card picker registration is guarded and describes what the card shows', ()
   } finally { dom.window.close(); }
 });
 
-test('editor reports title and scope typing after a pause or on change, not per keystroke', async () => {
+test('editor reports scope typing after a pause or on change, not per keystroke', async () => {
   const f = setup();
   try {
     const editor = f.dom.window.document.createElement('ha-storage-monitor-editor');
     editor.setConfig({ title: 'QA' }); f.dom.window.document.body.append(editor);
     const configs = []; editor.addEventListener('config-changed', e => configs.push(e.detail.config));
-    const input = editor.shadowRoot.getElementById('cf_title');
-    for (const value of ['QA ', 'QA t', 'QA ti', 'QA tit']) { input.value = value; input.dispatchEvent(new f.dom.window.Event('input', { bubbles: true })); }
-    assert.equal(configs.length, 0, 'No dispatch per keystroke');
-    input.dispatchEvent(new f.dom.window.Event('change', { bubbles: true }));
-    assert.equal(configs.length, 1); assert.equal(configs[0].title, 'QA tit');
-    input.dispatchEvent(new f.dom.window.Event('change', { bubbles: true }));
-    assert.equal(configs.length, 1, 'Change without a pending draft emits nothing');
-    input.value = 'QA title'; input.dispatchEvent(new f.dom.window.Event('input', { bubbles: true }));
-    await new Promise(r => setTimeout(r, 500));
-    assert.equal(configs.length, 2, 'Pending draft is reported after a pause'); assert.equal(configs[1].title, 'QA title');
-    input.value = 'QA final'; input.dispatchEvent(new f.dom.window.Event('input', { bubbles: true }));
-    editor.remove();
-    assert.equal(configs.length, 3, 'Pending draft is flushed when the editor closes'); assert.equal(configs[2].title, 'QA final');
-    f.dom.window.document.body.append(editor);
     editor.hass = { language: 'en', user: { id: 'qa-admin', is_admin: true }, states: {} };
     const scope = editor.shadowRoot.getElementById('cf_scope');
     for (const value of ['d', 'di', 'dis']) { scope.value = value; scope.dispatchEvent(new f.dom.window.Event('input', { bubbles: true })); }
-    assert.equal(configs.length, 3, 'Scope typing is not reported per keystroke');
+    assert.equal(configs.length, 0, 'Scope typing is not reported per keystroke');
     assert.equal(editor.shadowRoot.getElementById('cf_same_filesystem').checked, false);
     scope.dispatchEvent(new f.dom.window.Event('change', { bubbles: true }));
-    assert.equal(configs.length, 4); assert.equal(configs[3].measured_history.scope, 'dis');
-    assert.equal(configs[3].measured_history.same_filesystem, false);
+    assert.equal(configs.length, 1); assert.equal(configs[0].measured_history.scope, 'dis');
+    assert.equal(configs[0].measured_history.same_filesystem, false);
+    scope.dispatchEvent(new f.dom.window.Event('change', { bubbles: true }));
+    assert.equal(configs.length, 1, 'Change without a pending draft emits nothing');
+    scope.value = 'disk'; scope.dispatchEvent(new f.dom.window.Event('input', { bubbles: true }));
+    await new Promise(r => setTimeout(r, 500));
+    assert.equal(configs.length, 2, 'Pending draft is reported after a pause'); assert.equal(configs[1].measured_history.scope, 'disk');
+    scope.value = 'disk final'; scope.dispatchEvent(new f.dom.window.Event('input', { bubbles: true }));
+    editor.remove();
+    assert.equal(configs.length, 3, 'Pending draft is flushed when the editor closes'); assert.equal(configs[2].measured_history.scope, 'disk final');
   } finally { f.dom.window.close(); }
 });
 

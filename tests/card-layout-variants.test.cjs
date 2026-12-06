@@ -1,0 +1,194 @@
+// DB1 card sizes: button / tile / compact from the shared layout module, the
+// full card in the shared dialog, the household (non-administrator) view from
+// entities, the ha-form editor and the 5.3 full card for YAML without variant.
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {readFileSync}=require('node:fs');
+const {execFileSync}=require('node:child_process');
+const path=require('node:path');
+const {JSDOM}=require('jsdom');
+const ROOT=path.join(__dirname,'..');
+const SOURCE=readFileSync(path.join(ROOT,'ha-storage-monitor.js'),'utf8');
+
+const ENTITIES={
+ 'sensor.storage_monitor_config_used_percent':{entity_id:'sensor.storage_monitor_config_used_percent',platform:'ha_storage_monitor',translation_key:'used_percent'},
+ 'sensor.storage_monitor_media_used_percent':{entity_id:'sensor.storage_monitor_media_used_percent',platform:'ha_storage_monitor',translation_key:'used_percent'},
+ 'sensor.storage_monitor_last_backup':{entity_id:'sensor.storage_monitor_last_backup',platform:'ha_storage_monitor',translation_key:'last_backup'},
+ 'binary_sensor.storage_monitor_problem':{entity_id:'binary_sensor.storage_monitor_problem',platform:'ha_storage_monitor',translation_key:'problem'},
+};
+const recent=new Date(Date.now()-2*3600000).toISOString();
+function entityStates({config='72.4',media='41',backup=recent,failed=false,problem='off',reasons=[]}={}){
+ return {
+  'sensor.storage_monitor_config_used_percent':{state:String(config),attributes:{unit_of_measurement:'%'}},
+  'sensor.storage_monitor_media_used_percent':{state:String(media),attributes:{unit_of_measurement:'%'}},
+  'sensor.storage_monitor_last_backup':{state:backup,attributes:{device_class:'timestamp',last_attempted:backup,last_attempt_failed:failed}},
+  'binary_sensor.storage_monitor_problem':{state:problem,attributes:{reasons}},
+ };
+}
+function setup({admin=true,language='en',states=entityStates(),entities=ENTITIES,host={disk_total:100,disk_used:72,disk_free:28}}={}){
+ const dom=new JSDOM('',{runScripts:'dangerously',pretendToBeVisual:true,url:'http://localhost/lovelace/dyski'});
+ dom.window.console.debug=()=>{};dom.window.console.warn=()=>{};dom.window.console.info=()=>{};
+ dom.window.HTMLDialogElement.prototype.showModal=function(){this.setAttribute('open','');};
+ dom.window.HTMLDialogElement.prototype.close=function(){this.removeAttribute('open');};
+ dom.window.eval(SOURCE);
+ const calls=[];
+ const hass={language,locale:{language,time_format:'24'},config:{time_zone:'UTC'},user:{id:admin?'qa-admin':'qa-member',is_admin:admin},
+  connection:{connected:true},themes:{darkMode:false},states,entities,
+  callWS:async m=>{calls.push(m.endpoint||m.type);return {'/host/info':host,'/os/info':{version:'QA'},'/addons':{addons:[]},'/backups':{backups:[]},'config_entries/get':[]}[m.endpoint||m.type]||{};}};
+ const card=dom.window.document.createElement('ha-storage-monitor');
+ const settle=async()=>{for(let i=0;i<12;i++)await new Promise(r=>setImmediate(r));card._doUpdateContent();};
+ const mount=async config=>{card.setConfig(config);dom.window.document.body.append(card);card.hass=hass;await settle();return card;};
+ return {dom,card,hass,calls,mount,settle,root:()=>card.shadowRoot};
+}
+const surface=f=>f.root().querySelector('.hat-l');
+
+test('grid and card size come from the shared layout for every size',()=>{
+ const f=setup();try{
+  const expect={button:[{columns:6,rows:1,min_columns:3,min_rows:1,max_rows:1},1],tile:[{columns:6,rows:1,min_columns:3,min_rows:1,max_rows:2},1],
+   compact:[{columns:12,rows:'auto',min_rows:2,min_columns:6},3],full:[{columns:12,min_columns:6},6]};
+  for(const [variant,[grid,size]] of Object.entries(expect)){
+   f.card.setConfig({variant});
+   assert.deepEqual(JSON.parse(JSON.stringify(f.card.getGridOptions())),grid,variant);assert.equal(f.card.getCardSize(),size,variant);
+  }
+  f.card.setConfig({});assert.deepEqual(JSON.parse(JSON.stringify(f.card.getGridOptions())),{columns:12,min_columns:6});assert.equal(f.card.getCardSize(),6);
+  assert.throws(()=>f.card.setConfig({variant:'button',appearance:'round'}),/appearance/);
+  f.card.setConfig({variant:'future'});assert.equal(f.card._variant(),'full','An unknown 5.3 variant keeps the full card');
+ }finally{f.dom.window.close();}
+});
+
+test('administrator button reads "Disk 72% · Backups OK, last HH:MM" with a refresh quick action',async()=>{
+ const f=setup();try{
+  await f.mount({variant:'button',appearance:'pill'});
+  const l=surface(f);assert.equal(l.dataset.variant,'button');assert.equal(l.dataset.appearance,'pill');assert.equal(l.dataset.state,'ok');
+  assert.equal(l.querySelector('.hat-l-name').textContent,'Disk');
+  assert.equal(l.querySelector('.hat-l-value').textContent,'72%','The card uses its own Supervisor reading');
+  assert.match(l.querySelector('.hat-l-secondary').textContent,/^Backups OK, last \d{2}:\d{2}$/);
+  const refresh=l.querySelector('[data-hat-action=refresh]');assert.ok(refresh);assert.equal(refresh.getAttribute('aria-label'),'Refresh now');
+  const before=f.calls.length;refresh.click();await f.settle();assert.ok(f.calls.length>before,'Refresh reads the source again');
+  assert.equal(f.card._fullView,undefined,'A quick action does not open the dialog');
+ }finally{f.dom.window.close();}
+});
+
+for(const [name,host,states,expected] of [
+ ['80 % is a warning',{disk_total:100,disk_used:80,disk_free:20},entityStates(),'warn'],
+ ['90 % is an error',{disk_total:100,disk_used:90,disk_free:10},entityStates(),'error'],
+ ['a failed automatic backup is an error',{disk_total:100,disk_used:40,disk_free:60},entityStates({failed:true,problem:'on',reasons:['backup_failed']}),'error'],
+])test(`summary state: ${name}`,async()=>{
+ const f=setup({host,states});try{
+  await f.mount({variant:'tile'});assert.equal(surface(f).dataset.state,expected);
+  if(expected==='error'&&name.includes('backup'))assert.match(surface(f).textContent,/Last backup failed/);
+ }finally{f.dom.window.close();}
+});
+
+test('household tile is read from entities without administrator WebSocket calls and taps open entity details',async()=>{
+ const f=setup({admin:false,language:'pl'});try{
+  await f.mount({variant:'tile',title:'Serwer'});
+  assert.deepEqual(f.calls,[],'No WebSocket call for a household member');
+  const l=surface(f);
+  assert.equal(l.querySelector('.hat-l-name').textContent,'Serwer');
+  assert.equal(l.querySelector('.hat-l-value').textContent,'72%','The fullest filesystem');
+  assert.match(l.textContent,/Kopie OK, ostatnia \d{2}:\d{2}/);
+  assert.equal(l.querySelectorAll('[data-hat-action]').length,0,'Household members get no actions');
+  let detail=null;f.card.addEventListener('hass-more-info',event=>{detail=event.detail;});
+  f.root().getElementById('storage-open-full').click();
+  assert.deepEqual({...detail},{entityId:'sensor.storage_monitor_config_used_percent'});
+  assert.equal(f.card._fullView,undefined);
+  f.hass.states={...f.hass.states,'sensor.storage_monitor_config_used_percent':{state:'93',attributes:{}}};f.card.hass={...f.hass};
+  assert.equal(surface(f).dataset.state,'error','Every entity update refreshes the summary');assert.deepEqual(f.calls,[]);
+ }finally{f.dom.window.close();}
+});
+
+test('household member without the integration sees no access instead of data',async()=>{
+ const f=setup({admin:false,states:{},entities:{}});try{
+  await f.mount({variant:'button'});
+  assert.match(surface(f).textContent,/No access/);assert.match(surface(f).textContent,/Administrator only/);
+  assert.equal(surface(f).dataset.state,'idle');assert.deepEqual(f.calls,[]);
+ }finally{f.dom.window.close();}
+});
+
+test('before its first read an administrator tile shows the last known entity values, never "No data"',async()=>{
+ const f=setup();let release;try{
+  f.hass.callWS=()=>new Promise(r=>{release=r;});
+  f.card.setConfig({variant:'tile'});f.dom.window.document.body.append(f.card);f.card.hass=f.hass;
+  assert.equal(f.card._loading,true);
+  assert.equal(surface(f).querySelector('.hat-l-value').textContent,'72%');assert.doesNotMatch(surface(f).textContent,/No data|No measurement/);
+  const g=setup({states:{},entities:{}});try{
+   g.hass.callWS=()=>new Promise(()=>{});g.card.setConfig({variant:'tile'});g.dom.window.document.body.append(g.card);g.card.hass=g.hass;
+   assert.match(g.card.shadowRoot.querySelector('.hat-l').textContent,/Waiting for a measurement/);
+   assert.doesNotMatch(g.card.shadowRoot.querySelector('.hat-l').textContent,/No data/);
+  }finally{g.dom.window.close();}
+ }finally{release?.({});f.dom.window.close();}
+});
+
+test('name, title and values are escaped (XSS)',async()=>{
+ const f=setup({admin:false,states:{...entityStates(),'sensor.storage_monitor_config_used_percent':{state:'<img src=x onerror=alert(1)>',attributes:{}}}});try{
+  await f.mount({variant:'compact',name:'<img src=x onerror=alert(2)>',title:'<script>alert(3)</script>'});
+  assert.equal(f.root().querySelectorAll('img,script').length,0);
+  assert.equal(surface(f).querySelector('.hat-l-name').textContent,'<img src=x onerror=alert(2)>');
+  assert.equal(surface(f).querySelector('.hat-l-value').textContent,'41%','A non-numeric state is ignored');
+  f.card.setConfig({variant:'tile',title:'<script>alert(3)</script>'});f.card.hass={...f.hass};
+  assert.equal(surface(f).querySelector('.hat-l-name').textContent,'<script>alert(3)</script>');assert.equal(f.root().querySelectorAll('script').length,0);
+ }finally{f.dom.window.close();}
+});
+
+test('tap opens the full card in the shared dialog with the owner\'s data and full-card options only',async()=>{
+ const f=setup();try{
+  await f.mount({variant:'button',appearance:'pill',name:'Disk',title:'Home server',default_tab:'backups',tabs:['overview','backups'],show_help:false});
+  const reads=f.calls.length;
+  f.root().getElementById('storage-open-full').click();
+  const view=f.card._fullView;assert.equal(view.localName,'ha-tools-full-card-dialog-v1');
+  assert.equal(view.shadowRoot.querySelector('#t').textContent,'Home server');
+  const full=view._card;assert.equal(full._variant(),'full');
+  assert.deepEqual({...full._raw},{title:'Home server',default_tab:'backups',tabs:['overview','backups'],show_help:false,variant:'full',show_support:false});
+  assert.equal(full._storageData,f.card._storageData);assert.equal(f.calls.length,reads,'The dialog reuses the owner measurement');
+  assert.deepEqual([...full.shadowRoot.querySelectorAll('.tab-button')].map(b=>b.dataset.tab),['overview','backups']);
+  assert.equal(full._activeTab,'backups');assert.match(full.shadowRoot.innerHTML,/\.storage-help\{display:none!important\}/);
+  f.root().getElementById('storage-open-full').click();assert.equal(f.card._fullView,view,'A second tap does not stack dialogs');
+  view.shadowRoot.querySelector('[data-close]').click();
+  assert.equal(view.isConnected,false);assert.equal(f.card._fullView,null);assert.equal(full._hass,null);
+ }finally{f.dom.window.close();}
+});
+
+// 229ebcc is the 5.3.0 release source (origin/main before 5.4.0). A shallow
+// checkout without it skips this comparison instead of failing.
+let OLD=null;try{OLD=execFileSync('git',['show','229ebcc:ha-storage-monitor.js'],{cwd:ROOT,encoding:'utf8',stdio:['ignore','pipe','ignore']});}catch(_){}
+test('YAML without variant renders the 5.3 full card byte for byte',{skip:OLD?false:'5.3.0 source not in this checkout'},async()=>{
+ const old=OLD;
+ const render=async source=>{
+  const dom=new JSDOM('',{runScripts:'dangerously',pretendToBeVisual:true,url:'http://localhost/'});
+  dom.window.console.info=()=>{};dom.window.console.warn=()=>{};dom.window.console.debug=()=>{};dom.window.eval(source);
+  const card=dom.window.document.createElement('ha-storage-monitor');card.setConfig({title:'QA',default_tab:'overview'});dom.window.document.body.append(card);
+  card.hass={language:'en',user:{id:'qa',is_admin:true},states:{},themes:{darkMode:false},connection:{connected:true},
+   callWS:async m=>({'/host/info':{disk_total:100,disk_used:40,disk_free:60,hostname:'qa'},'/os/info':{version:'QA'},'/addons':{addons:[]},'/backups':{backups:[]},'config_entries/get':[]}[m.endpoint||m.type]||{})};
+  for(let i=0;i<12;i++)await new Promise(r=>setImmediate(r));
+  const result={shell:card._lastHtml,grid:JSON.stringify(card.getGridOptions()),size:card.getCardSize()};dom.window.close();return result;
+ };
+ const [before,after]=await Promise.all([render(old),render(SOURCE)]);
+ assert.ok(before.shell.length>1000);
+ assert.equal(after.shell,before.shell);assert.equal(after.grid,before.grid);assert.equal(after.size,before.size);
+});
+
+test('editor keeps YAML minimal and clearing the size restores the full card',()=>{
+ const f=setup();try{
+  const e=f.dom.window.document.createElement('ha-storage-monitor-editor');e.hass=f.hass;f.dom.window.document.body.append(e);
+  e.setConfig({type:'custom:ha-storage-monitor',measured_history:{scope:'disk'}});
+  const form=e.shadowRoot.querySelector('#smon-layout-form ha-form');assert.ok(form);
+  assert.deepEqual([...form.schema.map(item=>item.name)],['variant','content_group','appearance_group','interactions_group']);
+  assert.equal(form.data.appearance,'card');assert.deepEqual([...form.data.tabs],['overview','addons','backups','files','trend']);
+  let emitted;e.addEventListener('config-changed',event=>{emitted=event.detail.config;});
+  form.dispatchEvent(new f.dom.window.CustomEvent('value-changed',{detail:{value:{...form.data,variant:'button',appearance:'pill'}}}));
+  assert.deepEqual(JSON.parse(JSON.stringify(emitted)),{type:'custom:ha-storage-monitor',measured_history:{scope:'disk'},variant:'button',appearance:'pill'});
+  form.dispatchEvent(new f.dom.window.CustomEvent('value-changed',{detail:{value:{...form.data,variant:undefined,appearance:'card'}}}));
+  assert.deepEqual(JSON.parse(JSON.stringify(emitted)),{type:'custom:ha-storage-monitor',measured_history:{scope:'disk'}});
+  assert.ok(e.shadowRoot.getElementById('cf_data_source'),'Source settings stay below the form');
+  assert.equal(e.shadowRoot.getElementById('cf_variant'),null);
+ }finally{f.dom.window.close();}
+});
+
+test('a second copy of the bundle does not throw and registers the card once',()=>{
+ const f=setup();try{
+  f.dom.window.eval(SOURCE);
+  assert.equal(f.dom.window.customCards.filter(c=>c.type==='ha-storage-monitor').length,1);
+  assert.ok(f.dom.window.customElements.get('ha-storage-monitor-editor'));
+ }finally{f.dom.window.close();}
+});

@@ -30,12 +30,11 @@ for (const language of ['en', 'pl']) for (const variant of ['full', 'compact', '
       card._doUpdateContent();
       assert.equal(card._storageData.diskFree, 52); assert.equal(card._storageData.diskReserved, 2);
       assert.ok(Math.abs(card._storageData.forecastView.fullInDays - 52 / 6) < 1e-9);
-      assert.match(card.shadowRoot.textContent, /8[.,]7/);
-      assert.match(card.shadowRoot.textContent, language === 'pl' ? /szacunek z ograniczeniami/ : /limited estimate/);
-      if (variant === 'tile') {
-        assert.equal(card.shadowRoot.querySelector('[data-severity]').dataset.severity, 'critical');
-        assert.match(card.shadowRoot.querySelector('#storage-open-full').getAttribute('aria-label'), /8[.,]7/);
-      }
+      // Small sizes show the summary; the forecast detail is in the open target's accessible name.
+      const detail = variant === 'full' ? card.shadowRoot.textContent : card.shadowRoot.querySelector('#storage-open-full').getAttribute('aria-label');
+      assert.match(detail, /8[.,]7/);
+      assert.match(detail, language === 'pl' ? /szacunek z ograniczeniami/ : /limited estimate/);
+      if (variant !== 'full') assert.equal(card.shadowRoot.querySelector('.hat-l').dataset.state, 'error', 'Full within 30 days is the card error level');
       if (variant === 'full') {
         card._trendDays = 30; card._syncTrendContext(); await card._loadStorageHistory();
         assert.equal(card._trendResult.rawSamples.length, 49);

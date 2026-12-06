@@ -39,7 +39,7 @@ test('missing config entry source stays unavailable and successful read is dated
  try{await card._loadStorageData();const doc=new JSDOM(card._renderAddonsAndIntegrations(card._storageData));const row=[...doc.window.document.querySelectorAll('tr')].find(r=>r.textContent.includes('QA entry'));assert.equal(row.cells[2].textContent,'N/A');doc.window.close();card._doUpdateContent();assert.match(card.shadowRoot.querySelector('#content').textContent,/Last successful read:/);}finally{dom.window.close();}
 });
 test('ordinary HA updates retain editor input focus and selection',()=>{
- const {dom}=fixture();try{const editor=dom.window.document.createElement('ha-storage-monitor-editor');dom.window.document.body.append(editor);editor.setConfig({title:'QA title'});editor.hass={language:'en'};const input=editor.shadowRoot.querySelector('input');input.focus();input.setSelectionRange(2,4);editor.hass={language:'en'};assert.equal(editor.shadowRoot.querySelector('input'),input);assert.equal(editor.shadowRoot.activeElement,input);assert.equal(input.selectionStart,2);assert.equal(input.selectionEnd,4);}finally{dom.window.close();}
+ const {dom}=fixture();try{const editor=dom.window.document.createElement('ha-storage-monitor-editor');dom.window.document.body.append(editor);editor.setConfig({title:'QA title',measured_history:{scope:'QA scope'}});const admin={language:'en',user:{id:'qa',is_admin:true},states:{}};editor.hass=admin;const input=editor.shadowRoot.getElementById('cf_scope');input.focus();input.setSelectionRange(2,4);editor.hass={...admin};assert.equal(editor.shadowRoot.getElementById('cf_scope'),input);assert.equal(editor.shadowRoot.activeElement,input);assert.equal(input.selectionStart,2);assert.equal(input.selectionEnd,4);}finally{dom.window.close();}
 });
 test('installed add-ons with unknown state stay visible and counted',async()=>{
  const {dom,card}=fixture({'/addons':{addons:[{slug:'qa_unknown',name:'QA unknown-state add-on',state:'unknown'}]}});
@@ -194,7 +194,9 @@ for(const variant of ['tile','compact','full'])test(variant+' keeps the selected
   if(variant!=='full'){
    assert.equal(card.shadowRoot.querySelectorAll('.tabs').length,0);
    assert.match(card.shadowRoot.textContent,/calculated/);
-   assert.equal(card.shadowRoot.querySelectorAll('#storage-small-surface button').length,variant==='tile'?1:2);
+   // One open target (role=button) and the administrator's single Refresh quick action.
+   assert.equal(card.shadowRoot.querySelectorAll('#storage-small-surface [data-hat-open]').length,1);
+   assert.deepEqual([...card.shadowRoot.querySelectorAll('#storage-small-surface button')].map(b=>b.dataset.hatAction),['refresh']);
   }
  }finally{dom.window.close();}
 });
@@ -210,7 +212,7 @@ for(const value of [0,'unknown','unavailable'])for(const variant of ['tile','com
   assert.equal(s.status,value===0?'partial':'no_data');
   const surface=card.shadowRoot.getElementById('storage-small-surface');
   if(value===0)assert.match(surface.textContent,/0%/);
-  else {assert.doesNotMatch(surface.textContent,/\b0%/);assert.match(surface.textContent,/No measurement/);}
+  else {assert.doesNotMatch(surface.textContent,/\b0%/);assert.doesNotMatch(surface.textContent,/No data/);assert.match(surface.textContent,/Waiting for a measurement/);}
  }finally{dom.window.close();}
 });
 test('small variants preserve Supervisor disk_free as measured, not total minus used',async()=>{
@@ -220,14 +222,19 @@ test('small variants preserve Supervisor disk_free as measured, not total minus 
   assert.equal(card._smallState().free,'50.0 GiB');assert.doesNotMatch(card.shadowRoot.getElementById('storage-small-surface').textContent,/calculated/);
  }finally{dom.window.close();}
 });
-test('new picker is Compact, legacy YAML is Full and grid sizing remains variant specific',()=>{
+test('new picker is Compact, legacy YAML is Full and grid sizing comes from the shared layout',()=>{
  const {dom,card}=fixture();try{
   const stub=card.constructor.getStubConfig();
   assert.equal(stub.variant,'compact');assert.equal(stub.default_tab,'trend');
   assert.equal(card._variant(),'full');assert.equal(card.getCardSize(),6);
+  assert.deepEqual(JSON.parse(JSON.stringify(card.getGridOptions())),{columns:12,min_columns:6});
   card.setConfig({variant:'tile'});assert.equal(card.getCardSize(),1);
-  assert.deepEqual(JSON.parse(JSON.stringify(card.getGridOptions())),{columns:6,min_columns:6,rows:1});
+  assert.deepEqual(JSON.parse(JSON.stringify(card.getGridOptions())),{columns:6,rows:1,min_columns:3,min_rows:1,max_rows:2});
+  card.setConfig({variant:'button'});assert.equal(card.getCardSize(),1);
+  assert.deepEqual(JSON.parse(JSON.stringify(card.getGridOptions())),{columns:6,rows:1,min_columns:3,min_rows:1,max_rows:1});
   card.setConfig({variant:'compact'});assert.equal(card.getCardSize(),3);
+  assert.deepEqual(JSON.parse(JSON.stringify(card.getGridOptions())),{columns:12,rows:'auto',min_rows:2,min_columns:6});
+  card.setConfig({variant:'full'});assert.equal(card.getCardSize(),6);
   assert.equal(Object.hasOwn(card.getGridOptions(),'rows'),false);
   card.setConfig({variant:'future-value',false_flag:false,zero:0});
   assert.equal(card._variant(),'full');assert.equal(card._config.variant,'future-value');assert.equal(card._config.false_flag,false);assert.equal(card._config.zero,0);

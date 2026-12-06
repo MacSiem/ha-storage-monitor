@@ -16,6 +16,9 @@ function setup() {
  const dom=new JSDOM('',{runScripts:'dangerously',pretendToBeVisual:true,url:'http://localhost/'});
  dom.window.console.debug=()=>{};dom.window.console.warn=()=>{};
  dom.window.eval(readFileSync(join(__dirname,'..','ha-storage-monitor.js'),'utf8'));
+ // jsdom has no modal dialogs; the shared full-card dialog uses showModal().
+ dom.window.HTMLDialogElement.prototype.showModal=function(){this.setAttribute('open','');};
+ dom.window.HTMLDialogElement.prototype.close=function(){this.removeAttribute('open');};
  const card=dom.window.document.createElement('ha-storage-monitor');
  card.setConfig({show_support:false});
  const calls=[];
@@ -139,7 +142,7 @@ test('browser offline event clears loaded main data and prevents refresh transpo
 });
 
 
-// NH-4 product-owned full-view session and locale source specifications, NOT RUN.
+// NH-4 full-view session (shared DB1 dialog) and locale source specifications.
 async function smallWithSelectedSource() {
  const f=setup();const {card,dom}=f;
  const selection={used_entity:'sensor.modal_used',total_entity:'sensor.modal_total',scope:'QA_PRIVATE_FILESYSTEM',same_filesystem:true};
@@ -157,7 +160,7 @@ test('owned full view shares the same snapshot and receives every current hass w
  const f=await smallWithSelectedSource();try{
   const trigger=f.card.shadowRoot.getElementById('storage-open-full');trigger.focus();trigger.click();
   const view=f.card._fullView,full=view._card;
-  assert.ok(view);assert.equal(view.tagName,'HA-STORAGE-MONITOR-FULL-VIEW');
+  assert.ok(view);assert.equal(view.tagName,'HA-TOOLS-FULL-CARD-DIALOG-V1');
   assert.equal(full._hass,f.h);assert.equal(full._storageData,f.card._storageData);assert.equal(f.calls.length,0);
   const next={...f.h,states:{...f.h.states,'sensor.modal_used':{...f.sample(95),last_updated:'2026-10-20T12:05:00Z'}}};
   f.card.hass=next;
@@ -165,7 +168,7 @@ test('owned full view shares the same snapshot and receives every current hass w
   assert.equal(full._storageData,f.card._storageData);assert.equal(full._storageData.usedPercent,95);
   assert.deepEqual(Array.from(full._storageData.sourceMeasuredAt),Array.from(f.card._storageData.sourceMeasuredAt));
   assert.equal(f.calls.length,0);
-  view.shadowRoot.getElementById('storage-full-close').click();
+  view.shadowRoot.querySelector('[data-close]').click();
   assert.equal(f.card._fullView,null);assert.equal(view.isConnected,false);
   assert.equal(f.card.shadowRoot.activeElement.id,'storage-open-full');
  }finally{f.dom.window.close();}
@@ -188,7 +191,7 @@ for(const reason of ['role','inactive','identity','groups','instance','connectio
   assert.equal(f.calls.length,0);
   if(['role','inactive','null-session'].includes(reason))
    assert.doesNotMatch(f.card.shadowRoot.getElementById('storage-small-surface').textContent,/94%|QA_PRIVATE_FILESYSTEM/);
-  if(reason==='offline') { const text=f.card.shadowRoot.getElementById('storage-small-surface').textContent; assert.doesNotMatch(text,/94%/); assert.match(text,/QA_PRIVATE_FILESYSTEM/); }
+  if(reason==='offline') { const text=f.card.shadowRoot.getElementById('storage-small-surface').textContent; assert.doesNotMatch(text,/94%/); assert.match(f.card.shadowRoot.getElementById('storage-open-full').getAttribute('aria-label'),/QA_PRIVATE_FILESYSTEM/); }
  }finally{f.dom.window.close();}
 });
 test('a late Recorder result cannot repopulate a full view closed after role loss',async()=>{

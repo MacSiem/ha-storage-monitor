@@ -174,12 +174,12 @@ test('editor repaint retains the typed draft and caret; the draft is reported on
   const f = await setup();
   try {
     const editor = f.dom.window.document.createElement('ha-storage-monitor-editor');
-    editor.hass = f.hass; editor.setConfig({ title: 'Family' }); f.dom.window.document.body.append(editor);
+    editor.hass = {...f.hass, user: {id: 'family-admin', is_admin: true}}; editor.setConfig({ title: 'Family', measured_history: {scope: 'disk'} }); f.dom.window.document.body.append(editor);
     let changes = 0; editor.addEventListener('config-changed', () => changes++);
-    let input = editor.shadowRoot.getElementById('cf_title'); input.focus(); input.value = 'Family draft';
+    let input = editor.shadowRoot.getElementById('cf_scope'); input.focus(); input.value = 'Family draft';
     input.dispatchEvent(new f.dom.window.Event('input', { bubbles: true }));
     input.setSelectionRange(2, 6, 'backward'); editor._render();
-    input = editor.shadowRoot.getElementById('cf_title');
+    input = editor.shadowRoot.getElementById('cf_scope');
     assert.equal(input.value, 'Family draft'); assert.equal(editor.shadowRoot.activeElement, input);
     assert.deepEqual([input.selectionStart, input.selectionEnd, input.selectionDirection], [2, 6, 'backward']);
     assert.equal(changes, 0, 'Typing is not reported per keystroke');
@@ -190,6 +190,10 @@ test('editor repaint retains the typed draft and caret; the draft is reported on
 
 
 // NH-4 source regressions. Browser geometry, native dialog and keyboard QA remain owner work.
+// The size, appearance, interactions, tabs and title use Home Assistant's ha-form
+// with the shared DB1 schema (jsdom has no ha-form: its value-changed is simulated).
+const layoutForm=e=>e.shadowRoot.querySelector('#smon-layout-form ha-form');
+const formChange=(f,e,change)=>{const form=layoutForm(e);form.dispatchEvent(new f.dom.window.CustomEvent('value-changed',{detail:{value:{...form.data,...change}}}));};
 test('presentation editor preserves unknown YAML, false, zero, empty title and nested source options',async()=>{
  const f=await setup();try{
   const e=f.dom.window.document.createElement('ha-storage-monitor-editor');
@@ -198,13 +202,17 @@ test('presentation editor preserves unknown YAML, false, zero, empty title and n
   e.hass={...f.hass,user:{id:'admin',is_admin:true}};
   e.setConfig(config);f.dom.window.document.body.append(e);
   let emitted;e.addEventListener('config-changed',event=>{emitted=event.detail.config;});
-  const variant=e.shadowRoot.getElementById('cf_variant');variant.value='tile';variant.dispatchEvent(new f.dom.window.Event('change'));
+  assert.equal(layoutForm(e).data.variant,'full');assert.equal(layoutForm(e).data.show_support,false);
+  formChange(f,e,{variant:'tile'});
   assert.equal(emitted.variant,'tile');assert.equal(emitted.title,'');assert.equal(emitted.show_support,false);assert.equal(emitted.limit,0);
   assert.equal(emitted.extension.nested.zero,0);assert.equal(emitted.extension.enabled,false);
   assert.equal(emitted.measured_history.extension.keep,0);assert.equal(emitted.measured_history.same_filesystem,false);
-  assert.equal(e.shadowRoot.getElementById('cf_title').value,'');
-  const tab=e.shadowRoot.getElementById('cf_default_tab');tab.value='trend';tab.dispatchEvent(new f.dom.window.Event('change'));
+  // Defaults shown by the form are not written back.
+  for(const key of ['show_header','show_help','appearance','accent','tabs','quick_actions','tap_target'])assert.equal(Object.hasOwn(emitted,key),false,key);
+  formChange(f,e,{default_tab:'trend'});
   assert.equal(emitted.default_tab,'trend');assert.equal(emitted.measured_history.used_entity,'sensor.unavailable_used');
+  // Clearing the size restores the 5.3 full card.
+  formChange(f,e,{variant:undefined});assert.equal(Object.hasOwn(emitted,'variant'),false);
  }finally{f.dom.window.close();}
 });
 test('editor retains unsupported values until explicitly changed and never adds variant to legacy YAML',async()=>{
@@ -212,57 +220,66 @@ test('editor retains unsupported values until explicitly changed and never adds 
   const e=f.dom.window.document.createElement('ha-storage-monitor-editor');e.hass=f.hass;
   e.setConfig({title:'Legacy',unknown:{value:0}});
   assert.equal(Object.hasOwn(e._config,'variant'),false);
-  assert.equal(e.shadowRoot.getElementById('cf_variant').value,'__legacy__');
+  assert.equal(layoutForm(e).data.variant,undefined);
   e.setConfig({title:'Future',variant:'future',default_tab:'cleanup',unknown:{value:0}});
-  assert.equal(e.shadowRoot.getElementById('cf_variant').value,'future');
-  assert.equal(e.shadowRoot.getElementById('cf_default_tab').value,'cleanup');
-  const title=e.shadowRoot.getElementById('cf_title');title.value='New title';title.dispatchEvent(new f.dom.window.Event('input'));
-  assert.equal(e._config.variant,'future');assert.equal(e._config.default_tab,'cleanup');assert.equal(e._config.unknown.value,0);
+  let emitted;e.addEventListener('config-changed',event=>{emitted=event.detail.config;});
+  formChange(f,e,{title:'New title'});
+  assert.equal(emitted.title,'New title');assert.equal(emitted.variant,'future');assert.equal(emitted.default_tab,'cleanup');assert.equal(emitted.unknown.value,0);
+  formChange(f,e,{variant:'button'});assert.equal(emitted.variant,'button');
  }finally{f.dom.window.close();}
 });
 test('editor locale repaint retains an uncommitted text draft, focus and caret',async()=>{
  const f=await setup();try{
-  const e=f.dom.window.document.createElement('ha-storage-monitor-editor');e.hass=f.hass;e.setConfig({title:'Saved'});f.dom.window.document.body.append(e);
+  const admin={...f.hass,user:{id:'family-admin',is_admin:true}};
+  const e=f.dom.window.document.createElement('ha-storage-monitor-editor');e.hass=admin;e.setConfig({title:'Saved',measured_history:{scope:'Saved'}});f.dom.window.document.body.append(e);
   let changes=0;e.addEventListener('config-changed',()=>changes++);
-  let input=e.shadowRoot.getElementById('cf_title');input.focus();input.value='Uncommitted draft';input.setSelectionRange(2,5,'backward');
-  e.hass={...f.hass,locale:{language:'pl'}};
-  input=e.shadowRoot.getElementById('cf_title');
+  const form=layoutForm(e);
+  let input=e.shadowRoot.getElementById('cf_scope');input.focus();input.value='Uncommitted draft';input.setSelectionRange(2,5,'backward');
+  e.hass={...admin,locale:{language:'pl'}};
+  input=e.shadowRoot.getElementById('cf_scope');
   assert.equal(input.value,'Uncommitted draft');assert.equal(e.shadowRoot.activeElement,input);
   assert.deepEqual([input.selectionStart,input.selectionEnd,input.selectionDirection],[2,5,'backward']);
-  assert.equal(changes,0);assert.equal(e._config.title,'Saved');
+  assert.equal(changes,0);assert.equal(e._config.measured_history.scope,'Saved');
+  assert.equal(layoutForm(e),form,'The layout form is updated, not remounted');
+  assert.equal(form.computeLabel({name:'variant'}),'Rozmiar karty');
  }finally{f.dom.window.close();}
 });
 test('composition is not remounted by a hass repaint and the latest draft is retained',async()=>{
  const f=await setup();try{
-  const e=f.dom.window.document.createElement('ha-storage-monitor-editor');e.hass=f.hass;e.setConfig({title:'Saved'});f.dom.window.document.body.append(e);
-  const input=e.shadowRoot.getElementById('cf_title');input.focus();
+  const admin={...f.hass,user:{id:'family-admin',is_admin:true}};
+  const e=f.dom.window.document.createElement('ha-storage-monitor-editor');e.hass=admin;e.setConfig({title:'Saved',measured_history:{scope:'Saved'}});f.dom.window.document.body.append(e);
+  const input=e.shadowRoot.getElementById('cf_scope');input.focus();
   input.dispatchEvent(new f.dom.window.CompositionEvent('compositionstart'));input.value='Zażółć';
   input.dispatchEvent(new f.dom.window.Event('input',{bubbles:true}));
-  e.hass={...f.hass,locale:{language:'pl'}};
-  assert.equal(e.shadowRoot.getElementById('cf_title'),input);
+  e.hass={...admin,locale:{language:'pl'}};
+  assert.equal(e.shadowRoot.getElementById('cf_scope'),input);
   input.dispatchEvent(new f.dom.window.CompositionEvent('compositionend'));
-  assert.equal(e.shadowRoot.getElementById('cf_title').value,'Zażółć');
-  assert.equal(e.shadowRoot.activeElement.id,'cf_title');assert.equal(e._config.title,'Zażółć');
+  assert.equal(e.shadowRoot.getElementById('cf_scope').value,'Zażółć');
+  assert.equal(e.shadowRoot.activeElement.id,'cf_scope');assert.equal(e._config.measured_history.scope,'Zażółć');
  }finally{f.dom.window.close();}
 });
-test('a small card opens its own full view, Escape closes it and focus returns to the current trigger',async()=>{
+test('a small card opens the full card in the shared modal dialog; Escape closes it and focus returns to the trigger',async()=>{
  const f=await setup();try{
+  let modal=0;f.dom.window.HTMLDialogElement.prototype.showModal=function(){modal++;this.setAttribute('open','');};
+  f.dom.window.HTMLDialogElement.prototype.close=function(){this.removeAttribute('open');};
   f.card.setConfig({variant:'compact',show_support:false});f.render();
-  const trigger=f.root.getElementById('storage-open-full');trigger.focus();trigger.click();
-  const view=f.card._fullView;assert.ok(view);assert.ok(view.shadowRoot.querySelector('dialog'));
-  assert.equal(view.shadowRoot.activeElement.id,'storage-full-close');
-  view.shadowRoot.querySelector('dialog').dispatchEvent(new f.dom.window.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
-  assert.equal(f.card._fullView,null);assert.equal(f.root.activeElement.id,'storage-open-full');
+  const trigger=f.root.getElementById('storage-open-full');assert.equal(trigger.getAttribute('role'),'button');
+  trigger.focus();trigger.dispatchEvent(new f.dom.window.KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+  const view=f.card._fullView;assert.ok(view);assert.equal(modal,1,'Native modal dialog keeps focus inside');
+  assert.equal(view._card.tagName,'HA-STORAGE-MONITOR');assert.equal(view._card._sourceCard,f.card);
+  view.shadowRoot.querySelector('dialog').dispatchEvent(new f.dom.window.Event('cancel',{cancelable:true}));
+  assert.equal(f.card._fullView,null);assert.equal(view.isConnected,false);assert.equal(f.root.activeElement.id,'storage-open-full');
   assert.equal(f.requests.length,0,'Viewer cannot obtain data by opening Full');
  }finally{f.dom.window.close();}
 });
-test('own full-view focus loop includes nested card controls and does not escape on Shift-Tab',async()=>{
+test('browser back closes the full-card dialog without leaving the dashboard',async()=>{
  const f=await setup();try{
+  f.dom.window.HTMLDialogElement.prototype.showModal=function(){this.setAttribute('open','');};
+  f.dom.window.HTMLDialogElement.prototype.close=function(){this.removeAttribute('open');};
   f.card.setConfig({variant:'tile',show_support:false});f.card._openFullView();
-  const view=f.card._fullView;const close=view.shadowRoot.getElementById('storage-full-close');close.focus();
-  const event=new f.dom.window.KeyboardEvent('keydown',{key:'Tab',shiftKey:true,bubbles:true,cancelable:true});
-  close.dispatchEvent(event);assert.equal(event.defaultPrevented,true);
-  assert.ok(view._card.shadowRoot.activeElement,'Focus moves into this product card, not the dashboard');
+  const view=f.card._fullView;assert.ok(view.isConnected);assert.ok(f.dom.window.history.state?.haToolsFullCard);
+  f.dom.window.history.back();await new Promise(r=>setTimeout(r,50));
+  assert.equal(view.isConnected,false);assert.equal(f.card._fullView,null);assert.equal(f.dom.window.location.pathname,'/');
   assert.equal(f.requests.length,0);
  }finally{f.dom.window.close();}
 });

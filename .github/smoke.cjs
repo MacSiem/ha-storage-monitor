@@ -21,7 +21,7 @@ function listCardFiles() {
   return out;
 }
 function tagsIn(code) {
-  return [...code.matchAll(/customElements\.define\(\s*['"]([a-z0-9-]+)['"]/g)]
+  return [...code.matchAll(/(?:customElements\.define|registerCardOnce)\(\s*(?:window\s*,\s*)?['"]([a-z0-9-]+)['"]/g)]
     .map(m => m[1]).filter(t => !/editor$/.test(t));
 }
 function mockHass() {
@@ -82,19 +82,11 @@ const delay = (ms) => new Promise(r => setTimeout(r, ms));
       window.onerror = (m) => { asyncErr = asyncErr || m; };
       window.eval(fs.readFileSync(t.file, 'utf8'));
       let el;
-      if (t.tag === 'ha-storage-monitor-full-view') {
-        const owner = window.document.createElement('ha-storage-monitor');
-        owner.setConfig({type:'custom:ha-storage-monitor',variant:'compact',show_support:false});
-        const hass = mockHass();owner.hass=hass;window.document.body.append(owner);owner.hass=hass;
-        owner._openFullView();el=owner._fullView;
-        if (!el?.isConnected) throw new Error('Full view did not open through its owning card');
-      } else {
-        el = window.document.createElement(t.tag);
-        if (typeof el.setConfig === 'function') el.setConfig({ type: 'custom:' + t.tag });
-        el.hass = mockHass();
-        window.document.body.appendChild(el);
-        el.hass = mockHass();
-      }
+      el = window.document.createElement(t.tag);
+      if (typeof el.setConfig === 'function') el.setConfig({ type: 'custom:' + t.tag });
+      el.hass = mockHass();
+      window.document.body.appendChild(el);
+      el.hass = mockHass();
       await delay(250);
       const len = el.shadowRoot ? el.shadowRoot.innerHTML.length : 0;
       if (!el.shadowRoot) problem = 'no shadowRoot';
@@ -110,6 +102,19 @@ const delay = (ms) => new Promise(r => setTimeout(r, ms));
           else if (window.localStorage.getItem('ha-storage-monitor-support-dismissed') !== '1') problem = 'support dismissal was not persisted';
         }
         window.localStorage.removeItem('ha-storage-monitor-support-dismissed');
+        // Small sizes open the full card in the shared dialog through their owning card.
+        if (!problem) {
+          window.HTMLDialogElement.prototype.showModal ||= function () { this.setAttribute('open', ''); };
+          window.HTMLDialogElement.prototype.close ||= function () { this.removeAttribute('open'); };
+          const owner = window.document.createElement(t.tag);
+          owner.setConfig({ type: 'custom:' + t.tag, variant: 'button', show_support: false });
+          const ownerHass = mockHass(); owner.hass = ownerHass; window.document.body.appendChild(owner); owner.hass = ownerHass;
+          await delay(100);
+          owner.shadowRoot.querySelector('[data-hat-open]')?.click();
+          const view = owner._fullView;
+          if (!view?.isConnected || !view._card?.shadowRoot?.querySelector('ha-card')) problem = 'full card dialog did not open from the button size';
+          view?.close(); owner.remove();
+        }
         for (const mode of ['optout', 'guest']) {
           if (problem) break;
           const card = window.document.createElement(t.tag);

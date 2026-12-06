@@ -2641,18 +2641,98 @@ function smonDatabaseSize(hass) {
   return {mib: bytes / 2 ** 20, engine};
 }
 
+// Card sizes (button / tile / compact / full) from the shared layout module.
+// No `variant` keeps the 5.3 full card byte for byte.
+const SMON_L = createCardLayoutV1();
+const SMON_TAG = 'ha-storage-monitor';
+const SMON_SMALL = ['button', 'tile', 'compact'];
+const SMON_TABS = ['overview', 'addons', 'backups', 'files', 'trend'];
+const SMON_LAYOUT = {
+  tabs: SMON_TABS, defaultTab: 'overview',
+  tabLabels: {overview:{en:'Overview', pl:'Przegląd'}, addons:{en:'Add-ons and integrations', pl:'Dodatki i integracje'},
+    backups:{en:'Backups', pl:'Kopie zapasowe'}, files:{en:'Resources', pl:'Zasoby'}, trend:{en:'Measured history', pl:'Zmierzona historia'}},
+  quickActions: [{id:'refresh', label:{en:'Refresh now', pl:'Odśwież teraz'}, default:true}],
+  // Keys read before 5.4 never start throwing; the card keeps its own handling.
+  lenientKeys: ['title', 'variant', 'default_tab', 'show_support', 'data_source', 'backend_entry_id', 'backend_source', 'measured_history'],
+  fullGrid: {columns:12, min_columns:6}, fullCardSize:6, compactCardSize:3,
+  summary: (hass, config) => smonSummary(hass, config, null),
+};
+const SMON_SMALL_CSS = `:host{display:block;block-size:100%;font-family:var(--ha-font-family-body,var(--paper-font-body1_-_font-family,inherit))}
+#storage-small-surface{block-size:100%}
+.hat-l[data-state=warn]:not([style*="--hat-l-accent"]),.hat-l[data-state=error]:not([style*="--hat-l-accent"]){background:color-mix(in srgb,var(--hat-l-state) 22%,var(--hat-l-bg))}`;
+let _smonPendingSource = null;
+
+// Household view (and an administrator's card before its first read): the
+// fullest bound filesystem and the shortest forecast from the entities. The
+// integration keeps these across restarts, so the last known values show.
+function smonEntitySnapshot(hass) {
+  const ids = smonEntityIds(hass), states = hass?.states || {};
+  const values = list => list.map(id => [id, _smonLive(states[id])]).filter(([, state]) => state)
+    .map(([id, state]) => [id, Number(state.state)]).filter(([, value]) => Number.isFinite(value));
+  const used = values(ids.used_percent), days = values(ids.full_in_days);
+  const fullest = used.reduce((best, item) => !best || item[1] > best[1] ? item : best, null);
+  const problem = _smonLive(ids.problem && states[ids.problem]);
+  const reasons = Array.isArray(problem?.attributes?.reasons) ? problem.attributes.reasons : [];
+  return {integration: ids.used_percent.length > 0 || !!ids.problem, pct: fullest ? Math.round(fullest[1]) : null,
+    forecastDays: days.length ? Math.min(...days.map(([, value]) => value)) : null,
+    critical: problem?.state === 'on' && reasons.includes('disk_critical'), entityId: fullest?.[0] || ids.used_percent[0] || ids.problem || null};
+}
+// Automatic backups from the integration: null without the backup integration.
+function smonBackup(hass) {
+  const ids = smonEntityIds(hass), states = hass?.states || {};
+  const state = ids.last_backup ? states[ids.last_backup] : null;
+  if (!state || state.state === 'unavailable') return null;
+  const problem = _smonLive(ids.problem && states[ids.problem]);
+  const failed = state.attributes?.last_attempt_failed === true ||
+    (problem?.state === 'on' && Array.isArray(problem.attributes?.reasons) && problem.attributes.reasons.includes('backup_failed'));
+  const last = typeof state.state === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(state.state) && Number.isFinite(Date.parse(state.state)) ? state.state : null;
+  return {failed, last};
+}
+// One summary for the button, tile and compact sizes, e.g. "Disk · 72% · Backups OK, last 05:12".
+// `snapshot` is the administrator's own measurement; without it the entities are used.
+// Thresholds are the full card's: error at 90 % or full within 30 days, warning at 80 % or 60 days.
+function smonSummary(hass, config = {}, snapshot = null) {
+  const pl = String(hass?.locale?.language || hass?.language || '').startsWith('pl');
+  const t = (en, polish) => pl ? polish : en;
+  const title = typeof config?.title === 'number' ? String(config.title) : typeof config?.title === 'string' ? config.title.trim() : '';
+  const name = title && title !== 'Storage Monitor' ? title : t('Disk', 'Dysk');
+  const format = createFormatUi.forHass(hass);
+  const data = snapshot || smonEntitySnapshot(hass);
+  const backup = smonBackup(hass);
+  const pct = Number.isFinite(data.pct) ? data.pct : null, days = Number.isFinite(data.forecastDays) ? data.forecastDays : null;
+  let secondary = '';
+  if (backup?.failed) secondary = t('Last backup failed', 'Ostatnia kopia nieudana');
+  else if (backup?.last) {
+    const age = Date.now() - Date.parse(backup.last);
+    secondary = age >= -60000 && age < 20 * 3600000 ? t('Backups OK, last ', 'Kopie OK, ostatnia ') + format.clock(backup.last)
+      : t('Last backup ', 'Ostatnia kopia ') + format.date(backup.last, true);
+  } else if (data.free) secondary = data.free;
+  else if (data.reason) secondary = data.reason;
+  const error = (pct !== null && pct >= 90) || (days !== null && days < 30) || backup?.failed === true || data.critical === true;
+  const warn = (pct !== null && pct >= 80) || (days !== null && days < 60);
+  const state = error ? 'error' : warn ? 'warn' : pct === null ? 'idle' : 'ok';
+  let value;
+  if (pct !== null) value = format.number(pct) + '%';
+  else if (data.value) value = data.value;
+  else if (!snapshot && !data.integration) { value = t('No access', 'Brak dostępu'); secondary ||= t('Administrator only', 'Tylko dla administratora'); }
+  else value = t('Waiting for a measurement', 'Oczekiwanie na pomiar');
+  return {icon:'mdi:harddisk', name, value, secondary, state, actions:Array.isArray(data.actions) ? data.actions : []};
+}
+
 class HAStorageMonitor extends HTMLElement {
   static get storageBackendSchemaVersion() { return 1; }
   static getConfigElement() { return document.createElement('ha-storage-monitor-editor'); }
-  getCardSize() { return this._variant() === 'tile' ? 1 : this._variant() === 'compact' ? 3 : 6; }
-  // Tabs and Supervisor data make the height dynamic. Omitting rows tells
-  // Home Assistant Sections to follow the card's natural content height.
-  getGridOptions() { return this._variant() === 'tile' ? {columns: 6, min_columns: 6, rows: 1} : {columns: 12, min_columns: 6}; }
+  getCardSize() { return SMON_L.cardSize(this._layout || {variant: null}, SMON_LAYOUT); }
+  // Full card: tabs and Supervisor data make the height dynamic. Omitting rows
+  // tells Home Assistant Sections to follow the card's natural content height.
+  getGridOptions() { return SMON_L.cardGridOptions(this._layout || {variant: null}, SMON_LAYOUT); }
 
   static getStubConfig() { return {type: 'custom:ha-storage-monitor', title: 'Storage Monitor', variant: 'compact', default_tab: 'trend'}; }
   constructor() {
     super();
     this._toolId = this.tagName.toLowerCase().replace('ha-', '');
+    // The full card opened from a small size shares its owner's measurement.
+    this._sourceCard = _smonPendingSource; _smonPendingSource = null;
     this.attachShadow({ mode: 'open' });
     // --- Throttle fields ---
     this._lastRenderTime = 0;
@@ -2778,7 +2858,10 @@ class HAStorageMonitor extends HTMLElement {
     }
     this._lastRenderTime = now;
     this._render();
-    } finally { this._publishFullView(); this._syncDashboardPlacementV53(); }
+    } finally {
+      this._publishFullView(); this._syncDashboardPlacementV53();
+      if (this._hass && !this._detached && this._variant() !== 'full') this._renderSmall();
+    }
   }
 
 
@@ -2880,7 +2963,9 @@ class HAStorageMonitor extends HTMLElement {
 
   setConfig(config) {
     config = config || {};
+    const layout = SMON_L.normalizeCardLayoutConfig(config, SMON_LAYOUT);
     const previousVariant = this._variant(), previousDefault = this._config.default_tab;
+    this._raw = config; this._layout = layout;
     this._config = {title: 'Storage Monitor', ...config};
     this._syncTrendContext();
     if (!this._configured || previousDefault !== config.default_tab) this._restoreTabState();
@@ -2892,9 +2977,12 @@ class HAStorageMonitor extends HTMLElement {
     }
   }
 
+  // button / tile / compact, or 'full' (also for no or an unknown 5.3 variant).
   _variant() {
-    return ['tile', 'compact', 'full'].includes(this._config?.variant) ? this._config.variant : 'full';
+    return SMON_SMALL.includes(this._layout?.variant) ? this._layout.variant : 'full';
   }
+
+  _isAdmin() { return this._hass?.user?.is_admin === true && this._hass.user.is_active !== false; }
 
   _initStorageHistory() {
     this._trendDays = 7;
@@ -4264,9 +4352,41 @@ class HAStorageMonitor extends HTMLElement {
     this._doUpdateContent();
   }
 
-  _publishFullView() { this._fullView?.syncFromOwner(); }
+  // The full card in the shared dialog follows this card's hass and
+  // measurement; a different user, connection or storage source closes it.
+  _publishFullView() {
+    const view = this._fullView;
+    if (!view || this._publishingFull) return;
+    const card = view._card, context = this._fullViewContext;
+    if (!view.isConnected || !card) { this._fullView = null; return; }
+    if (!this.isConnected || !this._hass || this._storageContextKey() !== context.key ||
+        this._hass.connection !== context.connection || this._storageOnline() !== context.online || this._isAdmin() !== context.admin) {
+      this._closeFullView(); return;
+    }
+    this._publishingFull = true;
+    try {
+      const title = view.shadowRoot?.getElementById('t');
+      if (title) title.textContent = String(this._config.title ?? 'Storage Monitor');
+      if (context.config !== this._config) { context.config = this._config; card.setConfig(this._fullCardConfig()); }
+      view.hass = this._hass;
+      card._adoptSourceSnapshot();
+    } finally { this._publishingFull = false; }
+  }
 
-  _closeFullView(restoreFocus = true) { this._fullView?.close(restoreFocus); }
+  _closeFullView() {
+    const view = this._fullView;
+    if (!view) return;
+    this._fullView = null;
+    view.close();
+  }
+
+  _fullCardConfig() {
+    const out = SMON_L.fullConfigFor(this._raw || {});
+    const tabs = this._layout?.tabs || SMON_TABS;
+    if (out.default_tab === undefined && tabs.includes('trend')) out.default_tab = 'trend';
+    out.show_support = false;
+    return out;
+  }
 
   _placementIdentityV53() {
     this._placementGuardV53 ||= createTariffGuardV3({getHass:()=>this._hass,
@@ -4306,7 +4426,7 @@ class HAStorageMonitor extends HTMLElement {
       css.textContent='[data-storage-dashboard-footer]{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:12px 16px}[data-storage-dashboard-footer] button,[data-storage-dashboard-footer] select{min-width:44px;min-height:44px;max-width:100%;font:inherit;font-size:14px;color:var(--primary-text-color);background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:8px;padding:8px}[data-storage-dashboard-footer] :focus-visible{outline:3px solid var(--primary-color);outline-offset:2px}';
       const label=this.ownerDocument.createElement('label'),select=this.ownerDocument.createElement('select');
       select.dataset.storageDashboardVariant='';label.append(select);
-      for (const value of ['tile','compact','full']) {const option=this.ownerDocument.createElement('option');option.value=value;option.textContent=value[0].toUpperCase()+value.slice(1);select.append(option);}
+      for (const value of ['button','tile','compact','full']) {const option=this.ownerDocument.createElement('option');option.value=value;option.textContent=value[0].toUpperCase()+value.slice(1);select.append(option);}
       select.value=this._placementVariantV53||'compact';
       select.addEventListener('change',()=>{this._placementVariantV53=select.value;this._placementGuardV53?.observe();});
       const button=this.ownerDocument.createElement('button');button.type='button';button.dataset.storageDashboardAdd='';
@@ -4328,11 +4448,50 @@ class HAStorageMonitor extends HTMLElement {
 
   _openFullView() {
     if (!this.isConnected || this._fullView || !this._hass) return;
-    const view = this.ownerDocument.createElement('ha-storage-monitor-full-view');
+    const opener = this.shadowRoot.querySelector('[data-hat-open]') || undefined;
+    let view;
+    _smonPendingSource = this;
+    try {
+      view = SMON_L.openFullCardDialog(this, SMON_TAG, this._fullCardConfig(),
+        {hass: this._hass, title: String(this._config.title ?? 'Storage Monitor'), language: this._lang, opener});
+    } finally { _smonPendingSource = null; }
+    if (!view?.isConnected) return;
     this._fullView = view;
-    this.shadowRoot.getElementById('storage-full-view-host')?.append(view);
-    if (!view.isConnected) { this._fullView = null; return; }
-    view.open(this, 'storage-open-full');
+    this._fullViewContext = {key: this._storageContextKey(), connection: this._hass.connection, online: this._storageOnline(),
+      admin: this._isAdmin(), config: this._config};
+    view.addEventListener('closed', () => {
+      if (this._fullView === view) this._fullView = null;
+      // The closed child keeps no session or measurement.
+      if (view._card) { view._card.hass = null; view._card._sourceCard = null; view._card._storageData = null; }
+    });
+    this._publishFullView();
+  }
+
+  // Household members see entity details; administrators get the full card.
+  _smallGesture(which) {
+    const descriptor = SMON_L.tapAction(this._layout, which);
+    if (descriptor.kind !== 'open-full') return SMON_L.fireTapAction(this, descriptor, null);
+    const entityId = !this._isAdmin() ? smonEntitySnapshot(this._hass).entityId : null;
+    if (entityId) return SMON_L.fireTapAction(this, {kind: 'more-info', entityId}, null);
+    this._openFullView();
+    return true;
+  }
+
+  // Administrator: the card's own measurement (Supervisor, integration or the
+  // chosen sensors). Before the first read the entities' last known values are used.
+  _smallSnapshot() {
+    if (!this._isAdmin()) return null;
+    const s = this._smallState(), pl = this._lang === 'pl';
+    const actions = [{id: 'refresh', label: pl ? 'Odśwież teraz' : 'Refresh now', icon: 'mdi:refresh',
+      disabled: !this._storageOnline() || this._storageRefreshBusy()}];
+    if (!s.valid) {
+      const entities = smonEntitySnapshot(this._hass);
+      if (entities.pct !== null) return {...entities, actions};
+      return {pct: null, value: s.status === 'error' || !this._storageOnline() ? s.qualityLabel : '', reason: s.reason, actions};
+    }
+    const forecast = this._storageData?.forecastView?.fullInDays;
+    return {pct: s.pct, forecastDays: Number.isFinite(forecast) ? forecast : null,
+      free: this._copy(s.d?.freeComputed ? 'freeComputed' : 'free') + ': ' + s.free, actions};
   }
 
   _smallState() {
@@ -4359,51 +4518,46 @@ class HAStorageMonitor extends HTMLElement {
 
   _renderSmall() {
     _disconnectFamilyNavigation(this);
-    const mode = this._variant(), s = this._smallState(), ui = createUiV3({language: this._lang});
-    const title = this._config.title ?? this._t.title;
-    const pct = s.pct === null ? this._copy('noData') : s.pct + '%';
-    const forecast = this._storageData?.forecastView?.fullInDays;
-    const severity = s.pct === null ? 'unknown' : s.pct >= 90 || Number.isFinite(forecast) && forecast < 30 ? 'critical' : s.pct >= 80 || Number.isFinite(forecast) && forecast < 60 ? 'warning' : 'normal';
-    const nativeForecast = this._usesNativeStorage() ? this._nativeForecastHtml() : '';
-    const forecastText = this.ownerDocument.createElement('span');
-    forecastText.innerHTML = nativeForecast;
-    const shortTimes = s.times.map(time => Number.isFinite(time) ? this._formatUi().clock(time) : this._copy('timeUnknown')).join(' / ');
-    const exactTimes = s.times.map(time => Number.isFinite(time) ? this._trendDate(time, true) + ' · ' + new Date(time).toISOString() : this._copy('timeUnknown')).join(' / ');
-    const accessible = [title, s.identity, this._copy('used') + ': ' + pct + ', ' + s.used,
-      this._copy(s.d?.freeComputed ? 'freeComputed' : 'free') + ': ' + s.free, s.reason,
-      forecastText.textContent, exactTimes, this._copy('openFull')].filter(Boolean).join('. ');
-    const disabled = this._hass?.user?.is_admin !== true || this._hass.user.is_active === false || !this._storageOnline();
-    const content = mode === 'tile'
-      ? '<ha-card class="storage-tile"><button type="button" id="storage-open-full" class="storage-tile-button" aria-label="' +
-        _esc(accessible) + '" title="' + _esc(accessible) + '"><span class="tile-title"><ha-icon icon="mdi:harddisk" aria-hidden="true"></ha-icon>' +
-        '<span>' + _esc(title) + '</span><strong data-severity="' + severity + '">' + _esc(pct) + '</strong></span><span class="tile-free">' +
-        this._copy(s.d?.freeComputed ? 'freeComputed' : 'free') + ': ' + _esc(s.free) +
-        '</span><span class="tile-quality">' + (this._usesNativeStorage() ? _esc(s.identity) + ' · ' : '') +
-        _esc(s.qualityLabel) + (nativeForecast ? ' · ' + nativeForecast : shortTimes ? ' · ' + _esc(shortTimes) : '') + '</span></button></ha-card>'
-      : '<ha-card class="storage-compact"><header><ha-icon icon="mdi:harddisk" aria-hidden="true"></ha-icon><strong>' +
-        _esc(title) + '</strong><span class="compact-pct" data-severity="' + severity + '">' + _esc(pct) + '</span></header>' +
-        '<div class="compact-capacity" role="img" aria-label="' + _esc(this._copy('used') + ': ' + pct) + '"><span data-severity="' +
-        severity + '" style="width:' + (s.pct ?? 0) + '%"></span></div><div class="compact-values"><span>' + this._copy('used') + ': ' +
-        _esc(s.used) + '</span><span>' + this._copy(s.d?.freeComputed ? 'freeComputed' : 'free') + ': ' + _esc(s.free) +
-        '</span></div><div class="compact-source" title="' + _esc(exactTimes) + '">' + _esc(s.identity) +
-        (shortTimes ? ' · ' + _esc(shortTimes) : '') + '</div><p class="compact-quality" role="status">' + _esc(s.reason) +
-        '</p>' + (nativeForecast ? '<p class="compact-native-forecast">' + nativeForecast + '</p>' : '') + '<div class="compact-actions"><button type="button" id="storage-open-full">' + this._copy('openFull') +
-        '</button><button type="button" id="storage-small-refresh" class="storage-secondary" ' + (disabled ? 'disabled' : '') + '>' +
-        this._copy('refresh') + '</button></div></ha-card>';
-    let surface = this.shadowRoot.getElementById('storage-small-surface');
-    const focused = surface?.contains(this.shadowRoot.activeElement) ? this.shadowRoot.activeElement?.id : null;
+    const root = this.shadowRoot;
+    let surface = root.getElementById('storage-small-surface');
     if (!surface) {
-      this.shadowRoot.innerHTML = '<style>' + ui.css + _FAMILY_CONTROL_CSS + STORAGE_PRESENTATION_CSS +
-        '</style><div id="storage-small-surface"></div><div id="storage-full-view-host"></div>';
-      surface = this.shadowRoot.getElementById('storage-small-surface');
+      this._unbindSmall?.(); this._unbindSmall = null;
+      root.innerHTML = '<style>' + SMON_L.layoutCss + SMON_SMALL_CSS + '</style><div id="storage-small-surface"></div>';
+      surface = root.getElementById('storage-small-surface');
       this._smallHtml = null;
     }
-    if (this._smallHtml === content) return;
-    this._smallHtml = content;
-    surface.innerHTML = content;
-    surface.querySelector('#storage-open-full')?.addEventListener('click', () => this._openFullView());
-    surface.querySelector('#storage-small-refresh')?.addEventListener('click', () => this._refreshStorageData());
-    if (focused) this.shadowRoot.getElementById(focused)?.focus({preventScroll: true});
+    const admin = this._isAdmin(), summary = smonSummary(this._hass, this._raw || {}, this._smallSnapshot());
+    let label = '';
+    if (admin) {
+      // The administrator's label keeps the 5.3 detail: source, used, free, quality, forecast and exact times.
+      const s = this._smallState(), pct = s.pct === null ? this._copy('noData') : s.pct + '%';
+      const forecastText = this.ownerDocument.createElement('span');
+      forecastText.innerHTML = this._usesNativeStorage() ? this._nativeForecastHtml() : '';
+      const exactTimes = s.times.map(time => Number.isFinite(time) ? this._trendDate(time, true) + ' · ' + new Date(time).toISOString() : this._copy('timeUnknown')).join(' / ');
+      label = [summary.name, s.identity, this._copy('used') + ': ' + pct + ', ' + s.used,
+        this._copy(s.d?.freeComputed ? 'freeComputed' : 'free') + ': ' + s.free, s.reason,
+        forecastText.textContent, exactTimes, summary.secondary, this._copy('openFull')].filter(Boolean).join('. ');
+    }
+    const html = SMON_L.renderSummary(this._layout, summary, _esc);
+    if (this._smallHtml === html + label) return;
+    const active = root.activeElement, focusAction = active?.dataset?.hatAction, focusOpen = active?.hasAttribute?.('data-hat-open');
+    this._unbindSmall?.();
+    this._smallHtml = html + label;
+    surface.innerHTML = html;
+    const open = surface.querySelector('[data-hat-open]');
+    if (open) {
+      open.id = 'storage-open-full';
+      if (label) { open.setAttribute('aria-label', label); open.setAttribute('title', label); }
+      const gesture = which => SMON_L.tapAction(this._layout, which).kind !== 'none' ? () => this._smallGesture(which) : undefined;
+      this._unbindSmall = SMON_L.bindCardActions(open, {tap: () => this._smallGesture('tap'), hold: gesture('hold'), doubleTap: gesture('double_tap')});
+    }
+    surface.querySelectorAll('[data-hat-action]').forEach(button => button.addEventListener('click', event => {
+      event.stopPropagation();
+      if (button.dataset.hatAction === 'refresh') this._refreshStorageData();
+    }));
+    const refocus = focusAction ? surface.querySelector('[data-hat-action="' + focusAction.replace(/[^a-z0-9_-]/gi, '') + '"]:not([disabled])') : focusOpen ? open : null;
+    if (refocus) refocus.focus({preventScroll: true});
+    else if ((focusAction || focusOpen) && open) open.focus({preventScroll: true});
   }
 
   _openCleanup() {
@@ -4447,7 +4601,7 @@ class HAStorageMonitor extends HTMLElement {
     if (!this._hass) return;
     if (this._variant() !== 'full') { this._renderSmall(); return; }
     const familyFocus = _rememberFamilyFocus(this);
-    const html = `
+    let html = `
       <style>${HA_STORAGE_MONITOR_BENTO_CSS}
 ${createUiV3({language:this._lang}).css}
 ${STORAGE_HISTORY_CSS}
@@ -5112,6 +5266,7 @@ ${STORAGE_PRESENTATION_CSS}
         </ha-card>
       
     `;
+    if (this._layout && (this._layout.show_header === false || this._layout.show_help === false || this._layout.tabs.length < SMON_TABS.length)) html = this._withFullOptions(html);
     if (this._lastHtml === html && this.shadowRoot.getElementById('content')) {
       this._syncTabSelection();
       this._syncRefreshIndicator();
@@ -5167,9 +5322,19 @@ ${STORAGE_PRESENTATION_CSS}
   }
 
   _normalizeTab(tabId) {
-    if (tabId === 'top') return 'files';
-    if (tabId === 'cleanup') return 'overview';
-    return ['overview', 'addons', 'backups', 'files', 'trend'].includes(tabId) ? tabId : 'overview';
+    const visible = this._layout?.tabs || SMON_TABS;
+    const tab = tabId === 'top' ? 'files' : tabId === 'cleanup' ? 'overview' : SMON_TABS.includes(tabId) ? tabId : 'overview';
+    return visible.includes(tab) ? tab : visible.includes('overview') ? 'overview' : visible[0];
+  }
+
+  // DB1 options of the full card: hidden title, hidden help, chosen tabs.
+  _withFullOptions(html) {
+    const visible = this._layout.tabs, css = [];
+    if (this._layout.show_header === false) css.push('.card-header h2{display:none}');
+    if (this._layout.show_help === false) css.push('.storage-help{display:none!important}');
+    html = html.replace(/\n\s*<button class="tab-button[^"]*" data-tab="([a-z]+)"[^>]*>[^<]*<\/button>/g, (match, id) => visible.includes(id) ? match : '');
+    if (visible.length === 1) css.push('.tabs{display:none!important}');
+    return css.length ? html.replace('</style>', css.join('\n') + '\n</style>') : html;
   }
 
   _saveTabState() {
@@ -5812,83 +5977,13 @@ ${STORAGE_PRESENTATION_CSS}
   }
 }
 
-// Product-owned full view. It never locates or rewrites another card or dashboard.
-class HAStorageMonitorFullView extends HTMLElement {
-  constructor() { super(); this.attachShadow({mode: 'open'}); }
-  open(owner, triggerId) {
-    this._owner = owner; this._triggerId = triggerId; this._ownerConfig = owner._config;
-    this._context = owner._storageContextKey();
-    this._connection = owner._hass?.connection;
-    this._wasOnline = owner._storageOnline();
-    this.shadowRoot.innerHTML = '<style>:host{color-scheme:inherit}dialog{box-sizing:border-box;width:min(960px,calc(100vw - 32px));max-height:calc(100dvh - 32px);padding:12px;border:1px solid var(--divider-color,#888);border-radius:var(--ha-card-border-radius,12px);background:var(--ha-card-background,var(--card-background-color,#fff));color:var(--primary-text-color,#111);overflow:auto}dialog::backdrop{background:rgba(0,0,0,.45)}header{display:flex;align-items:center;justify-content:space-between;gap:16px}h2{font:inherit;font-size:18px}button{font:inherit;min-width:44px;min-height:44px;padding:8px 12px;border:1px solid var(--divider-color,#888);border-radius:8px;background:transparent;color:inherit}button:focus-visible{outline:3px solid var(--primary-color,#2563eb);outline-offset:2px}</style><dialog aria-labelledby="storage-full-title"><header><h2 id="storage-full-title"></h2><button type="button" id="storage-full-close"></button></header><div id="storage-full-card"></div></dialog>';
-    this._dialog = this.shadowRoot.querySelector('dialog');
-    this.shadowRoot.getElementById('storage-full-title').textContent = owner._config.title ?? 'Storage Monitor';
-    this.shadowRoot.getElementById('storage-full-close').textContent = owner._copy('close');
-    this.shadowRoot.getElementById('storage-full-close').addEventListener('click', () => this.close());
-    this._dialog.addEventListener('cancel', event => { event.preventDefault(); this.close(); });
-    this._dialog.addEventListener('close', () => { if (!this._closing) this.close(); });
-    this._dialog.addEventListener('keydown', event => this._keyDown(event));
-    this._card = this.ownerDocument.createElement('ha-storage-monitor');
-    this._card._sourceCard = owner;
-    this._card.setConfig({...owner._config, variant: 'full', default_tab: owner._config.default_tab ?? 'trend', show_support: false});
-    this.shadowRoot.getElementById('storage-full-card').append(this._card);
-    this.syncFromOwner();
-    if (!this._owner) return;
-    if (typeof this._dialog.showModal === 'function') this._dialog.showModal();
-    else { this._dialog.setAttribute('open', ''); this._dialog.setAttribute('role', 'dialog'); this._dialog.setAttribute('aria-modal', 'true'); }
-    this.shadowRoot.getElementById('storage-full-close').focus({preventScroll: true});
-  }
-  syncFromOwner() {
-    const owner = this._owner;
-    if (!owner || this._syncing) return;
-    if (!owner.isConnected || !owner._hass || owner._storageContextKey() !== this._context ||
-        owner._hass.connection !== this._connection || owner._storageOnline() !== this._wasOnline) { this.close(); return; }
-    this._syncing = true;
-    try {
-      this.shadowRoot.getElementById('storage-full-title').textContent = owner._config.title ?? 'Storage Monitor';
-      this.shadowRoot.getElementById('storage-full-close').textContent = owner._copy('close');
-      if (this._ownerConfig !== owner._config) {
-        this._ownerConfig = owner._config;
-        this._card.setConfig({...owner._config, variant: 'full', default_tab: owner._config.default_tab ?? 'trend', show_support: false});
-      }
-      this._card.hass = owner._hass;
-      this._card._adoptSourceSnapshot();
-    } finally { this._syncing = false; }
-  }
-  _keyDown(event) {
-    if (event.key === 'Escape') { event.preventDefault(); this.close(); return; }
-    if (event.key !== 'Tab') return;
-    const selector = 'button:not([disabled]),select:not([disabled]),input:not([disabled]),summary,a[href]';
-    const all = [...this.shadowRoot.querySelectorAll(selector), ...this._card.shadowRoot.querySelectorAll(selector)];
-    const visible = node => {
-      if (node.closest('[hidden]')) return false;
-      const details = node.closest('details:not([open])');
-      if (details && node !== details.querySelector('summary')) return false;
-      return getComputedStyle(node).display !== 'none' && getComputedStyle(node).visibility !== 'hidden';
-    };
-    const focusable = all.filter(visible);
-    let active = this.ownerDocument.activeElement;
-    while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
-    const first = focusable[0], last = focusable.at(-1);
-    if (event.shiftKey && active === first) { event.preventDefault(); last?.focus(); }
-    else if (!event.shiftKey && active === last) { event.preventDefault(); first?.focus(); }
-  }
-  close(restoreFocus = true) {
-    if (this._closing) return;
-    this._closing = true;
-    const owner = this._owner, triggerId = this._triggerId;
-    this._owner = null;
-    if (owner?._fullView === this) owner._fullView = null;
-    if (this._card) { this._card.hass = null; this._card.remove(); this._card._sourceCard = null; this._card = null; }
-    if (this._dialog?.open && typeof this._dialog.close === 'function') this._dialog.close();
-    this.remove();
-    if (restoreFocus && owner?.isConnected) owner.shadowRoot.getElementById(triggerId)?.focus({preventScroll: true});
-  }
-  disconnectedCallback() { if (!this._closing) this.close(false); }
-}
-if (!customElements.get('ha-storage-monitor-full-view')) customElements.define('ha-storage-monitor-full-view', HAStorageMonitorFullView);
 
-if (!customElements.get('ha-storage-monitor')) customElements.define('ha-storage-monitor', HAStorageMonitor);
+SMON_L.registerCardOnce(window, 'ha-storage-monitor', HAStorageMonitor, {
+  type: 'ha-storage-monitor',
+  name: 'Storage Monitor',
+  description: 'Host disk usage, backup and add-on sizes from the Supervisor, Recorder database and integration overview, and optional recorded storage history.',
+  preview: true
+});
 
 console.info(
   '%c  HA-STORAGE-MONITOR  %c v5.3.0 ',
@@ -5910,6 +6005,8 @@ class HaStorageMonitorEditor extends HTMLElement {
   set hass(hass) {
     const language = (hass?.locale?.language || hass?.language)?.startsWith('pl') ? 'pl' : 'en';
     this._hass = hass;
+    const form = this.shadowRoot.querySelector('#smon-layout-form ha-form');
+    if (form) form.hass = hass;
     this._nativeEditorGuard?.observe();
     if (this._nativeEditorStatus && Date.now() - this._nativeEditorStatus.readAt > 3600000) { this._nativeEditorStatus = null; this._render(); }
     this.classList.toggle('bento-dark', hass?.themes?.darkMode === true);
@@ -6037,24 +6134,45 @@ class HaStorageMonitorEditor extends HTMLElement {
     };
     return `<fieldset class="history-editor"><legend>${label('Measured Recorder history (administrator)', 'Zmierzona historia Recorder (administrator)')}</legend><p>${label('Use two existing recorded data-size sensors for the same filesystem. This card reads them; it does not create sensors.', 'Użyj dwóch istniejących, zapisywanych sensorów rozmiaru tego samego filesystemu. Karta je odczytuje; nie tworzy sensorów.')}</p>${field('used_entity',label('Used sensor', 'Sensor użycia'))}${field('total_entity',label('Capacity sensor', 'Sensor pojemności'))}${field('free_entity',label('Free sensor (alternative to capacity)', 'Sensor wolnego miejsca (zamiast pojemności)'))}<label>${label('Filesystem / scope', 'Filesystem / zakres')}<input id="cf_scope" type="text" value="${_esc(c.scope ?? '')}"></label><label class="history-confirm"><input id="cf_same_filesystem" type="checkbox" ${c.same_filesystem === true ? 'checked' : ''}>${label('I confirm both sources measure the same filesystem', 'Potwierdzam, że oba źródła mierzą ten sam filesystem')}</label><p>${label('Loading history does not prove Recorder retention or completeness. Source pairing is your explicit confirmation.', 'Pobranie historii nie dowodzi retencji ani kompletności Recorder. Powiązanie źródeł wymaga Twojego jawnego potwierdzenia.')}</p></fieldset>`;
   }
-  _presentationEditorFields() {
-    const copy = key => STORAGE_PRESENTATION_TEXT[this._language === 'pl' ? 'pl' : 'en'][key];
-    const pl = this._language === 'pl';
-    const select = (key, choices, absent, absentLabel) => {
-      const has = Object.hasOwn(this._config, key), value = has ? String(this._config[key]) : absent;
-      const unknown = has && !choices.some(([id]) => id === value);
-      return '<select id="cf_' + key + '"><option value="' + absent + '" ' + (!has ? 'selected' : '') + '>' +
-        absentLabel + '</option>' + (unknown ? '<option value="' + _esc(value) + '" selected>' + _esc(value) +
-          ' · ' + copy('variantUnknown') + '</option>' : '') +
-        choices.map(([id, label]) => '<option value="' + id + '" ' + (has && value === id ? 'selected' : '') + '>' + label + '</option>').join('') +
-        '</select>';
-    };
-    return '<fieldset class="history-editor"><legend>' + (pl ? 'Prezentacja' : 'Presentation') + '</legend>' +
-      '<label>' + copy('variant') + select('variant', [['tile','Tile'],['compact','Compact'],['full','Full']], '__legacy__', copy('legacyFull')) +
-      '</label><label>' + copy('defaultTab') + select('default_tab', [
-        ['overview',pl ? 'Przegląd' : 'Overview'],['addons',pl ? 'Dodatki i integracje' : 'Add-ons and integrations'],
-        ['backups',pl ? 'Kopie zapasowe' : 'Backups'],['files',copy('resources')],['trend',copy('historyTitle')]
-      ], '__saved__', copy('savedDefault')) + '</label><p>' + copy('defaultTabHelp') + '</p></fieldset>';
+  // Card size, appearance, interactions, tabs and title: Home Assistant's own
+  // form with the shared layout schema. Defaults are shown as values so toggles
+  // start in their real state; mergeEditorValue removes them again, so the
+  // saved YAML stays minimal and clearing the size restores the full card.
+  _formData() {
+    let normalized = {};
+    try { normalized = SMON_L.normalizeCardLayoutConfig(this._config, SMON_LAYOUT); } catch (_) {}
+    const data = {...this._config};
+    for (const key of ['show_header', 'show_help', 'show_support', 'show_icon', 'show_name', 'show_state', 'appearance', 'accent', 'tabs', 'quick_actions'])
+      if (data[key] === undefined && normalized[key] !== undefined) data[key] = normalized[key];
+    for (const key of ['tap_target', 'hold_action', 'double_tap_action']) if (data[key] === undefined && typeof normalized[key] === 'string') data[key] = normalized[key];
+    if (data.variant !== undefined && !SMON_L.VARIANTS.includes(data.variant)) delete data.variant;
+    if (data.default_tab !== undefined && !SMON_TABS.includes(data.default_tab)) delete data.default_tab;
+    return data;
+  }
+  _renderLayoutForm() {
+    const host = this.shadowRoot.getElementById('smon-layout-form');
+    if (!host) return;
+    let form = host.querySelector('ha-form');
+    if (!form) {
+      form = this.ownerDocument.createElement('ha-form');
+      form.addEventListener('value-changed', event => {
+        event.stopPropagation();
+        const before = this._config, value = event.detail?.value || {};
+        const next = SMON_L.mergeEditorValue(before, value, SMON_LAYOUT);
+        // Values the form cannot show (a 5.3 legacy tab, an unknown size, an
+        // intentionally empty title) stay until the user picks another one.
+        if (before.variant !== undefined && !SMON_L.VARIANTS.includes(before.variant) && value.variant === undefined) next.variant = before.variant;
+        if (before.default_tab !== undefined && !SMON_TABS.includes(before.default_tab) && value.default_tab === undefined) next.default_tab = before.default_tab;
+        if (before.title === '' && (value.title === '' || value.title === undefined)) next.title = '';
+        this._config = next;
+        this._dispatch(); this._renderLayoutForm();
+      });
+      host.append(form);
+    }
+    const language = this._language === 'pl' ? 'pl' : 'en', labels = SMON_L.editorLabels(language);
+    form.hass = this._hass; form.data = this._formData();
+    form.schema = SMON_L.editorSchema(SMON_LAYOUT, {language, config: this._config});
+    form.computeLabel = item => labels[item.name] ?? item.name;
   }
   _dispatch() {
     clearTimeout(this._dispatchTimer);
@@ -6075,9 +6193,15 @@ class HaStorageMonitorEditor extends HTMLElement {
     const active = this.shadowRoot.activeElement;
     const draft = preserveDraft && active?.matches('input[type=text]') ? {id: active.id, value: active.value} : null;
     const familyFocus = _rememberFamilyEditorFocus(this);
-    this.shadowRoot.innerHTML = `
+    let legacy = this.shadowRoot.getElementById('smon-editor-sources');
+    if (!legacy) {
+      this.shadowRoot.innerHTML = '<style>:host{display:block}</style><div id="smon-layout-form"></div><div id="smon-editor-sources"></div>';
+      legacy = this.shadowRoot.getElementById('smon-editor-sources');
+    }
+    this._renderLayoutForm();
+    legacy.innerHTML = `
       <style>${createUiV3({language:this._language}).css}${_FAMILY_CONTROL_CSS}${STORAGE_PRESENTATION_CSS}
-            :host { display:block; padding:16px; }
+            #smon-editor-sources { display:block; padding:0 16px 16px; }
             h3 { margin:0 0 16px; font-size:15px; font-weight:600; color:var(--bento-text, var(--primary-text-color,#1e293b)); }
             input { outline:none; transition:border-color .2s; }
             input:focus { border-color:var(--bento-primary, var(--primary-color,#3b82f6)); }
@@ -6087,13 +6211,6 @@ class HaStorageMonitorEditor extends HTMLElement {
             .history-editor .history-confirm { flex-direction:row; align-items:center; }.history-confirm input { width:24px; min-width:24px; }
             .history-editor p { font-size:13px; line-height:1.5; color:var(--secondary-text-color,#555); }
         </style>
-      <h3>Storage Monitor</h3>
-            <div style="margin-bottom:12px;">
-              <label for="cf_title" style="display:block;font-weight:500;margin-bottom:4px;font-size:13px;">${this._language?.startsWith('pl') ? 'Tytuł' : 'Title'}</label>
-              <input type="text" id="cf_title" value="${_esc(this._config?.title ?? 'Storage Monitor')}"
-                style="width:100%;padding:8px 12px;border:1px solid var(--divider-color,#e2e8f0);border-radius:8px;background:var(--card-background-color,#fff);color:var(--primary-text-color,#1e293b);font-size:14px;box-sizing:border-box;">
-            </div>
-            ${this._presentationEditorFields()}
             ${this._nativeEditorFields()}
             ${this._historyEditorFields()}
             ${this._systemMonitorFields()}
@@ -6130,20 +6247,6 @@ class HaStorageMonitorEditor extends HTMLElement {
       this._config = {...this._config, [key]: value, ...(key === 'backend_source' ? {data_source: 'native'} : {})};
       this._dispatch(); this._render();
     });
-    for (const key of ['variant', 'default_tab']) this.shadowRoot.getElementById('cf_' + key)?.addEventListener('change', event => {
-      const next = {...this._config}, value = event.target.value;
-      if (value === '__legacy__' || value === '__saved__') delete next[key];
-      else next[key] = value;
-      this._config = next; this._dispatch();
-    });
-        const f_title = this.shadowRoot.querySelector('#cf_title');
-        if (f_title) {
-          f_title.addEventListener('input', (e) => {
-            this._config = { ...this._config, title: e.target.value };
-            this._dispatchSoon();
-          });
-          f_title.addEventListener('change', () => this._flushDispatch());
-        }
     for (const key of ['used_entity', 'total_entity', 'free_entity', 'scope', 'same_filesystem']) {
       this.shadowRoot.querySelector('#cf_' + key)?.addEventListener(key === 'scope' ? 'input' : 'change', event => {
         this._config = {...this._config, measured_history: {...this._config.measured_history,
@@ -6162,14 +6265,6 @@ class HaStorageMonitorEditor extends HTMLElement {
   connectedCallback() { this._ensureNativeEditorGuard().resume(); this._render(); }
   disconnectedCallback() { this._flushDispatch(); this._nativeEditorStatus = null; this._nativeEditorGuard?.suspend(); }
 }
-if (!customElements.get('ha-storage-monitor-editor')) { customElements.define('ha-storage-monitor-editor', HaStorageMonitorEditor); }
+SMON_L.registerCardOnce(window, 'ha-storage-monitor-editor', HaStorageMonitorEditor, null);
 
 })();
-
-window.customCards = window.customCards || [];
-if (!window.customCards.some(c => c && c.type === 'ha-storage-monitor')) window.customCards.push({
-  type: 'ha-storage-monitor',
-  name: 'Storage Monitor',
-  description: 'Host disk usage, backup and add-on sizes from the Supervisor, Recorder database and integration overview, and optional recorded storage history.',
-  preview: true
-});

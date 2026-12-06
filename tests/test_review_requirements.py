@@ -23,11 +23,11 @@ for(const variant of ['full','compact','tile']){c.setConfig({variant});result[va
 console.log(JSON.stringify(result));d.window.close();
 """
         options = json.loads(subprocess.check_output(["node", "-e", script], cwd=ROOT, text=True))
-        for variant in ("full", "compact"):
-            self.assertEqual(options[variant]["columns"], 12)
-            self.assertEqual(options[variant]["min_columns"], 6)
-            self.assertNotIn("rows", options[variant], variant + " follows dynamic content height")
-        self.assertEqual(options["tile"], {"columns": 6, "min_columns": 6, "rows": 1})
+        # Full follows its dynamic content; compact uses rows "auto" from the
+        # shared DB1 layout; tile can be a quarter-width card (min_columns 3).
+        self.assertEqual(options["full"], {"columns": 12, "min_columns": 6})
+        self.assertEqual(options["compact"], {"columns": 12, "rows": "auto", "min_rows": 2, "min_columns": 6})
+        self.assertEqual(options["tile"], {"columns": 6, "rows": 1, "min_columns": 3, "min_rows": 1, "max_rows": 2})
 
     def test_narrow_sections_use_the_card_width_and_never_overflow(self) -> None:
         """HA Sections can be narrow while the browser viewport stays wide."""
