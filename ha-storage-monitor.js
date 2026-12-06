@@ -4536,7 +4536,7 @@ class HAStorageMonitor extends HTMLElement {
       const exactTimes = s.times.map(time => Number.isFinite(time) ? this._trendDate(time, true) + ' · ' + new Date(time).toISOString() : this._copy('timeUnknown')).join(' / ');
       label = [summary.name, s.identity, this._copy('used') + ': ' + pct + ', ' + s.used,
         this._copy(s.d?.freeComputed ? 'freeComputed' : 'free') + ': ' + s.free, s.reason,
-        forecastText.textContent, exactTimes, summary.secondary, this._copy('openFull')].filter(Boolean).join('. ');
+        forecastText.textContent, exactTimes, smonBackup(this._hass) ? summary.secondary : '', this._copy('openFull')].filter(Boolean).join('. ');
     }
     const html = SMON_L.renderSummary(this._layout, summary, _esc);
     if (this._smallHtml === html + label) return;
