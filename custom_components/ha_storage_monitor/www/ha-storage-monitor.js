@@ -510,80 +510,11 @@ pre {
 /* Donate content is rendered inside this card's own shadow root. */
 const STORAGE_MONITOR_SUPPORT_KEY = 'ha-storage-monitor-support-dismissed';
 const storageMonitorSupportDismissed = () => { try { return localStorage.getItem(STORAGE_MONITOR_SUPPORT_KEY) === '1'; } catch (_) { return false; } };
-// 5.4.4: migration notices, for active administrators only. 5.4.1-5.4.3 had no
-// banner, so both keys are new. With the integration installed the double-load
-// notice shows while a copy of the card still loads from outside it: a Dashboard
-// (HACS plugin) resource under /hacsfiles or /local/community, a manual /local
-// copy, or a wrapper module that loads one. The integration serves its own copy
-// at /ha-storage-monitor-assets/ha-storage-monitor.js. Loaded scripts and the
-// browser's resource timing entries are read; no request is made. Without the
-// integration the card-only notice points to the migration steps instead.
-const SMON_MIGRATION_NOTICE_KEY = 'ha-storage-monitor-migration-notice-v2-dismissed';
-const SMON_CARD_ONLY_NOTICE_KEY = 'ha-storage-monitor-card-only-notice-v1-dismissed';
-const SMON_CARD_FILE = 'ha-storage-monitor.js';
-const SMON_OWN_CARD_PATH = '/ha-storage-monitor-assets/' + SMON_CARD_FILE;
-const SMON_README_MIGRATE_EN = 'https://github.com/MacSiem/ha-storage-monitor#migrating-from-the-dashboard-card-only-install--no-downtime';
-const SMON_README_MIGRATE_PL = 'https://github.com/MacSiem/ha-storage-monitor#migracja-z-instalacji-dashboard-sama-karta--bez-przerwy';
-function smonNoticeDismissed(key) { try { return localStorage.getItem(key) === '1'; } catch (_) { return false; } }
 // Card-only: Home Assistant reports its components and Storage Monitor's integration is not among them.
+// The card works the same either way; only measurements the integration makes are missing.
 function smonCardOnly(hass) {
   const components = hass?.config?.components;
   return Array.isArray(components) && !components.includes('ha_storage_monitor');
-}
-// Returns the path of the first copy loaded from outside the integration, or ''.
-function smonForeignCardCopy(doc) {
-  const urls = [];
-  try { for (const script of doc.querySelectorAll('script[src]')) urls.push(script.src); } catch (_) {}
-  try { for (const entry of doc.defaultView.performance.getEntriesByType('resource')) urls.push(entry.name); } catch (_) {}
-  for (const url of urls) {
-    let path = '';
-    try { path = decodeURIComponent(new URL(url, doc.baseURI).pathname); } catch (_) { continue; }
-    if (path.split('/').pop() === SMON_CARD_FILE && path !== SMON_OWN_CARD_PATH) return path;
-  }
-  return '';
-}
-function smonNoticeBox(kind, text, label) {
-  // The close button sits in the top corner; the text keeps clear of it.
-  return `<div class="migration-notice" data-notice="${kind}" role="status" style="position:relative;padding:12px 16px;padding-inline-end:52px;margin:8px;border-radius:8px;background:var(--secondary-background-color,#eee);color:var(--primary-text-color,#222);font-size:14px;line-height:1.5">${text}<button type="button" class="migration-dismiss" data-notice="${kind}" aria-label="${label}" style="position:absolute;top:2px;inset-inline-end:2px;min-width:44px;min-height:44px;padding:0;border:0;border-radius:50%;background:transparent;color:inherit;font:inherit;font-size:20px;line-height:1;cursor:pointer">×</button></div>`;
-}
-// A link inside running text: inline, exempt from the 44 px control size so the lines keep their spacing.
-function smonNoticeLink(href, text, external) {
-  return `<a class="migration-link" href="${href}"${external ? ' target="_blank" rel="noopener noreferrer"' : ''} style="display:inline;min-height:0 !important;min-width:0 !important;color:var(--primary-color,#03a9f4)">${text}</a>`;
-}
-function smonMigrationReadme(pl) {
-  return smonNoticeLink(pl ? SMON_README_MIGRATE_PL : SMON_README_MIGRATE_EN, pl ? 'Migracja z instalacji Dashboard bez przerwy' : 'Migrating from the Dashboard install with no downtime', true);
-}
-function smonMigrationNotice(card) {
-  const hass = card._hass;
-  if (hass?.user?.is_admin !== true || hass.user.is_active === false) return '';
-  const pl = card._lang === 'pl';
-  const components = hass.config?.components;
-  if (smonCardOnly(hass)) {
-    if (card._cardOnlyNoticeDismissed || smonNoticeDismissed(SMON_CARD_ONLY_NOTICE_KEY)) return '';
-    const link = smonMigrationReadme(pl);
-    const text = pl
-      ? `Integracja Storage Monitor nie jest zainstalowana – HACS zainstalował tylko kartę. Karta działa dalej; kroki są w README: „${link}”.`
-      : `The Storage Monitor integration is not installed – HACS installed only the card. The card keeps working; see “${link}” in the README.`;
-    return smonNoticeBox('card-only', text, pl ? 'Ukryj informację o instalacji' : 'Dismiss installation notice');
-  }
-  // Only with the integration installed: it serves the card itself, so a second copy is the one to switch.
-  if (!Array.isArray(components) || card._migrationNoticeDismissed || smonNoticeDismissed(SMON_MIGRATION_NOTICE_KEY)) return '';
-  const path = smonForeignCardCopy(card.ownerDocument || document);
-  if (!path) return '';
-  const code = `<code style="overflow-wrap:anywhere">${_esc(path)}</code>`;
-  const repairs = smonNoticeLink('/config/repairs', pl ? 'Ustawienia → Naprawy' : 'Settings → Repairs', false);
-  const text = pl
-    ? `Karta Storage Monitor ładuje się też z ${code}. Otwórz ${repairs} i wybierz „Przełącz zasób Storage Monitor” – karty działają dalej. Potem usuń wpis Dashboard w HACS.`
-    : `The Storage Monitor card also loads from ${code}. Open ${repairs} and select “Switch the Storage Monitor resource” – your cards keep working. Then remove the Dashboard entry in HACS.`;
-  return smonNoticeBox('double-load', text, pl ? 'Ukryj informację o migracji' : 'Dismiss migration notice');
-}
-function smonBindMigrationNotice(card) {
-  card.shadowRoot.querySelector('.migration-dismiss')?.addEventListener('click', event => {
-    const cardOnly = event.currentTarget.dataset.notice === 'card-only';
-    if (cardOnly) card._cardOnlyNoticeDismissed = true; else card._migrationNoticeDismissed = true;
-    try { localStorage.setItem(cardOnly ? SMON_CARD_ONLY_NOTICE_KEY : SMON_MIGRATION_NOTICE_KEY, '1'); } catch (_) {}
-    card.shadowRoot.querySelector('.migration-notice')?.remove();
-  });
 }
 const STORAGE_MONITOR_DONATE_HTML = '<div class="donate-section" data-source="own-card" style="margin:8px 0 0;padding:4px 0;background:none;border:0;box-shadow:none;min-height:0;display:flex;gap:8px;align-items:center;flex-wrap:wrap;flex-direction:row;justify-content:flex-start;text-align:left"><a href="https://buymeacoffee.com/macsiem" target="_blank" rel="noopener noreferrer" style="font-size:11px;color:var(--secondary-text-color,#64748b);font-weight:400;text-decoration:underline">Optional support for HA Tools</a><button type="button" class="support-dismiss" aria-label="Dismiss support link" style="margin-left:auto;padding:2px 6px;min-height:0;line-height:1;border:0;background:none;color:var(--secondary-text-color,#64748b);cursor:pointer">×</button></div>';
 
@@ -890,7 +821,7 @@ const STORAGE_PRESENTATION_TEXT = {
     "noCulprit": "No measurements identify what occupies the remaining space. Check the available categories and history.",
     "invalidPair": "The selected sensors are not providing valid data. Check their states and confirm that they measure the same disk.",
     "noSource": "No capacity source was found. Enable suitable System Monitor sensors or select an existing pair in the card settings.",
-    "integrationRequired": "This Home Assistant has no Supervisor. Install the Storage Monitor integration or select a used/capacity sensor pair in the card settings.",
+    "integrationRequired": "This Home Assistant has no Supervisor. Disk measurements here come from the Storage Monitor integration or a used/capacity sensor pair selected in the card settings.",
     "admin": "This view requires administrator permissions.",
     "noData": "No measurement",
     "sourcePartial": "Two source states, separate measurement times",
@@ -967,7 +898,7 @@ const STORAGE_PRESENTATION_TEXT = {
     "noCulprit": "Nie ma pomiarów, które wskazują, co zajmuje pozostałe miejsce. Sprawdź dostępne kategorie i historię.",
     "invalidPair": "Wybrane czujniki nie dostarczają teraz poprawnych danych. Sprawdź ich stan i przypisanie do tego samego dysku.",
     "noSource": "Nie znaleziono źródła pojemności. Włącz odpowiednie czujniki System Monitor lub wybierz istniejącą parę w ustawieniach karty.",
-    "integrationRequired": "Ta instalacja Home Assistant nie ma Supervisora. Zainstaluj integrację Storage Monitor albo wybierz w ustawieniach karty parę czujników zajętości i pojemności.",
+    "integrationRequired": "Ta instalacja Home Assistant nie ma Supervisora. Pomiar dysku zapewnia tu integracja Storage Monitor albo para czujników zajętości i pojemności wybrana w ustawieniach karty.",
     "admin": "Ten widok wymaga uprawnień administratora.",
     "noData": "Brak pomiaru",
     "sourcePartial": "Dwa stany źródeł, osobne czasy pomiarów",
@@ -5591,7 +5522,7 @@ ${_FAMILY_CONTROL_CSS}
 ${STORAGE_PRESENTATION_CSS}
 </style>
       
-        <ha-card class="card">${smonMigrationNotice(this)}
+        <ha-card class="card">
           <div class="card-header">
             <h2><ha-icon icon="mdi:harddisk" aria-hidden="true"></ha-icon>${_esc(this._config.title ?? this._t.title)}</h2>${admin ? `
             <button type="button" class="storage-secondary" id="cleanupBtn" ${!this._storageOnline() ? 'disabled' : ''}>${this._copy('cleanup')}</button>
@@ -5622,7 +5553,6 @@ ${STORAGE_PRESENTATION_CSS}
     this._contentPaint = null;
     this._syncTabSelection();
     this._syncRefreshIndicator();
-    smonBindMigrationNotice(this);
     this.shadowRoot.querySelector('.support-dismiss')?.addEventListener('click', () => {
       this._supportDismissed = true;
       try { localStorage.setItem(STORAGE_MONITOR_SUPPORT_KEY, '1'); } catch (_) {}
@@ -5741,10 +5671,10 @@ ${STORAGE_PRESENTATION_CSS}
       const pl = this._lang === 'pl';
       this._paintContent(content, `${this._storageResultHtml()}<div data-smon-card-only style="text-align:center;padding:48px 24px;color:var(--bento-text-secondary,#64748B)">
         <div style="font-size:48px;margin-bottom:16px">\u{1F4E6}</div>
-        <div style="font-size:18px;font-weight:600;color:var(--bento-text,#1E293B);margin-bottom:8px">${pl ? 'Integracja Storage Monitor nie jest zainstalowana' : 'The Storage Monitor integration is not installed'}</div>
+        <div style="font-size:18px;font-weight:600;color:var(--bento-text,#1E293B);margin-bottom:8px">${pl ? 'Brak pomiaru dysku' : 'No disk measurement'}</div>
         <div style="max-width:400px;margin:0 auto;line-height:1.5">${pl
-          ? `Ta instalacja Home Assistant nie ma Supervisora, więc dyski i kopie zapasowe mierzy integracja Storage Monitor. HACS zainstalował tylko kartę. Dodaj integrację wg README („${smonMigrationReadme(true)}”) albo wybierz w ustawieniach karty parę czujników zajętości i pojemności.`
-          : `This Home Assistant has no Supervisor, so disks and backups are measured by the Storage Monitor integration. HACS installed only the card. Add the integration as described in the README (“${smonMigrationReadme(false)}”), or select a used/capacity sensor pair in the card settings.`}</div>
+          ? 'Ta instalacja Home Assistant nie ma Supervisora. Dyski i kopie zapasowe mierzy tu integracja Storage Monitor; zajętość dysku może też pokazać para czujników zajętości i pojemności wybrana w ustawieniach karty.'
+          : 'This Home Assistant has no Supervisor. Here the Storage Monitor integration measures disks and backups; a used/capacity sensor pair selected in the card settings can also show disk usage.'}</div>
       </div>`);
       return;
     }

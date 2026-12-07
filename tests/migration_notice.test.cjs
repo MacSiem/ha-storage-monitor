@@ -49,12 +49,11 @@ test('dismissal remains effective in session when storage is unavailable', () =>
   } finally { dom.window.close(); }
 });
 
-// 5.4.1-5.4.3 showed no banner (the old 4.2.1 key above stays unused). 5.4.4:
-// administrators see a migration notice again, but only while the migration is
-// not finished. Without the integration (hass.config.components lacks
-// ha_storage_monitor) a card-only notice links to the README steps; with it and
-// a copy still loading from outside the integration, a double-load notice names
-// that copy and points to the repair. Household members never see either.
+// 5.4.5: nothing to migrate. The Dashboard (card-only) install is a complete
+// installation and the integration settles the card source by itself, so the
+// card shows no migration, card-only or double-load notice to anyone, links to
+// no README steps and writes no notice keys. The 4.2.1 fixture above keeps its
+// own historical notice.
 const CARD_ONLY = ['lovelace', 'hassio'];
 const WITH_INTEGRATION = ['lovelace', 'hassio', 'ha_storage_monitor'];
 const ADMIN = { id: 'qa-admin', is_admin: true };
@@ -83,115 +82,49 @@ function current({ language = 'en', components, user = ADMIN, doubleLoad = false
   return { dom, hass, mount };
 }
 
-test('the current card shows the right migration notice to administrators only, in every language', () => {
-  const cases = [
-    [CARD_ONLY, false, 'card-only'], [CARD_ONLY, true, 'card-only'],
-    [WITH_INTEGRATION, true, 'double-load'], [WITH_INTEGRATION, false, null],
-    [undefined, true, null],
-  ];
-  for (const language of ['en', 'pl']) for (const [components, doubleLoad, expected] of cases) {
-    for (const user of [ADMIN, MEMBER, { ...ADMIN, is_active: false }]) {
+const NOTICE_TEXT = /migrat|HACS installed only|HACS zainstalował tylko|Switch the Storage Monitor resource|Przełącz zasób|also loads from|ładuje się też z|README/i;
+
+test('the current card shows no installation notice in any state, language or role', () => {
+  for (const language of ['en', 'pl']) for (const components of [CARD_ONLY, WITH_INTEGRATION, ['lovelace'], undefined]) {
+    for (const doubleLoad of [false, true]) for (const user of [ADMIN, MEMBER, { ...ADMIN, is_active: false }]) {
       const { dom, mount } = current({ language, components, user, doubleLoad });
       try {
-        const label = `${language} ${components ? components.join('+') : 'unknown'} double=${doubleLoad} admin=${user.is_admin} active=${user.is_active !== false}`;
-        const want = user.is_admin && user.is_active !== false ? expected : null;
-        const notice = mount().shadowRoot.querySelector('.migration-notice');
-        assert.equal(notice?.dataset.notice ?? null, want, label);
-        for (const variant of ['compact', 'tile', 'button']) {
-          assert.equal(mount({ variant }).shadowRoot.querySelector('.migration-notice'), null, `${label} ${variant}`);
+        const label = `${language} ${components ? components.join('+') : 'unknown'} double=${doubleLoad} admin=${user.is_admin}`;
+        for (const config of [{}, { variant: 'compact' }, { variant: 'tile' }, { variant: 'button' }]) {
+          const root = mount(config).shadowRoot;
+          assert.equal(root.querySelector('.migration-notice, .migration-dismiss, a.migration-link, [data-notice]'), null, label);
+          assert.doesNotMatch(root.textContent, NOTICE_TEXT, label);
+          assert.doesNotMatch(root.innerHTML, /github\.com\/MacSiem\/ha-storage-monitor#/, label);
         }
-        if (want === 'card-only') {
-          const link = notice.querySelector('a.migration-link');
-          assert.equal(link.getAttribute('href'), language === 'pl'
-            ? 'https://github.com/MacSiem/ha-storage-monitor#migracja-z-instalacji-dashboard-sama-karta--bez-przerwy'
-            : 'https://github.com/MacSiem/ha-storage-monitor#migrating-from-the-dashboard-card-only-install--no-downtime');
-          assert.equal(link.getAttribute('target'), '_blank');
-          assert.match(notice.textContent, language === 'pl' ? /HACS zainstalował tylko kartę\. Karta działa dalej/ : /HACS installed only the card\. The card keeps working/);
-        }
-        if (want === 'double-load') {
-          assert.equal(notice.querySelector('code').textContent, '/hacsfiles/ha-storage-monitor/ha-storage-monitor.js');
-          assert.equal(notice.querySelector('a.migration-link').getAttribute('href'), '/config/repairs');
-          assert.equal(notice.querySelector('a.migration-link').hasAttribute('target'), false);
-          assert.match(notice.textContent, language === 'pl'
-            ? /„Przełącz zasób Storage Monitor”.*Potem usuń wpis Dashboard w HACS\./
-            : /“Switch the Storage Monitor resource”.*Then remove the Dashboard entry in HACS\./);
-          assert.doesNotMatch(notice.textContent, /delete|remove the resource|usuń zasób/i);
-        }
-        if (want) {
-          const close = notice.querySelector('.migration-dismiss');
-          assert.equal(close.textContent, '×');
-          assert.equal(close.style.minWidth, '44px'); assert.equal(close.style.minHeight, '44px');
-        }
+        const keys = Object.keys(dom.window.localStorage).filter(key => key.includes('notice'));
+        assert.deepEqual(keys, [], label);
       } finally { dom.window.close(); }
     }
   }
-});
-
-test('the integration own copy alone is not a double load', () => {
-  const { dom, mount } = current({ components: WITH_INTEGRATION });
-  try {
-    const script = dom.window.document.createElement('script');
-    script.src = '/ha-storage-monitor-assets/ha-storage-monitor.js?v=5.4.4';
-    dom.window.document.head.append(script);
-    assert.equal(mount().shadowRoot.querySelector('.migration-notice'), null);
-  } finally { dom.window.close(); }
-});
-
-test('each notice is closed separately and remembered in the browser', () => {
-  for (const [components, kind, key, other] of [
-    [CARD_ONLY, 'card-only', 'ha-storage-monitor-card-only-notice-v1-dismissed', 'ha-storage-monitor-migration-notice-v2-dismissed'],
-    [WITH_INTEGRATION, 'double-load', 'ha-storage-monitor-migration-notice-v2-dismissed', 'ha-storage-monitor-card-only-notice-v1-dismissed'],
-  ]) {
-    const { dom, hass, mount } = current({ components, doubleLoad: true });
-    try {
-      const card = mount();
-      assert.equal(card.shadowRoot.querySelector('.migration-notice').dataset.notice, kind);
-      card.shadowRoot.querySelector('.migration-dismiss').click();
-      assert.equal(card.shadowRoot.querySelector('.migration-notice'), null);
-      card.hass = { ...hass, language: 'pl' };
-      assert.equal(card.shadowRoot.querySelector('.migration-notice'), null);
-      assert.equal(mount().shadowRoot.querySelector('.migration-notice'), null);
-      assert.equal(dom.window.localStorage.getItem(key), '1');
-      assert.equal(dom.window.localStorage.getItem(other), null);
-      // The 4.2.1 notice key is not reused, so closing that notice long ago does not hide these.
-      assert.equal(dom.window.localStorage.getItem('ha-storage-monitor-migration-notice-v1-dismissed'), null);
-    } finally { dom.window.close(); }
-  }
-  const { dom, mount } = current({ components: WITH_INTEGRATION, doubleLoad: true });
-  try {
-    dom.window.localStorage.setItem('ha-storage-monitor-migration-notice-v1-dismissed', '1');
-    assert.equal(mount().shadowRoot.querySelector('.migration-notice').dataset.notice, 'double-load');
-  } finally { dom.window.close(); }
-});
-
-test('closing a notice works in the session when storage is unavailable', () => {
-  const { dom, mount } = current({ components: CARD_ONLY });
-  try {
-    const card = mount();
-    Object.defineProperty(dom.window, 'localStorage', { get() { throw new dom.window.DOMException('denied', 'SecurityError'); } });
-    card.shadowRoot.querySelector('.migration-dismiss').click();
-    card._lastHtml = null; card._render();
-    assert.equal(card.shadowRoot.querySelector('.migration-notice'), null);
-  } finally { dom.window.close(); }
+  const source = readFileSync(join(__dirname, '..', 'ha-storage-monitor.js'), 'utf8');
+  assert.doesNotMatch(source, /smonMigrationNotice|smonForeignCardCopy|migration-notice|card-only-notice|#migrating-from|#migracja-z/);
 });
 
 // S1/04 of the HACS category simulation: card only on Home Assistant without
 // Supervisor showed "Requires Home Assistant OS / Supervised" and "No capacity
-// source was found". The integration is what measures such an installation.
+// source was found". 5.4.5 states the limitation neutrally, without steps.
 for (const language of ['en', 'pl']) {
-  test(`card only without Supervisor tells administrators about the integration (${language})`, async () => {
+  test(`card only without Supervisor states the limitation neutrally (${language})`, async () => {
     const { dom, mount } = current({ language, components: ['lovelace'], callWS: async () => { throw { code: 'unknown_command' }; } });
     try {
       const full = mount();
       await full._loadStorageData(); full._doUpdateContent();
       const text = full.shadowRoot.getElementById('content').textContent;
-      assert.match(text, language === 'pl' ? /Integracja Storage Monitor nie jest zainstalowana/ : /The Storage Monitor integration is not installed/);
+      assert.match(text, language === 'pl' ? /Brak pomiaru dysku.*nie ma Supervisora.*integracja Storage Monitor.*para czujników/s
+        : /No disk measurement.*has no Supervisor.*Storage Monitor integration.*sensor pair/s);
       assert.doesNotMatch(text, /Requires Home Assistant OS|Wymaga Home Assistant OS|Install HA OS|Zainstaluj HA OS|No capacity source|Nie znaleziono źródła/);
-      assert.ok(full.shadowRoot.querySelector('#content a.migration-link'));
+      assert.doesNotMatch(text, NOTICE_TEXT);
+      assert.equal(full.shadowRoot.querySelector('#content a'), null);
       const small = mount({ variant: 'compact' });
       await small._loadStorageData(); small._doUpdateContent();
       const state = small._smallState();
-      assert.match(state.reason, language === 'pl' ? /nie ma Supervisora\. Zainstaluj integrację Storage Monitor/ : /has no Supervisor\. Install the Storage Monitor integration/);
+      assert.match(state.reason, language === 'pl' ? /nie ma Supervisora\. Pomiar dysku zapewnia tu integracja Storage Monitor/ : /has no Supervisor\. Disk measurements here come from the Storage Monitor integration/);
+      assert.doesNotMatch(state.reason, /Install|Zainstaluj/);
       const surface = small.shadowRoot.getElementById('storage-small-surface').textContent;
       assert.doesNotMatch(surface, /Waiting for a measurement|Oczekiwanie na pomiar|No capacity source|Nie znaleziono źródła/);
     } finally { dom.window.close(); }
