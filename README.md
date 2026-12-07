@@ -69,9 +69,11 @@ Core / Container installations can show current capacity from an explicitly sele
 used/capacity sensor pair. Supervisor categories remain unavailable for that filesystem.
 Measured history also requires Recorder and History to be enabled.
 
-**New installation.** In HACS, download **Storage Monitor** (category
-**Integration**), restart Home Assistant and add **Storage Monitor** in
-Settings → Devices & services. The filesystem holding the HA configuration is
+**New installation.** In HACS, download **Storage Monitor**. When HACS lists it
+as an **Integration**, restart Home Assistant and add **Storage Monitor** in
+Settings → Devices & services. (Where HACS still lists it as a **Dashboard**,
+the card is ready after a browser reload and works on its own; the integration
+can be added later, see the end of the next section.) The filesystem holding the HA configuration is
 preselected, so the setup form can be submitted unchanged; add other filesystems
 visible to HA if needed. The integration adds the card to your dashboards by
 itself: reload the browser and add `custom:ha-storage-monitor`. The optional
@@ -89,7 +91,8 @@ copy the folder `custom_components/ha_storage_monitor` to
   That entry keeps working and keeps getting updates in HACS as before.
 - **Want the integration's extras** (measured history kept by Home Assistant,
   the fill forecast, the database size, measurements on Core / Container)?
-  Adding the integration is optional. When both are installed, the card loads
+  Adding the integration is optional (how: see the last paragraph of this
+  section). When both are installed, the card loads
   from exactly one of them – the newer copy, and the integration's copy when
   both have the same version – and switches by itself when either is updated
   or removed. You do not edit resources, there is no repair to confirm, and
@@ -112,9 +115,11 @@ Wymaga Home Assistant 2025.2 lub nowszego. Pomiary z Supervisora wymagają konta
 administratora i Home Assistant OS / Supervised. W Core / Container karta pokazuje
 pojemność z wybranej pary czujników zajętości i pojemności.
 
-**Nowa instalacja.** W HACS pobierz **Storage Monitor** (kategoria
-**Integration**), uruchom Home Assistant ponownie i dodaj **Storage Monitor** w
-Ustawienia → Urządzenia oraz usługi. Integracja sama dodaje kartę do
+**Nowa instalacja.** W HACS pobierz **Storage Monitor**. Gdy HACS pokazuje go
+jako **Integration**, uruchom Home Assistant ponownie i dodaj **Storage Monitor**
+w Ustawienia → Urządzenia oraz usługi. (Tam, gdzie HACS pokazuje go jeszcze jako
+**Dashboard**, karta działa samodzielnie po odświeżeniu przeglądarki, a
+integrację można dodać później, patrz koniec następnej sekcji.) Integracja sama dodaje kartę do
 dashboardów: odśwież przeglądarkę i dodaj `custom:ha-storage-monitor`.
 
 Bez HACS pobierz archiwum źródeł najnowszego
@@ -128,7 +133,7 @@ skopiuj folder `custom_components/ha_storage_monitor` do
   wpis działa dalej i jak dotąd dostaje aktualizacje w HACS.
 - **Dodatkowe funkcje integracji** (historia pomiarów w Home Assistant,
   prognoza zapełnienia, rozmiar bazy danych, pomiar w Core / Container) są
-  opcjonalne. Gdy zainstalowane są obie, karta ładuje się z dokładnie jednej –
+  opcjonalne (jak dodać: ostatni akapit tej sekcji). Gdy zainstalowane są obie, karta ładuje się z dokładnie jednej –
   nowszej kopii, a przy tej samej wersji z kopii integracji – i przełącza się
   sama, gdy którąś zaktualizujesz albo usuniesz. Nie edytujesz zasobów, nie ma
   naprawy do zatwierdzenia, a karty i ich ustawienia zostają bez zmian.
