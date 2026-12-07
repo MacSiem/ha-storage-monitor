@@ -11,7 +11,7 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.service import async_register_admin_service
 
 from . import frontend, websocket_api
-from .const import CARD_URL, DOMAIN, SERVICE_REFRESH
+from .const import DOMAIN, SERVICE_REFRESH
 from .coordinator import StorageCoordinator
 from .health import used_percent
 from .persistence import PersistenceError
@@ -20,9 +20,19 @@ from .runtime import RuntimeUnavailable
 _LOGGER = logging.getLogger(__name__)
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 PLATFORMS = [Platform.BINARY_SENSOR, Platform.BUTTON, Platform.SENSOR]
+# Repairs of 5.3-5.4.4. The card source is now settled automatically, so these
+# are removed on start-up after an update instead of staying in Repairs.
+_RETIRED_ISSUES = ("legacy_card_resource", "manual_card_resource")
+
+
+def _delete_retired_issues(hass):
+    for issue_id in _RETIRED_ISSUES:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
 
 
 async def async_setup(hass, config):
+    _delete_retired_issues(hass)
+
     async def refresh(call):
         return await _async_refresh_service(hass, call)
 
@@ -89,21 +99,6 @@ async def async_setup_entry(hass, entry):
             raise ConfigEntryError("Stored history is unavailable; preserve it and restore a verified backup") from err
         raise
     coordinator.frontend_receipt = receipt
-    if receipt["result"] == "migration_required":
-        ir.async_create_issue(hass, DOMAIN, "legacy_card_resource", is_fixable=True,
-                              severity=ir.IssueSeverity.WARNING,
-                              translation_key="legacy_card_resource")
-    else:
-        ir.async_delete_issue(hass, DOMAIN, "legacy_card_resource")
-    if receipt["result"] == "manual_required":
-        # YAML-managed resources: the card is not loaded until the administrator
-        # adds it, so say so instead of failing silently.
-        ir.async_create_issue(hass, DOMAIN, "manual_card_resource", is_fixable=False,
-                              severity=ir.IssueSeverity.WARNING,
-                              translation_key="manual_card_resource",
-                              translation_placeholders={"url": CARD_URL})
-    else:
-        ir.async_delete_issue(hass, DOMAIN, "manual_card_resource")
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     return True
 
@@ -120,18 +115,24 @@ async def async_unload_entry(hass, entry):
     hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
     await coordinator.async_stop()
     await frontend.async_unregister(hass, coordinator.frontend_receipt)
+    if entry.disabled_by is not None:
+        # Disabled: hand the card back to the Dashboard download (if any), as on removal.
+        await _async_hand_back_card(hass)
     return True
 
 
 async def async_remove_entry(hass, entry):
     # Keep the measured Store as a recovery source. Removing/re-adding an entry
     # must never silently erase history, including a corrupt original file.
-    ir.async_delete_issue(hass, DOMAIN, "legacy_card_resource")
-    ir.async_delete_issue(hass, DOMAIN, "manual_card_resource")
+    _delete_retired_issues(hass)
+    await _async_hand_back_card(hass)
+    return None
+
+
+async def _async_hand_back_card(hass):
     try:
-        # Its static path is gone after the next restart, so a resource on it
-        # (for example the one the repair switched) would only show an error.
+        # With the Dashboard download on disk its resource takes over in place;
+        # otherwise the integration's resource goes, since its path is gone after a restart.
         await frontend.async_remove_card_resources(hass)
     except Exception:  # noqa: BLE001 - removal must not fail on a resource error
-        _LOGGER.warning("Storage Monitor resource could not be removed with the integration", exc_info=True)
-    return None
+        _LOGGER.warning("Storage Monitor resource could not be handed back", exc_info=True)

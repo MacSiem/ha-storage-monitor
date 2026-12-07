@@ -1,6 +1,9 @@
 /* Storage Monitor 5.4.4 — native panel adapter. Public code, no household data. */
 (() => {
   'use strict';
+// The card module the panel may import: the integration's copy or the Dashboard (HACS) download.
+const CARD_MODULE_PATHS = ['/ha-storage-monitor-assets/ha-storage-monitor.js',
+  '/hacsfiles/ha-storage-monitor/ha-storage-monitor.js', '/local/community/ha-storage-monitor/ha-storage-monitor.js'];
 // HA_PANEL_TOOLBAR_START
 // HA Tools panel toolbar 1.0.0: self-contained, no dependencies; copy as is.
 // A sidebar panel registered with panel_custom (embed_iframe: false) receives
@@ -125,10 +128,11 @@ const createPanelToolbar = () => {
       try {
         if (!customElements.get('ha-storage-monitor') && config.card_url) {
           const url = new URL(config.card_url, location.href);
-          if (url.origin !== location.origin || url.pathname !== '/ha-storage-monitor-assets/ha-storage-monitor.js') {
+          if (url.origin !== location.origin || !CARD_MODULE_PATHS.includes(url.pathname)) {
             throw new Error('invalid_card_module');
           }
-          // Share one immutable module URL with the integration's extra_js.
+          // The integration passes the URL the dashboards load (its own copy or
+          // the Dashboard download, whichever is newer), so both share one module.
           await import(url.href);
         }
         if (!customElements.get('ha-storage-monitor')) {

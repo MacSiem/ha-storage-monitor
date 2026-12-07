@@ -94,28 +94,6 @@
       }
     }
   },
-  "issues": {
-    "legacy_card_resource": {
-      "title": "Przełącz zasób Storage Monitor",
-      "fix_flow": {
-        "step": {
-          "confirm": {
-            "title": "Przełącz zasób Storage Monitor",
-            "description": "Dashboardy wciąż ładują kartę Storage Monitor z pobrania HACS Dashboard: {resources}. Wybierz Zatwierdź, aby ten zasób wskazywał kartę udostępnianą przez integrację. Zasób zostaje na swoim miejscu i zmienia się tylko jego adres, więc karty działają dalej i zachowują ustawienia. Potem usuń wpis Storage Monitor (Dashboard) w HACS: usunie już tylko własne pliki. Na koniec odśwież przeglądarkę. Kopię pod inną ścieżką albo zasoby w YAML zmień ręcznie wg README."
-          }
-        },
-        "error": {
-          "legacy_resource_remains": "W Ustawienia → Dashboardy → Zasoby nadal jest kopia Storage Monitor pod ścieżką, której ta naprawa nie zmienia. Usuń ten wpis albo ustaw w nim /ha-storage-monitor-assets/ha-storage-monitor.js i spróbuj ponownie.",
-          "resources_unavailable": "Zasoby są niedostępne albo zarządzane w YAML. Zmień zasób Storage Monitor ręcznie wg README.",
-          "unavailable": "Integracja jest niedostępna. Spróbuj po jej uruchomieniu."
-        }
-      }
-    },
-    "manual_card_resource": {
-      "title": "Dodaj zasób karty Storage Monitor",
-      "description": "Zasoby pulpitów są zarządzane w YAML, więc Storage Monitor nie dodaje karty automatycznie. Zastąp ewentualny stary zasób Storage Monitor adresem `{url}` (type: module), uruchom ponownie Home Assistant i odśwież przeglądarkę."
-    }
-  },
   "services": {
     "refresh": {
       "name": "Odśwież dane dysku",

@@ -1,4 +1,4 @@
-"""Storage Monitor inside a real Home Assistant core: setup, entities, frontend, access."""
+"""Storage Monitor inside a real Home Assistant core: setup, entities, card source, access."""
 from __future__ import annotations
 
 import json
@@ -14,10 +14,12 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er, issue_registry as ir
 from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
 
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.ha_storage_monitor import coordinator as coordinator_module
+from custom_components.ha_storage_monitor import frontend as storage_frontend
 from custom_components.ha_storage_monitor.const import CARD_URL, DOMAIN, PANEL_PATH, VERSION
 
 MOUNTS = {
@@ -105,161 +107,220 @@ async def test_setup_needs_no_input_and_selects_the_config_filesystem(hass, disk
 
 
 async def test_setup_registers_card_and_panel_and_unload_removes_only_them(hass, disk):
+    """5.4.5: a storage-mode dashboard gets exactly one resource, not a transient module."""
     assert await async_setup_component(hass, "lovelace", {})
     entry = await _create_entry(hass, mountpoints=["/config"])
     assert entry.state is ConfigEntryState.LOADED
-    modules = _extra_modules(hass)
-    assert len(modules) == 1 and modules[0].startswith(CARD_URL)
+    assert _resource_urls(hass) == [CARD_URL]
+    assert _extra_modules(hass) == []
     assert PANEL_PATH in hass.data[frontend.DATA_PANELS]
     assert hass.data[frontend.DATA_PANELS][PANEL_PATH].require_admin is True
-    issues = ir.async_get(hass)
-    assert issues.async_get_issue(DOMAIN, "legacy_card_resource") is None
-    assert issues.async_get_issue(DOMAIN, "manual_card_resource") is None
+    assert hass.data[frontend.DATA_PANELS][PANEL_PATH].config["card_url"] == CARD_URL
+    assert _issues(hass) == []
     # Filesystem reads happened in the executor, never on the event loop thread.
     assert disk.threads and all(t is not threading.main_thread() for t in disk.threads)
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
     assert _extra_modules(hass) == []
     assert PANEL_PATH not in hass.data[frontend.DATA_PANELS]
-
-
-async def test_existing_dashboard_card_resource_is_kept_and_not_duplicated(hass, disk, hass_storage):
-    hass_storage["lovelace_resources"] = {"version": 1, "minor_version": 1, "key": "lovelace_resources",
-                                          "data": {"items": [{"id": "hacs", "type": "module", "url": HACS_RESOURCE}]}}
-    assert await async_setup_component(hass, "lovelace", {})
-    entry = await _create_entry(hass, mountpoints=["/config"])
-    assert entry.state is ConfigEntryState.LOADED
-    assert _extra_modules(hass) == [], "Second copy of the card would be loaded"
-    issue = ir.async_get(hass).async_get_issue(DOMAIN, "legacy_card_resource")
-    assert issue is not None and issue.is_fixable
-    assert await hass.config_entries.async_remove(entry.entry_id)
+    # Unloading also happens on every restart: the resource stays.
+    assert _resource_urls(hass) == [CARD_URL]
+    assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
-    items = hass.data["lovelace"].resources.async_items()
-    assert [item["url"] for item in items] == [HACS_RESOURCE], "Foreign resource must stay untouched"
-    assert ir.async_get(hass).async_get_issue(DOMAIN, "legacy_card_resource") is None
-
-
-async def _repair_flows(hass):
-    from homeassistant.components.repairs.issue_handler import async_process_repairs_platforms
-    from homeassistant.components.repairs import repairs_flow_manager
-    await async_process_repairs_platforms(hass)
-    return repairs_flow_manager(hass)
+    assert _resource_urls(hass) == [CARD_URL], "No duplicate after a reload"
 
 
 def _resource_urls(hass):
     return [item["url"] for item in hass.data["lovelace"].resources.async_items()]
 
 
-async def test_migration_repair_switches_the_old_resource_in_place(hass, disk, hass_storage):
-    """5.4.4: the repair points the HACS Dashboard resource at the integration's copy.
+def _resource_items(hass):
+    return [(item["id"], item["url"]) for item in hass.data["lovelace"].resources.async_items()]
 
-    Pending: the old HACS dashboard resource still exists, so there is one
-    repair and the integration does not add a second card. Opening the repair
-    changes nothing; submitting it switches the same resource entry (same ID)
-    to the integration's URL, so dashboards never lose the card. A restart
-    does not bring the repair back, and removing the integration removes the
-    switched resource.
-    """
+
+def _issues(hass):
+    return [issue_id for (domain, issue_id) in ir.async_get(hass).issues if domain == DOMAIN]
+
+
+def _plugin(hass, version):
+    """Write or remove the Dashboard (HACS plugin) download, as HACS does."""
+    path = Path(hass.config.path("www", "community", "ha-storage-monitor", "ha-storage-monitor.js"))
+    if version is None:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"/* HA Tools split — ha-storage-monitor v{version} (2026-12-07) — single-tool standalone repo */\n")
+
+
+def _shift(delta):
+    major, minor, patch_ = (int(part) for part in VERSION.split("."))
+    return f"{major}.{minor}.{patch_ + delta}"
+
+
+def _storage(hass_storage, *items):
     hass_storage["lovelace_resources"] = {"version": 1, "minor_version": 1, "key": "lovelace_resources",
-                                          "data": {"items": [
-                                              {"id": "hacs", "type": "module", "url": HACS_RESOURCE},
-                                              {"id": "other", "type": "module", "url": "/hacsfiles/other/other.js"}]}}
+                                          "data": {"items": [{"id": item_id, "type": "module", "url": url}
+                                                             for item_id, url in items]}}
+
+
+@pytest.fixture
+def fast_reconcile():
+    with patch.object(storage_frontend, "RECONCILE_DELAY", 0):
+        yield
+
+
+async def _settle(hass):
+    # The reconcile runs as a background task after the change notification.
+    for _ in range(3):
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+
+async def test_dashboard_resource_of_the_same_version_is_switched_in_place_without_repair(hass, disk, hass_storage):
+    """T3: plugin and integration of one version: one resource, the integration's, same ID."""
+    _plugin(hass, VERSION)
+    _storage(hass_storage, ("hacs", HACS_RESOURCE), ("other", "/hacsfiles/other/other.js"))
     assert await async_setup_component(hass, "lovelace", {})
     assert await async_setup_component(hass, "repairs", {})
     entry = await _create_entry(hass, mountpoints=["/config"])
-    issues = ir.async_get(hass)
-    issue = issues.async_get_issue(DOMAIN, "legacy_card_resource")
-    assert issue is not None and issue.is_fixable and issue.translation_key == "legacy_card_resource"
-    # Restarting while the old resource is still there keeps the prompt.
+    assert entry.state is ConfigEntryState.LOADED
+    assert _resource_items(hass) == [("hacs", CARD_URL), ("other", "/hacsfiles/other/other.js")]
+    assert _extra_modules(hass) == [] and _issues(hass) == []
+    # T6: removing the integration hands the same resource back to the Dashboard download.
+    assert await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert _resource_items(hass) == [("hacs", f"/local/community/ha-storage-monitor/ha-storage-monitor.js?v={VERSION}"),
+                                     ("other", "/hacsfiles/other/other.js")]
+    assert _issues(hass) == []
+
+
+async def test_newer_dashboard_download_keeps_its_resource(hass, disk, hass_storage):
+    """T3a: the newer copy wins; the HACS resource stays as HACS set it."""
+    _plugin(hass, _shift(1))
+    _storage(hass_storage, ("own", CARD_URL), ("hacs", HACS_RESOURCE))
+    assert await async_setup_component(hass, "lovelace", {})
+    entry = await _create_entry(hass, mountpoints=["/config"])
+    assert _resource_items(hass) == [("hacs", HACS_RESOURCE)]
+    assert _extra_modules(hass) == [] and _issues(hass) == []
+    assert hass.data[frontend.DATA_PANELS][PANEL_PATH].config["card_url"] == HACS_RESOURCE
+    # Removing the integration leaves the Dashboard resource alone.
+    assert await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert _resource_items(hass) == [("hacs", HACS_RESOURCE)]
+
+
+async def test_resource_changes_are_followed_without_restart(hass, disk, hass_storage, fast_reconcile):
+    """T4/T5/T5a in a real core: the resource collection listener keeps one source."""
+    _plugin(hass, VERSION)
+    _storage(hass_storage, ("hacs", HACS_RESOURCE))
+    assert await async_setup_component(hass, "lovelace", {})
+    entry = await _create_entry(hass, mountpoints=["/config"])
+    resources = hass.data["lovelace"].resources
+    assert _resource_items(hass) == [("hacs", CARD_URL)]
+    # Re-download of the same version: HACS adds its resource again.
+    await resources.async_create_item({"res_type": "module", "url": HACS_RESOURCE})
+    await _settle(hass)
+    assert _resource_items(hass) == [("hacs", CARD_URL)]
+    # Update to a newer version: new file, then HACS adds its resource.
+    _plugin(hass, _shift(2))
+    await resources.async_create_item({"res_type": "module", "url": HACS_RESOURCE + "2"})
+    await _settle(hass)
+    assert _resource_urls(hass) == [HACS_RESOURCE + "2"]
+    # Remove in HACS: files first, then its resource. The integration's comes back at once.
+    _plugin(hass, None)
+    await resources.async_delete_item(resources.async_items()[0]["id"])
+    await _settle(hass)
+    assert _resource_urls(hass) == [CARD_URL]
+    assert _issues(hass) == [] and _extra_modules(hass) == []
+    # After unload nothing follows any more.
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await resources.async_create_item({"res_type": "module", "url": HACS_RESOURCE})
+    await _settle(hass)
+    assert _resource_urls(hass) == [CARD_URL, HACS_RESOURCE]
+
+
+async def test_retired_repairs_of_5_4_are_removed_on_update(hass, disk, hass_storage):
+    """T10: the resource was switched by the 5.4.4 repair, its issues are still registered."""
+    _plugin(hass, VERSION)
+    _storage(hass_storage, ("hacs", CARD_URL.split("?", 1)[0] + "?v=5.4.4"))
+    for issue_id, fixable in (("legacy_card_resource", True), ("manual_card_resource", False)):
+        ir.async_create_issue(hass, DOMAIN, issue_id, is_fixable=fixable, severity=ir.IssueSeverity.WARNING,
+                              translation_key=issue_id)
+    assert len(_issues(hass)) == 2
+    assert await async_setup_component(hass, "lovelace", {})
+    await _create_entry(hass, mountpoints=["/config"])
+    assert _issues(hass) == []
+    assert _resource_items(hass) == [("hacs", CARD_URL)]
+
+
+async def test_disabling_the_integration_hands_the_card_back(hass, disk, hass_storage):
+    _plugin(hass, VERSION)
+    _storage(hass_storage, ("hacs", HACS_RESOURCE))
+    assert await async_setup_component(hass, "lovelace", {})
+    entry = await _create_entry(hass, mountpoints=["/config"])
+    assert _resource_items(hass) == [("hacs", CARD_URL)]
+    from homeassistant.config_entries import ConfigEntryDisabler
+    assert await hass.config_entries.async_set_disabled_by(entry.entry_id, ConfigEntryDisabler.USER)
+    await hass.async_block_till_done()
+    assert _resource_items(hass) == [("hacs", f"/local/community/ha-storage-monitor/ha-storage-monitor.js?v={VERSION}")]
+    assert await hass.config_entries.async_set_disabled_by(entry.entry_id, None)
+    await hass.async_block_till_done()
+    assert _resource_items(hass) == [("hacs", CARD_URL)]
+
+
+async def test_removing_the_integration_without_the_download_removes_its_resource(hass, disk, hass_storage):
+    _storage(hass_storage, ("other", "/hacsfiles/other/other.js"), ("manual", "/local/ha-storage-monitor.js"))
+    assert await async_setup_component(hass, "lovelace", {})
+    entry = await _create_entry(hass, mountpoints=["/config"])
+    assert _resource_urls(hass) == ["/hacsfiles/other/other.js", "/local/ha-storage-monitor.js"], \
+        "A copy at another path is the administrator's; nothing is added next to it"
+    assert _extra_modules(hass) == [] and _issues(hass) == []
+    await hass.data["lovelace"].resources.async_delete_item("manual")
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
-    assert issues.async_get_issue(DOMAIN, "legacy_card_resource") is not None
-    assert _extra_modules(hass) == []
-    flows = await _repair_flows(hass)
-    # Opening the repair (HA passes the issue as the first input) only shows the form.
-    result = await flows.async_init(DOMAIN, data={"issue_id": "legacy_card_resource"})
-    assert result["type"] == "form" and result["step_id"] == "confirm" and not result["errors"], result
-    assert result["description_placeholders"] == {"resources": HACS_RESOURCE}
-    assert _resource_urls(hass) == [HACS_RESOURCE, "/hacsfiles/other/other.js"]
-    result = await flows.async_configure(result["flow_id"], {})
-    assert result["type"] == "create_entry", result
-    await hass.async_block_till_done()
-    items = hass.data["lovelace"].resources.async_items()
-    assert [(item["id"], item["url"]) for item in items] == [
-        ("hacs", CARD_URL), ("other", "/hacsfiles/other/other.js")], "Same entry, new URL; other card untouched"
-    assert issues.async_get_issue(DOMAIN, "legacy_card_resource") is None
-    assert _extra_modules(hass) == [], "The switched resource serves the card; no second module"
-    # After the migration a restart does not bring the prompt back.
-    assert await hass.config_entries.async_reload(entry.entry_id)
-    await hass.async_block_till_done()
-    assert issues.async_get_issue(DOMAIN, "legacy_card_resource") is None
-    assert _extra_modules(hass) == []
+    assert _resource_urls(hass) == ["/hacsfiles/other/other.js", CARD_URL]
     assert await hass.config_entries.async_remove(entry.entry_id)
     await hass.async_block_till_done()
     assert _resource_urls(hass) == ["/hacsfiles/other/other.js"]
 
 
-async def test_migration_repair_reports_a_copy_it_does_not_change(hass, disk, hass_storage):
-    manual = "/local/ha-storage-monitor.js"
-    hass_storage["lovelace_resources"] = {"version": 1, "minor_version": 1, "key": "lovelace_resources",
-                                          "data": {"items": [{"id": "manual", "type": "module", "url": manual}]}}
-    assert await async_setup_component(hass, "lovelace", {})
-    assert await async_setup_component(hass, "repairs", {})
-    await _create_entry(hass, mountpoints=["/config"])
-    flows = await _repair_flows(hass)
-    result = await flows.async_init(DOMAIN, data={"issue_id": "legacy_card_resource"})
-    assert result["description_placeholders"] == {"resources": manual}
-    result = await flows.async_configure(result["flow_id"], {})
-    assert result["type"] == "form" and result["errors"] == {"base": "legacy_resource_remains"}, result
-    assert _resource_urls(hass) == [manual]
-    assert ir.async_get(hass).async_get_issue(DOMAIN, "legacy_card_resource") is not None
-
-
-async def test_start_up_updates_the_version_of_the_integration_resource(hass, disk, hass_storage):
-    old = CARD_URL.split("?", 1)[0] + "?v=5.4.3"
-    hass_storage["lovelace_resources"] = {"version": 1, "minor_version": 1, "key": "lovelace_resources",
-                                          "data": {"items": [{"id": "own", "type": "module", "url": old}]}}
-    assert await async_setup_component(hass, "lovelace", {})
-    await _create_entry(hass, mountpoints=["/config"])
-    assert _resource_urls(hass) == [CARD_URL] and CARD_URL.endswith("?v=" + VERSION)
-    assert _extra_modules(hass) == []
-    assert ir.async_get(hass).async_get_issue(DOMAIN, "legacy_card_resource") is None
-
-
-async def test_migration_repair_clears_on_restart_after_the_old_resource_was_removed(hass, disk, hass_storage):
-    hass_storage["lovelace_resources"] = {"version": 1, "minor_version": 1, "key": "lovelace_resources",
-                                          "data": {"items": [{"id": "hacs", "type": "module", "url": HACS_RESOURCE}]}}
-    assert await async_setup_component(hass, "lovelace", {})
-    entry = await _create_entry(hass, mountpoints=["/config"])
-    issues = ir.async_get(hass)
-    assert issues.async_get_issue(DOMAIN, "legacy_card_resource") is not None
-    await hass.data["lovelace"].resources.async_delete_item("hacs")
-    assert await hass.config_entries.async_reload(entry.entry_id)
-    await hass.async_block_till_done()
-    assert issues.async_get_issue(DOMAIN, "legacy_card_resource") is None
-    assert len(_extra_modules(hass)) == 1
-
-
-async def test_yaml_resources_without_the_card_raise_a_repair_instead_of_failing_silently(hass, disk):
+async def test_yaml_resources_without_the_card_get_the_module_and_no_repair(hass, disk):
+    """T7a: YAML is never edited; the integration adds its module and raises nothing."""
     assert await async_setup_component(hass, "lovelace", {"lovelace": {"resource_mode": "yaml", "resources": []}})
     entry = await _create_entry(hass, mountpoints=["/config"])
     assert entry.state is ConfigEntryState.LOADED
-    assert _extra_modules(hass) == []
-    issue = ir.async_get(hass).async_get_issue(DOMAIN, "manual_card_resource")
-    assert issue is not None and not issue.is_fixable
-    assert issue.translation_placeholders == {"url": CARD_URL}
+    modules = _extra_modules(hass)
+    assert len(modules) == 1 and modules[0].startswith(CARD_URL)
+    assert hass.data[frontend.DATA_PANELS][PANEL_PATH].config["card_url"] == modules[0]
+    assert _issues(hass) == []
     assert await hass.config_entries.async_remove(entry.entry_id)
     await hass.async_block_till_done()
-    assert ir.async_get(hass).async_get_issue(DOMAIN, "manual_card_resource") is None
+    assert _extra_modules(hass) == [] and _issues(hass) == []
 
 
-async def test_yaml_resource_with_the_integration_card_raises_no_repair(hass, disk):
+async def test_yaml_resource_with_the_integration_card_adds_nothing(hass, disk):
     assert await async_setup_component(hass, "lovelace", {"lovelace": {
         "resource_mode": "yaml", "resources": [{"url": CARD_URL, "type": "module"}]}})
     entry = await _create_entry(hass, mountpoints=["/config"])
     assert entry.state is ConfigEntryState.LOADED
+    assert _extra_modules(hass) == [] and _issues(hass) == []
+
+
+async def test_yaml_dashboard_download_is_followed_on_disk(hass, disk, fast_reconcile):
+    """T7: YAML lists the Dashboard download; removing it brings the module without a restart."""
+    _plugin(hass, VERSION)
+    assert await async_setup_component(hass, "lovelace", {"lovelace": {
+        "resource_mode": "yaml", "resources": [{"url": HACS_RESOURCE, "type": "module"}]}})
+    await _create_entry(hass, mountpoints=["/config"])
+    assert _extra_modules(hass) == [] and _issues(hass) == []
+    _plugin(hass, None)
+    async_fire_time_changed(hass, dt_util.utcnow() + storage_frontend.YAML_RECHECK_INTERVAL)
+    await _settle(hass)
+    assert len(_extra_modules(hass)) == 1
+    _plugin(hass, VERSION)
+    async_fire_time_changed(hass, dt_util.utcnow() + 2 * storage_frontend.YAML_RECHECK_INTERVAL)
+    await _settle(hass)
     assert _extra_modules(hass) == []
-    assert ir.async_get(hass).async_get_issue(DOMAIN, "manual_card_resource") is None
+    assert [item["url"] for item in hass.data["lovelace"].resources.async_items()] == [HACS_RESOURCE]
 
 
 async def test_forecast_sensor_is_translated_and_belongs_to_a_service_device(hass, disk):

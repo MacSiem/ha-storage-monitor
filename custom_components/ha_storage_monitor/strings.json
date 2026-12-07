@@ -94,28 +94,6 @@
       }
     }
   },
-  "issues": {
-    "legacy_card_resource": {
-      "title": "Switch the Storage Monitor resource",
-      "fix_flow": {
-        "step": {
-          "confirm": {
-            "title": "Switch the Storage Monitor resource",
-            "description": "Your dashboards still load the Storage Monitor card from the HACS Dashboard download: {resources}. Select Submit to point that resource at the card served by the integration. The resource keeps its place and only its address changes, so your cards keep working and keep their settings. Then remove the Storage Monitor Dashboard entry in HACS: it now only deletes its own files. Refresh the browser afterwards. A copy at another path, or resources managed in YAML, must be changed by hand as described in the README."
-          }
-        },
-        "error": {
-          "legacy_resource_remains": "A Storage Monitor copy at a path this repair does not change is still listed in Settings → Dashboards → Resources. Remove that entry or point it at /ha-storage-monitor-assets/ha-storage-monitor.js, then try again.",
-          "resources_unavailable": "Resources are unavailable or managed in YAML. Change the Storage Monitor resource by hand as described in the README.",
-          "unavailable": "The integration is unavailable. Retry after it starts."
-        }
-      }
-    },
-    "manual_card_resource": {
-      "title": "Add the Storage Monitor card resource",
-      "description": "Dashboard resources are managed in YAML, so Storage Monitor does not add its card automatically. Replace any old Storage Monitor resource with `{url}` (type: module), restart Home Assistant and refresh the browser."
-    }
-  },
   "services": {
     "refresh": {
       "name": "Refresh storage",
