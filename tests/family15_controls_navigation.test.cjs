@@ -7,7 +7,7 @@ const { JSDOM } = require('jsdom');
 // No layout API is mocked: real hitboxes, wrapping, zoom and native select geometry
 // remain a separate Chrome acceptance check.
 const tabs = ['overview', 'addons', 'backups', 'files', 'trend'];
-async function setup(language = 'en', observerAvailable = true) {
+async function setup(language = 'en', observerAvailable = true, admin = true) {
   const dom = new JSDOM('', { runScripts: 'dangerously', pretendToBeVisual: true, url: 'http://localhost/' });
   const observers = [], requests = [];
   if (observerAvailable) dom.window.ResizeObserver = class {
@@ -20,7 +20,8 @@ async function setup(language = 'en', observerAvailable = true) {
   const card = dom.window.document.createElement('ha-storage-monitor');
   card.setConfig({ show_support: false });
   dom.window.document.body.append(card);
-  const hass = { language, user: { id: 'family-viewer', is_admin: false }, connection: { connected: true }, states: {},
+  // The five tabs are administrator views; other users get no tabs (5.4.1).
+  const hass = { language, user: { id: admin ? 'family-admin' : 'family-viewer', is_admin: admin }, connection: { connected: true }, states: {},
     callWS: async message => { requests.push(message); return []; } };
   card.hass = hass;
   const root = card.shadowRoot;
@@ -259,7 +260,7 @@ test('composition is not remounted by a hass repaint and the latest draft is ret
  }finally{f.dom.window.close();}
 });
 test('a small card opens the full card in the shared modal dialog; Escape closes it and focus returns to the trigger',async()=>{
- const f=await setup();try{
+ const f=await setup('en',true,false);try{
   let modal=0;f.dom.window.HTMLDialogElement.prototype.showModal=function(){modal++;this.setAttribute('open','');};
   f.dom.window.HTMLDialogElement.prototype.close=function(){this.removeAttribute('open');};
   f.card.setConfig({variant:'compact',show_support:false});f.render();
@@ -273,7 +274,7 @@ test('a small card opens the full card in the shared modal dialog; Escape closes
  }finally{f.dom.window.close();}
 });
 test('browser back closes the full-card dialog without leaving the dashboard',async()=>{
- const f=await setup();try{
+ const f=await setup('en',true,false);try{
   f.dom.window.HTMLDialogElement.prototype.showModal=function(){this.setAttribute('open','');};
   f.dom.window.HTMLDialogElement.prototype.close=function(){this.removeAttribute('open');};
   f.card.setConfig({variant:'tile',show_support:false});f.card._openFullView();

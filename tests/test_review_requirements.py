@@ -84,7 +84,9 @@ console.log(JSON.stringify(result));d.window.close();
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, source)
 
-        self.assertIn("this._hass?.user?.is_admin && this._config?.show_support !== false", source)
+        # The support link is an administrator item: active administrators only (5.4.1).
+        self.assertIn("const admin = this._isAdmin();", source)
+        self.assertIn("${admin && this._config?.show_support !== false", source)
         self.assertIn("this.shadowRoot.querySelector('.support-dismiss')", source)
         self.assertIn("const _esc = ((s) => String(s == null ? '' : s)", source)
         self.assertNotIn("typeof s === 'string' ? s.replace", source)

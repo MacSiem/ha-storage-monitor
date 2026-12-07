@@ -3827,7 +3827,7 @@ class HAStorageMonitor extends HTMLElement {
 
   _paintTrend() {
     const content = this.shadowRoot.getElementById('content');
-    if (!content || this._activeTab !== 'trend' || this._cleanupOpen) return;
+    if (!content || this._activeTab !== 'trend' || this._cleanupOpen || !this._isAdmin()) return;
     const active = this.shadowRoot.activeElement;
     const focus = active?.dataset?.trendRow !== undefined ? `[data-trend-row="${active.dataset.trendRow}"]` :
       active?.dataset?.trendView ? `[data-trend-view="${active.dataset.trendView}"]` :
@@ -4562,6 +4562,54 @@ class HAStorageMonitor extends HTMLElement {
     else if ((focusAction || focusOpen) && open) open.focus({preventScroll: true});
   }
 
+  // Full card for household members (not administrators): the Integration's
+  // own entities, which every signed-in user may read. No administrator request
+  // and no administrator-only control; a row opens the entity details.
+  _householdHtml() {
+    const hass = this._hass, states = hass?.states || {}, ids = smonEntityIds(hass), format = this._formatUi();
+    const deviceName = id => { const device = hass?.devices?.[hass?.entities?.[id]?.device_id]; return device?.name_by_user || device?.name || ''; };
+    const name = id => {
+      const full = String(states[id]?.attributes?.friendly_name || id), prefix = deviceName(id);
+      return prefix && full.startsWith(prefix + ' ') && full.length > prefix.length + 1 ? full.slice(prefix.length + 1) : full;
+    };
+    const number = id => { const state = _smonLive(states[id]), value = state ? Number(state.state) : NaN; return Number.isFinite(value) ? value : null; };
+    const rows = [];
+    const row = (id, value, level, bar = null) => rows.push('<li><button type="button" data-smon-entity="' + _esc(id) + '" data-level="' + level + '">' +
+      '<span class="smon-h-name">' + _esc(name(id)) + '</span>' +
+      (bar === null ? '' : '<span class="smon-h-bar" aria-hidden="true"><span style="width:' + Math.max(0, Math.min(100, bar)) + '%"></span></span>') +
+      '<span class="smon-h-value">' + _esc(value) + '</span></button></li>');
+    for (const id of ids.used_percent) {
+      const pct = number(id);
+      if (pct !== null) row(id, format.number(Math.round(pct)) + '%', pct >= 90 ? 'error' : pct >= 80 ? 'warn' : 'ok', pct);
+    }
+    for (const id of ids.full_in_days) {
+      const days = number(id);
+      if (days !== null) row(id, this._label('About ', 'Ok. ') + format.number(Math.round(days)) + this._label(' days', ' dni'), days < 30 ? 'error' : days < 60 ? 'warn' : 'ok');
+    }
+    const database = smonDatabaseSize(hass);
+    if (database) row(ids.database_size, this._fmtSize(database.mib), 'ok');
+    const backup = smonBackup(hass);
+    if (backup?.failed) row(ids.last_backup, this._label('Failed', 'Nieudana'), 'error');
+    else if (backup?.last) row(ids.last_backup, format.date(backup.last, true) + ' ' + format.clock(backup.last), 'ok');
+    const problem = _smonLive(ids.problem && states[ids.problem]);
+    if (problem) row(ids.problem, problem.state === 'on' ? this._label('Problem', 'Problem') : this._label('OK', 'OK'), problem.state === 'on' ? 'error' : 'ok');
+    if (!rows.length) {
+      return `<div style="text-align:center;padding:48px 24px;color:var(--bento-text-secondary,#64748B)">
+        <div style="font-size:48px;margin-bottom:16px">\u{1F4E6}</div>
+        <div style="font-size:18px;font-weight:600;color:var(--bento-text,#1E293B);margin-bottom:8px">${this._t.supervisorAccessRequired}</div>
+        <div style="max-width:400px;margin:0 auto;line-height:1.5">${this._t.supervisorAccessRequiredDesc}</div>
+      </div>`;
+    }
+    return '<style>.smon-household{list-style:none;margin:0;padding:0 16px 16px}.smon-household li{border-bottom:1px solid var(--divider-color,var(--bento-border))}' +
+      '.smon-household li:last-child{border-bottom:0}.smon-household button{display:flex;align-items:center;gap:12px;inline-size:100%;min-block-size:48px;padding:10px 0;' +
+      'background:none;border:0;color:var(--primary-text-color,var(--bento-text));font:inherit;font-size:14px;text-align:start;cursor:pointer}' +
+      '.smon-household button:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}.smon-h-name{flex:1;min-inline-size:0;overflow-wrap:anywhere}' +
+      '.smon-h-value{font-weight:600;white-space:nowrap}.smon-h-bar{flex:0 0 72px;block-size:6px;border-radius:3px;overflow:hidden;background:var(--divider-color,var(--bento-border))}' +
+      '.smon-h-bar span{display:block;block-size:100%;background:var(--success-color,#43a047)}[data-level=warn] .smon-h-bar span{background:var(--warning-color,#ffa600)}' +
+      '[data-level=error] .smon-h-bar span{background:var(--error-color,#db4437)}' +
+      '@container (max-width: 360px){.smon-h-bar{display:none}}</style><ul class="smon-household">' + rows.join('') + '</ul>';
+  }
+
   _openCleanup() {
     if (this._hass?.user?.is_admin !== true || this._hass.user.is_active === false || !this._storageOnline()) return;
     this._cleanupOpen = true;
@@ -4603,6 +4651,9 @@ class HAStorageMonitor extends HTMLElement {
     if (!this._hass) return;
     if (this._variant() !== 'full') { this._renderSmall(); return; }
     const familyFocus = _rememberFamilyFocus(this);
+    // Administrator-only controls (cleanup review, Refresh, the five
+    // administrator views) are left out for other users, not shown disabled.
+    const admin = this._isAdmin();
     let html = `
       <style>${HA_STORAGE_MONITOR_BENTO_CSS}
 ${createUiV3({language:this._lang}).css}
@@ -5251,19 +5302,19 @@ ${STORAGE_PRESENTATION_CSS}
       
         <ha-card class="card">
           <div class="card-header">
-            <h2><ha-icon icon="mdi:harddisk" aria-hidden="true"></ha-icon>${_esc(this._config.title ?? this._t.title)}</h2>
-            <button type="button" class="storage-secondary" id="cleanupBtn" ${this._hass?.user?.is_admin !== true || this._hass.user.is_active === false || !this._storageOnline() ? 'disabled' : ''}>${this._copy('cleanup')}</button>
-            <button class="refresh-btn" id="refreshBtn" aria-label="${this._label('Refresh storage data', 'Odśwież dane dysku')}"><span class="refresh-icon" aria-hidden="true">\u{1F504}</span> ${this._t.refresh}</button>
-          </div>
+            <h2><ha-icon icon="mdi:harddisk" aria-hidden="true"></ha-icon>${_esc(this._config.title ?? this._t.title)}</h2>${admin ? `
+            <button type="button" class="storage-secondary" id="cleanupBtn" ${!this._storageOnline() ? 'disabled' : ''}>${this._copy('cleanup')}</button>
+            <button class="refresh-btn" id="refreshBtn" aria-label="${this._label('Refresh storage data', 'Odśwież dane dysku')}"><span class="refresh-icon" aria-hidden="true">\u{1F504}</span> ${this._t.refresh}</button>` : ''}
+          </div>${admin ? `
           <div class="tabs" role="tablist">
             <button class="tab-button active" data-tab="overview" role="tab" aria-label="${this._label('Overview', 'Przegląd')}">${this._label('Overview', 'Przegląd')}</button>
             <button class="tab-button" data-tab="addons" role="tab" aria-label="${this._label('Addons and Integrations', 'Dodatki i integracje')}">${this._label('Addons & Integrations', 'Dodatki i integracje')}</button>
             <button class="tab-button" data-tab="backups" role="tab" aria-label="${this._label('Backups', 'Kopie zapasowe')}">${this._label('Backups', 'Kopie zapasowe')}</button>
             <button class="tab-button" data-tab="files" role="tab" aria-label="${this._copy('resources')}">${this._copy('resources')}</button>
             <button class="tab-button" data-tab="trend" role="tab" aria-label="${this._label('Measured history', 'Zmierzona historia')}">${this._label('Measured history', 'Zmierzona historia')}</button>
-          </div>
+          </div>` : ''}
           <div id="content"></div>
-          ${this._hass?.user?.is_admin && this._config?.show_support !== false && !this._supportDismissed && !storageMonitorSupportDismissed() ? (this._lang === 'pl' ? STORAGE_MONITOR_DONATE_HTML.replace('Optional support for HA Tools', 'Opcjonalne wsparcie HA Tools').replace('Dismiss support link', 'Ukryj link wsparcia') : STORAGE_MONITOR_DONATE_HTML) : ''}
+          ${admin && this._config?.show_support !== false && !this._supportDismissed && !storageMonitorSupportDismissed() ? (this._lang === 'pl' ? STORAGE_MONITOR_DONATE_HTML.replace('Optional support for HA Tools', 'Opcjonalne wsparcie HA Tools').replace('Dismiss support link', 'Ukryj link wsparcia') : STORAGE_MONITOR_DONATE_HTML) : ''}
         
         </ha-card>
       
@@ -5299,8 +5350,13 @@ ${STORAGE_PRESENTATION_CSS}
       });
     });
 
-    this.shadowRoot.getElementById('refreshBtn').addEventListener('click', () => this._refreshStorageData());
+    this.shadowRoot.getElementById('refreshBtn')?.addEventListener('click', () => this._refreshStorageData());
     this.shadowRoot.getElementById('cleanupBtn')?.addEventListener('click', () => this._openCleanup());
+    // Household rows open Home Assistant's entity details; nothing is requested.
+    this.shadowRoot.getElementById('content')?.addEventListener('click', event => {
+      const row = event.target.closest?.('[data-smon-entity]');
+      if (row && !this._isAdmin()) SMON_L.fireTapAction(this, {kind: 'more-info', entityId: row.dataset.smonEntity}, null);
+    });
     _bindFamilyNavigation(this, familyFocus);
     // A rebuilt shell contains a fresh, empty #content. Restore the current
     // state immediately, including history and its source controls.
@@ -5375,6 +5431,7 @@ ${STORAGE_PRESENTATION_CSS}
     if (this._variant() !== 'full') { this._renderSmall(); return; }
     const content = this.shadowRoot.getElementById('content');
     if (!content) return;
+    if (!this._isAdmin()) { content._storageTrendHtml = null; this._paintContent(content, this._householdHtml()); return; }
     if (this._activeTab === 'trend' && !this._cleanupOpen) { this._paintTrend(); return; }
     content._storageTrendHtml = null;
 

@@ -53,7 +53,8 @@ for (const tab of ['overview', 'addons', 'backups', 'files', 'trend']) {
       dom.window.localStorage.setItem('ha-storage-monitor-settings', JSON.stringify({_activeTab: tab}));
       dom.window.eval(readFileSync(join(__dirname, '..', 'ha-storage-monitor.js'), 'utf8'));
       const panel = dom.window.document.createElement('ha-storage-monitor');
-      panel._hass = {user: {is_admin: false}};
+      // The sidebar panel is administrator-only; other users get no tabs (5.4.1).
+      panel._hass = {user: {is_admin: true}};
       panel._render();
       assert.equal(panel.shadowRoot.querySelector('[aria-selected="true"]').dataset.tab, tab);
     } finally {dom.window.close();}

@@ -60,6 +60,7 @@ test('cleanup action is inert after authority loss and does not bypass missing p
   card._hass={user:{id:'viewer',is_admin:false},callWS:async()=>{calls++;return {};}};
   card._render();card._openCleanup();
   assert.notEqual(card._cleanupOpen,true);assert.equal(calls,0);
-  assert.equal(card.shadowRoot.getElementById('cleanupBtn').disabled,true);
+  // 5.4.1: administrator-only controls are left out for other users, not shown disabled.
+  assert.equal(card.shadowRoot.getElementById('cleanupBtn'),null);
  }finally{dom.window.close();}
 });
