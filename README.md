@@ -104,7 +104,7 @@ integration does not remove or overwrite existing resources. If another copy
 remains, identify it before removing it and retry the repair.
 
 For YAML-managed resources, replace only the old Storage Monitor resource with
-`/ha-storage-monitor-assets/ha-storage-monitor.js?v=5.4.0` as `type: module`,
+`/ha-storage-monitor-assets/ha-storage-monitor.js?v=5.4.1` as `type: module`,
 restart HA and refresh the browser. Keep all other resources. Without Repairs,
 the same URL can be added in the Resources UI after removing the old copy.
 Never load both copies simultaneously; they define the same card element.
@@ -125,7 +125,7 @@ odśwież przeglądarkę i sprawdź karty. Integracja nie przejmuje ani nie usuw
 cudzych zasobów; jeśli inna kopia pozostała, ustal jej pochodzenie przed usunięciem.
 
 W YAML zastąp tylko stary zasób Storage Monitor adresem
-`/ha-storage-monitor-assets/ha-storage-monitor.js?v=5.4.0` i `type: module`,
+`/ha-storage-monitor-assets/ha-storage-monitor.js?v=5.4.1` i `type: module`,
 uruchom HA ponownie i odśwież przeglądarkę. Bez Napraw można dodać ten adres w
 Zasobach po usunięciu starej kopii. Nie ładuj obu kopii jednocześnie.
 Powrót: usuń integrację oraz jej zasób (również ręczny), przywróć wydanie
@@ -217,7 +217,8 @@ result. Cleanup suggestions are advisory and never delete backups or files.
 ### Optional sidebar panel (`configuration.yaml`)
 
 With the Integration, enable **Show administrator panel** in its options instead.
-The YAML below is only for installations that use the card without the Integration.
+On phones that panel shows Home Assistant's toolbar with the menu button and the
+title. The YAML below is only for installations that use the card without the Integration.
 
 ```yaml
 panel_custom:
@@ -406,8 +407,13 @@ failed automatic backup.
 Administrators see the card's own measurement; before the first read the last
 known values of the Integration entities are shown. Household members (not
 administrators) see the same summary read from the Integration entities, with
-no administrator requests; a tap opens the entity details. Without the
-Integration they see *No access*.
+no administrator requests and no *Refresh now*; a tap opens the entity details,
+while administrators get the Full card. Without the Integration they see *No
+access*. In the Full card household members get the title and a list of those
+entities (used share, fill forecast, database size, last automatic backup and
+problem state, each opening its details) instead of the administrator tabs,
+Refresh and the cleanup review; administrator-only controls are left out, not
+shown disabled.
 
 ```yaml
 type: custom:ha-storage-monitor
@@ -504,7 +510,10 @@ Stary YAML bez `variant` zachowuje Full. Nowy picker daje Compact. Rozmiary
 `button`, `tile` i `compact` (z `appearance: card | flat | pill`) pokazują jedno
 podsumowanie, np. „Dysk · 72% · Kopie OK, ostatnia 05:12”; dotknięcie otwiera
 pełną kartę w oknie. Domownicy bez uprawnień administratora widzą to samo
-podsumowanie z encji integracji, bez zapytań administracyjnych. Wolne obliczone
+podsumowanie z encji integracji, bez zapytań administracyjnych i bez „Odśwież
+teraz”; ich dotknięcie otwiera szczegóły encji, a administratorzy dostają pełną
+kartę. W pełnej karcie domownicy widzą tytuł i listę tych encji zamiast zakładek
+administratora, Odśwież i przeglądu porządkowania. Wolne obliczone
 z pary encji nie jest trzecim pomiarem. Kategorie Supervisor mają inny zakres
 i nie tworzą pełnego bilansu tego filesystemu. Błędna para nie przełącza dysku.
 

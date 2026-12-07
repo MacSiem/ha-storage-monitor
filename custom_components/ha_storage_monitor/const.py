@@ -1,7 +1,7 @@
 """Storage Monitor integration constants."""
 DOMAIN = "ha_storage_monitor"
 NAME = "Storage Monitor"
-VERSION = "5.4.0"
+VERSION = "5.4.1"
 CONF_BINDINGS = "bindings"
 CONF_SHOW_PANEL = "show_panel"
 CONF_NATIVE_FORECAST = "native_forecast"

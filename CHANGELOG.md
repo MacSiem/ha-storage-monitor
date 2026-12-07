@@ -1,5 +1,15 @@
 # Changelog — Storage Monitor
 
+## 5.4.1 (Unreleased)
+
+**Changed**
+
+- Household members who are not administrators no longer see administrator-only controls in the Full card. The **Refresh** button, which did nothing for them, the greyed-out **Review cleanup options** and the five tabs, which only said that an administrator is needed, are hidden. Instead the card lists the Storage Monitor entities they can read: used space per filesystem, the fill forecast (if you enabled it), the database size, the last automatic backup and the problem state. Tapping a row opens its details. Without the Integration they see a note that an administrator account is needed. Administrators see no change.
+
+**Fixed**
+
+- On phones the **Storage Monitor** sidebar panel now shows Home Assistant's toolbar with the menu button and the title, so you can open the sidebar without the browser's back button. The card inside then leaves out its own title, so it is not shown twice; Refresh and the cleanup review stay. The panel looks the same as before on wider screens.
+
 ## 5.4.0 (2026-12-06)
 
 **New**
