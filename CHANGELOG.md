@@ -1,5 +1,17 @@
 # Changelog — Storage Monitor
 
+## 5.4.4 (2026-12-07)
+
+**Changed**
+
+- Moving from the Dashboard install to the Integration has no downtime: the repair **Switch the Storage Monitor resource** in Settings → Repairs points the existing HACS resource (`/hacsfiles/ha-storage-monitor/…` or `/local/community/ha-storage-monitor/…`) at the integration's copy in place, so cards never lose their module, and afterwards removing the Dashboard entry in HACS deletes only its files. Nothing changes until you submit the repair, and the repair no longer asks you to delete the resource first. A duplicate next to the integration's resource is removed; copies at other paths and YAML-managed resources are left to the administrator, and the repair says so. An outdated `?v=` on the integration's resource is updated at start-up, and removing the integration also removes its resource.
+- Migration notices for administrators at the top of the Full card. With the integration installed and a copy of the card still loading from outside it, the notice names that copy and points to the repair in Settings → Repairs. Without the integration, a separate notice says that HACS installed only the card, that the card keeps working, and links to the README migration steps. Each notice is in English or Polish, has a × in its corner and is closed separately, remembered in that browser. Household members (non-admin users) see neither.
+- The README explains how to migrate from the Dashboard install with no downtime, or through HACS only with a short break until the integration is added; card settings and the card's preferences in the browser carry over.
+
+**Fixed**
+
+- Without the integration and without Supervisor (Home Assistant Container or Core), the card no longer says *Requires Home Assistant OS / Supervised* or *No capacity source was found*, and a small card no longer waits for a measurement that cannot come. Administrators read that the Storage Monitor integration is not installed and how to add it, or to select a sensor pair. Household members see that the integration is not set up instead of a request to sign in as an administrator.
+
 ## 5.4.3 (2026-12-07)
 
 **Fixed**

@@ -64,16 +64,23 @@ They do not show the variants, five-tab navigation or the current Not measured l
 ## Dashboard transition
 
 Version 5.3.0 adds an optional Integration that serves the same card. Card-only
-installations keep working without it. When the Integration finds the 4.2.x
-Dashboard resource it keeps that copy, never loads a second one and guides you
-through the migration below in Settings → System → Repairs. Your cards and
-settings are preserved; the Integration never edits or deletes resources.
+installations keep working without it. HACS lists Storage Monitor today as a
+Dashboard (plugin), so updating it in HACS updates only the card. Install the
+Integration as described in
+[Installing the Integration today](#installing-the-integration-today), or, with
+the card already installed, follow
+[Migrating from the Dashboard (card-only) install – no downtime](#migrating-from-the-dashboard-card-only-install--no-downtime).
+Your cards and settings are preserved; the HACS category changes once the
+listing is moved in the HACS catalog.
 
 Wersja 5.3.0 dodaje opcjonalną Integrację, która dostarcza tę samą kartę.
-Instalacje z samą kartą działają dalej bez niej. Gdy Integracja znajdzie zasób
-Dashboard 4.2.x, korzysta z tej kopii, nie ładuje drugiej i prowadzi przez
-migrację opisaną niżej w Ustawienia → System → Naprawy. Karty i ustawienia
-pozostają; Integracja nigdy nie zmienia ani nie usuwa zasobów.
+Instalacje z samą kartą działają dalej bez niej. HACS ma dziś Storage Monitor
+jako Dashboard (plugin), więc aktualizacja w HACS odświeża tylko kartę.
+Integrację zainstaluj wg [Instalacja integracji dziś](#instalacja-integracji-dziś),
+a przy już zainstalowanej karcie wg
+[Migracja z instalacji Dashboard (sama karta) – bez przerwy](#migracja-z-instalacji-dashboard-sama-karta--bez-przerwy).
+Karty i ustawienia pozostają; kategoria w HACS zmieni się po przeniesieniu wpisu
+w katalogu HACS.
 
 ## Installation
 
@@ -106,11 +113,12 @@ HACS listing moves to **Integration**, install the Integration manually:
 3. Copy the folder `custom_components/ha_storage_monitor` from the archive to
    `/config/custom_components/` (create `custom_components` if it does not exist).
 4. Restart Home Assistant and add **Storage Monitor** in Settings → Devices & services.
-5. Follow *Moving from Dashboard to Integration* below, so that only one copy of
-   the card is loaded.
+5. If the Dashboard card was installed before, follow
+   [Migrating from the Dashboard (card-only) install – no downtime](#migrating-from-the-dashboard-card-only-install--no-downtime)
+   instead, so that only one copy of the card is loaded.
 
 For a later version repeat steps 2–4. If HACS updates the Dashboard entry, it adds
-its card resource again; the repair then guides you back to the Integration's copy.
+its card resource again; the repair then switches it back to the Integration's copy.
 
 ### Instalacja integracji dziś
 
@@ -126,50 +134,112 @@ kartę, ale nie instaluje integracji. Dopóki wpis w HACS nie zmieni się na
    `/config/custom_components/` (utwórz `custom_components`, jeśli go nie ma).
 4. Uruchom Home Assistant ponownie i dodaj **Storage Monitor** w Ustawienia →
    Urządzenia oraz usługi.
-5. Wykonaj kroki z „Migracja z Dashboard do Integration” poniżej, aby ładowała się
-   tylko jedna kopia karty.
+5. Jeśli wcześniej była zainstalowana karta Dashboard, wykonaj zamiast tego
+   [Migracja z instalacji Dashboard (sama karta) – bez przerwy](#migracja-z-instalacji-dashboard-sama-karta--bez-przerwy),
+   aby ładowała się tylko jedna kopia karty.
 
 Przy kolejnej wersji powtórz kroki 2–4. Jeśli HACS zaktualizuje wpis Dashboard,
-doda ponownie swój zasób karty; naprawa poprowadzi wtedy z powrotem do kopii integracji.
+doda ponownie swój zasób karty; naprawa przełączy go wtedy z powrotem na kopię integracji.
 
-### Moving from Dashboard to Integration
+### Migrating from the Dashboard (card-only) install – no downtime
 
-Back up HA and your dashboard configuration first. Install and configure the
-Integration, then open Settings → System → Repairs and select **Migrate the
-Storage Monitor dashboard resource**. In Settings → Dashboards → Resources remove only your own old Storage Monitor
-Dashboard or manual module. Keep your dashboard cards, variants
-and settings. Submit the repair, refresh the browser and verify the cards. The
-integration does not remove or overwrite existing resources. If another copy
-remains, identify it before removing it and retry the repair.
+Your cards keep working at every step, and their settings carry over: the card
+configuration lives in your dashboards and the card's own preferences (closed
+hints, remembered tab, history settings) in the browser, and neither depends on
+how the card is installed. Your dashboard cards are not edited at any step.
 
-For YAML-managed resources, replace only the old Storage Monitor resource with
-`/ha-storage-monitor-assets/ha-storage-monitor.js?v=5.4.3` as `type: module`,
-restart HA and refresh the browser. Keep all other resources. Without Repairs,
-the same URL can be added in the Resources UI after removing the old copy.
-Never load both copies simultaneously; they define the same card element.
+1. Back up Home Assistant. Download `ha-storage-monitor-<version>.zip` from the
+   latest [GitHub release](https://github.com/MacSiem/ha-storage-monitor/releases/latest)
+   and copy the folder `custom_components/ha_storage_monitor` to
+   `/config/custom_components/`. Do not touch the Dashboard entry in HACS yet.
+2. Restart Home Assistant and add **Storage Monitor** in Settings → Devices &
+   services → Add integration. Your cards keep working from the old resource:
+   the integration leaves it in place, does not add a second copy and opens a
+   repair.
+3. Open Settings → System → Repairs, select **Switch the Storage Monitor
+   resource** and submit it. The same resource entry now points to the
+   integration's copy (`/ha-storage-monitor-assets/ha-storage-monitor.js?v=5.4.4`) in one step, so
+   there is no moment without the card. Refresh the browser.
+4. Remove the Storage Monitor **Dashboard** entry in HACS. It now deletes only
+   its own files; the resource stays with the integration.
+5. Restart Home Assistant. Once HACS lists Storage Monitor as an
+   **Integration**, download it there to get updates through HACS.
 
-To roll back, remove the Integration and its resource (including a manually
-added module), restore Dashboard 4.2.2 in HACS and its original
-resource, then refresh and verify the existing cards. Restore the dashboard
-backup only if needed; migration does not edit dashboard configuration.
+The repair switches only a resource at
+`/hacsfiles/ha-storage-monitor/ha-storage-monitor.js` or
+`/local/community/ha-storage-monitor/ha-storage-monitor.js`. A copy at another
+path (for example a manual `/local` copy) is left to you: remove that entry on
+the Resources screen and add exactly
+`/ha-storage-monitor-assets/ha-storage-monitor.js?v=5.4.4` as a **JavaScript module**.
+For YAML-managed resources, replace the old Storage Monitor entry in
+`lovelace.resources` with that URL and `type: module`, restart Home Assistant
+and refresh the browser. Keep all other entries; the integration never changes
+a resource of another card. Never load two Storage Monitor copies at the same
+time; they define the same card element.
 
-### Migracja z Dashboard do Integration
+**HACS only (with a short break).** Remove the Dashboard entry in HACS, restart,
+download Storage Monitor as an Integration in HACS, restart and add the
+integration. Between removing the Dashboard entry and adding the integration
+your Storage Monitor cards show an error ("Custom element doesn't exist"); they
+work again once the integration is added and the browser is refreshed.
 
-Przed zmianą zapisz kopię HA i konfiguracji pulpitów. Zainstaluj integrację wg
-„Instalacja integracji dziś”, uruchom HA ponownie i dodaj integrację w
-Ustawienia → Urządzenia oraz usługi. W Ustawienia → System → Naprawy wybierz
-**Przenieś zasób karty Storage Monitor**. W Ustawienia → Pulpity → Zasoby usuń wyłącznie własny stary moduł Dashboard
-lub z instalacji ręcznej. Zachowaj karty, warianty i ustawienia. Zatwierdź naprawę,
-odśwież przeglądarkę i sprawdź karty. Integracja nie przejmuje ani nie usuwa
-cudzych zasobów; jeśli inna kopia pozostała, ustal jej pochodzenie przed usunięciem.
+To go back, remove the Integration (this also removes its resource), reinstall
+the Dashboard card in HACS and refresh the browser.
 
-W YAML zastąp tylko stary zasób Storage Monitor adresem
-`/ha-storage-monitor-assets/ha-storage-monitor.js?v=5.4.3` i `type: module`,
-uruchom HA ponownie i odśwież przeglądarkę. Bez Napraw można dodać ten adres w
-Zasobach po usunięciu starej kopii. Nie ładuj obu kopii jednocześnie.
-Powrót: usuń integrację oraz jej zasób (również ręczny), przywróć wydanie
-Dashboard 4.2.2 w HACS i jego zasób, odśwież przeglądarkę i sprawdź karty.
-Migracja nie zmienia konfiguracji pulpitów; kopię przywróć tylko w razie potrzeby.
+Administrators see a notice at the top of the full card while the migration is
+not finished: without the integration it says that HACS installed only the card
+and links here; with the integration and a copy still loading from outside it,
+it names that copy and points to Settings → Repairs. The × in its corner hides
+it in this browser. Household members (non-admin users) see neither notice.
+
+### Migracja z instalacji Dashboard (sama karta) – bez przerwy
+
+Karty działają na każdym kroku, a ustawienia przechodzą bez zmian: konfiguracja
+karty jest w dashboardach, a preferencje karty (zamknięte podpowiedzi,
+zapamiętana zakładka, ustawienia historii) w przeglądarce i żadne z nich nie
+zależy od sposobu instalacji. Karty nie są edytowane.
+
+1. Zrób kopię zapasową HA. Pobierz `ha-storage-monitor-<wersja>.zip` z
+   najnowszego [wydania na GitHubie](https://github.com/MacSiem/ha-storage-monitor/releases/latest)
+   i skopiuj folder `custom_components/ha_storage_monitor` do
+   `/config/custom_components/`. Wpisu Dashboard w HACS jeszcze nie ruszaj.
+2. Uruchom HA ponownie i dodaj **Storage Monitor** w Ustawienia → Urządzenia
+   oraz usługi → Dodaj integrację. Karty działają dalej ze starego zasobu:
+   integracja go zostawia, nie dodaje drugiej kopii i otwiera naprawę.
+3. Otwórz Ustawienia → System → Naprawy, wybierz **Przełącz zasób Storage
+   Monitor** i zatwierdź. Ten sam wpis zasobu wskazuje teraz kopię integracji
+   (`/ha-storage-monitor-assets/ha-storage-monitor.js?v=5.4.4`) w jednym kroku, więc karta nie
+   znika ani na chwilę. Odśwież przeglądarkę.
+4. Usuń wpis Storage Monitor **Dashboard** w HACS. Usuwa on już tylko własne
+   pliki; zasób zostaje przy integracji.
+5. Uruchom HA ponownie. Gdy HACS pokaże Storage Monitor jako **Integration**,
+   pobierz ją tam, żeby dostawać aktualizacje przez HACS.
+
+Naprawa przełącza tylko zasób pod
+`/hacsfiles/ha-storage-monitor/ha-storage-monitor.js` albo
+`/local/community/ha-storage-monitor/ha-storage-monitor.js`. Kopię pod inną
+ścieżką (np. ręczną kopię w `/local`) usuń sam na ekranie Zasoby i dodaj jako
+**moduł JavaScript** dokładnie `/ha-storage-monitor-assets/ha-storage-monitor.js?v=5.4.4`.
+Dla zasobów YAML zastąp stary wpis Storage Monitor w `lovelace.resources` tym
+adresem z `type: module`, uruchom HA ponownie i odśwież przeglądarkę. Pozostałe
+wpisy zostaw; integracja nie zmienia zasobów innych kart. Nie ładuj dwóch kopii
+Storage Monitor jednocześnie.
+
+**Tylko przez HACS (z krótką przerwą).** Usuń wpis Dashboard w HACS, uruchom HA
+ponownie, pobierz Storage Monitor w HACS jako Integration, uruchom ponownie i
+dodaj integrację. Od usunięcia wpisu Dashboard do dodania integracji karty
+Storage Monitor pokazują błąd („Custom element doesn't exist”); działają znowu
+po dodaniu integracji i odświeżeniu przeglądarki.
+
+Aby wrócić, usuń integrację (usuwa też swój zasób), zainstaluj ponownie kartę
+Dashboard w HACS i odśwież przeglądarkę.
+
+Dopóki migracja nie jest skończona, administratorzy widzą na górze pełnej karty
+komunikat: bez integracji, że HACS zainstalował tylko kartę, z odnośnikiem do tej
+sekcji; z integracją i kopią karty ładowaną spoza niej – ścieżkę tej kopii i
+wskazanie na Ustawienia → Naprawy. Przycisk × w jego rogu ukrywa go w tej
+przeglądarce. Domownicy (konta bez uprawnień administratora) nie widzą żadnego
+z tych komunikatów.
 
 ## Quick start
 
