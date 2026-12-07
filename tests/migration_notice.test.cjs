@@ -48,3 +48,27 @@ test('dismissal remains effective in session when storage is unavailable', () =>
     assert.equal(card.shadowRoot.querySelector('.migration-notice'), null);
   } finally { dom.window.close(); }
 });
+
+// 5.4.1: the 4.2.1 notice above is the old dashboard card's. The current card
+// has no migration banner at all, so an administrator never sees one after
+// migrating; while the old HACS resource remains, the Integration raises one
+// repair instead (tests/ha_runtime: both states).
+test('the current card shows administrators no migration banner in any size', () => {
+  for (const language of ['en', 'pl']) {
+    const dom = new JSDOM('', { runScripts: 'dangerously', pretendToBeVisual: true, url: 'http://localhost/' });
+    try {
+      dom.window.console.info = () => {};
+      dom.window.eval(readFileSync(join(__dirname, '..', 'ha-storage-monitor.js'), 'utf8'));
+      for (const variant of [undefined, 'compact']) {
+        const card = dom.window.document.createElement('ha-storage-monitor');
+        card.setConfig({ show_support: false, ...(variant ? { variant } : {}) });
+        card._loadStorageData = () => {};
+        dom.window.document.body.append(card);
+        card.hass = { language, user: { id: 'qa-admin', is_admin: true }, states: {}, connection: { connected: true } };
+        assert.equal(card.shadowRoot.querySelector('.migration-notice'), null);
+        assert.doesNotMatch(card.shadowRoot.textContent, /transition period|okresie przejściowym|migration instructions|instrukcję migracji/);
+      }
+      assert.equal(dom.window.localStorage.getItem('ha-storage-monitor-migration-notice-v1-dismissed'), null);
+    } finally { dom.window.close(); }
+  }
+});

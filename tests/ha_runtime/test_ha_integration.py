@@ -139,6 +139,65 @@ async def test_existing_dashboard_card_resource_is_kept_and_not_duplicated(hass,
     assert ir.async_get(hass).async_get_issue(DOMAIN, "legacy_card_resource") is None
 
 
+async def test_migration_repair_shows_only_while_the_old_resource_remains(hass, disk, hass_storage):
+    """The plugin to integration migration prompt is a repair, never a card banner.
+
+    Pending: the old HACS dashboard resource still exists, so there is one
+    repair and the integration does not add a second card. Done: once that
+    resource is gone, submitting the repair or restarting the integration
+    clears it for every administrator and the integration serves the card.
+    """
+    hass_storage["lovelace_resources"] = {"version": 1, "minor_version": 1, "key": "lovelace_resources",
+                                          "data": {"items": [{"id": "hacs", "type": "module", "url": HACS_RESOURCE}]}}
+    assert await async_setup_component(hass, "lovelace", {})
+    assert await async_setup_component(hass, "repairs", {})
+    entry = await _create_entry(hass, mountpoints=["/config"])
+    issues = ir.async_get(hass)
+    assert issues.async_get_issue(DOMAIN, "legacy_card_resource") is not None
+    # Restarting while the old resource is still there keeps the prompt.
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert issues.async_get_issue(DOMAIN, "legacy_card_resource") is not None
+    assert _extra_modules(hass) == []
+    from homeassistant.components.repairs.issue_handler import async_process_repairs_platforms
+    from homeassistant.components.repairs import repairs_flow_manager
+    await async_process_repairs_platforms(hass)
+    flows = repairs_flow_manager(hass)
+    # Submitting the repair before removing the resource says so and keeps it.
+    result = await flows.async_init(DOMAIN, data={"issue_id": "legacy_card_resource"})
+    assert result["type"] == "form" and result["errors"] == {"base": "legacy_resource_remains"}, result
+    flows.async_abort(result["flow_id"])
+    assert issues.async_get_issue(DOMAIN, "legacy_card_resource") is not None
+    # The administrator removes the old resource in Settings -> Dashboards -> Resources.
+    await hass.data["lovelace"].resources.async_delete_item("hacs")
+    # Opening the repair checks the resources at once (HA passes the issue as the first input).
+    result = await flows.async_init(DOMAIN, data={"issue_id": "legacy_card_resource"})
+    assert result["type"] == "create_entry", result
+    await hass.async_block_till_done()
+    assert issues.async_get_issue(DOMAIN, "legacy_card_resource") is None
+    modules = _extra_modules(hass)
+    assert len(modules) == 1 and modules[0].startswith(CARD_URL)
+    # After the migration a restart does not bring the prompt back.
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert issues.async_get_issue(DOMAIN, "legacy_card_resource") is None
+    assert len(_extra_modules(hass)) == 1
+
+
+async def test_migration_repair_clears_on_restart_after_the_old_resource_was_removed(hass, disk, hass_storage):
+    hass_storage["lovelace_resources"] = {"version": 1, "minor_version": 1, "key": "lovelace_resources",
+                                          "data": {"items": [{"id": "hacs", "type": "module", "url": HACS_RESOURCE}]}}
+    assert await async_setup_component(hass, "lovelace", {})
+    entry = await _create_entry(hass, mountpoints=["/config"])
+    issues = ir.async_get(hass)
+    assert issues.async_get_issue(DOMAIN, "legacy_card_resource") is not None
+    await hass.data["lovelace"].resources.async_delete_item("hacs")
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert issues.async_get_issue(DOMAIN, "legacy_card_resource") is None
+    assert len(_extra_modules(hass)) == 1
+
+
 async def test_yaml_resources_without_the_card_raise_a_repair_instead_of_failing_silently(hass, disk):
     assert await async_setup_component(hass, "lovelace", {"lovelace": {"resource_mode": "yaml", "resources": []}})
     entry = await _create_entry(hass, mountpoints=["/config"])
