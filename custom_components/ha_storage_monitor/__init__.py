@@ -1,6 +1,8 @@
 """Storage Monitor: local measured history and conservative disk forecasts."""
 from __future__ import annotations
 
+import logging
+
 from homeassistant.const import Platform
 from homeassistant.core import SupportsResponse
 from homeassistant.exceptions import ConfigEntryError, HomeAssistantError, ServiceValidationError
@@ -15,6 +17,7 @@ from .health import used_percent
 from .persistence import PersistenceError
 from .runtime import RuntimeUnavailable
 
+_LOGGER = logging.getLogger(__name__)
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 PLATFORMS = [Platform.BINARY_SENSOR, Platform.BUTTON, Platform.SENSOR]
 
@@ -125,4 +128,10 @@ async def async_remove_entry(hass, entry):
     # must never silently erase history, including a corrupt original file.
     ir.async_delete_issue(hass, DOMAIN, "legacy_card_resource")
     ir.async_delete_issue(hass, DOMAIN, "manual_card_resource")
+    try:
+        # Its static path is gone after the next restart, so a resource on it
+        # (for example the one the repair switched) would only show an error.
+        await frontend.async_remove_card_resources(hass)
+    except Exception:  # noqa: BLE001 - removal must not fail on a resource error
+        _LOGGER.warning("Storage Monitor resource could not be removed with the integration", exc_info=True)
     return None

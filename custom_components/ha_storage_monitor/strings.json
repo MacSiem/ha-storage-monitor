@@ -96,17 +96,17 @@
   },
   "issues": {
     "legacy_card_resource": {
-      "title": "Migrate the Storage Monitor dashboard resource",
+      "title": "Switch the Storage Monitor resource",
       "fix_flow": {
         "step": {
-          "init": {
-            "title": "Migrate the Storage Monitor dashboard resource",
-            "description": "In Settings → Dashboards → Resources remove only your own old Storage Monitor Dashboard or manual resource. Keep your cards and their configuration. Submit this repair and refresh the browser. For YAML resources follow the README."
+          "confirm": {
+            "title": "Switch the Storage Monitor resource",
+            "description": "Your dashboards still load the Storage Monitor card from the HACS Dashboard download: {resources}. Select Submit to point that resource at the card served by the integration. The resource keeps its place and only its address changes, so your cards keep working and keep their settings. Then remove the Storage Monitor Dashboard entry in HACS: it now only deletes its own files. Refresh the browser afterwards. A copy at another path, or resources managed in YAML, must be changed by hand as described in the README."
           }
         },
         "error": {
-          "legacy_resource_remains": "An old or unknown Storage Monitor resource remains.",
-          "resources_unavailable": "Resources are unavailable or managed in YAML. Follow the README.",
+          "legacy_resource_remains": "A Storage Monitor copy at a path this repair does not change is still listed in Settings → Dashboards → Resources. Remove that entry or point it at /ha-storage-monitor-assets/ha-storage-monitor.js, then try again.",
+          "resources_unavailable": "Resources are unavailable or managed in YAML. Change the Storage Monitor resource by hand as described in the README.",
           "unavailable": "The integration is unavailable. Retry after it starts."
         }
       }

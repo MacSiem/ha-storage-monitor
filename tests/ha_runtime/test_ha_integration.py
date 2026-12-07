@@ -139,49 +139,91 @@ async def test_existing_dashboard_card_resource_is_kept_and_not_duplicated(hass,
     assert ir.async_get(hass).async_get_issue(DOMAIN, "legacy_card_resource") is None
 
 
-async def test_migration_repair_shows_only_while_the_old_resource_remains(hass, disk, hass_storage):
-    """The plugin to integration migration prompt is a repair, never a card banner.
+async def _repair_flows(hass):
+    from homeassistant.components.repairs.issue_handler import async_process_repairs_platforms
+    from homeassistant.components.repairs import repairs_flow_manager
+    await async_process_repairs_platforms(hass)
+    return repairs_flow_manager(hass)
+
+
+def _resource_urls(hass):
+    return [item["url"] for item in hass.data["lovelace"].resources.async_items()]
+
+
+async def test_migration_repair_switches_the_old_resource_in_place(hass, disk, hass_storage):
+    """5.4.4: the repair points the HACS Dashboard resource at the integration's copy.
 
     Pending: the old HACS dashboard resource still exists, so there is one
-    repair and the integration does not add a second card. Done: once that
-    resource is gone, submitting the repair or restarting the integration
-    clears it for every administrator and the integration serves the card.
+    repair and the integration does not add a second card. Opening the repair
+    changes nothing; submitting it switches the same resource entry (same ID)
+    to the integration's URL, so dashboards never lose the card. A restart
+    does not bring the repair back, and removing the integration removes the
+    switched resource.
     """
     hass_storage["lovelace_resources"] = {"version": 1, "minor_version": 1, "key": "lovelace_resources",
-                                          "data": {"items": [{"id": "hacs", "type": "module", "url": HACS_RESOURCE}]}}
+                                          "data": {"items": [
+                                              {"id": "hacs", "type": "module", "url": HACS_RESOURCE},
+                                              {"id": "other", "type": "module", "url": "/hacsfiles/other/other.js"}]}}
     assert await async_setup_component(hass, "lovelace", {})
     assert await async_setup_component(hass, "repairs", {})
     entry = await _create_entry(hass, mountpoints=["/config"])
     issues = ir.async_get(hass)
-    assert issues.async_get_issue(DOMAIN, "legacy_card_resource") is not None
+    issue = issues.async_get_issue(DOMAIN, "legacy_card_resource")
+    assert issue is not None and issue.is_fixable and issue.translation_key == "legacy_card_resource"
     # Restarting while the old resource is still there keeps the prompt.
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
     assert issues.async_get_issue(DOMAIN, "legacy_card_resource") is not None
     assert _extra_modules(hass) == []
-    from homeassistant.components.repairs.issue_handler import async_process_repairs_platforms
-    from homeassistant.components.repairs import repairs_flow_manager
-    await async_process_repairs_platforms(hass)
-    flows = repairs_flow_manager(hass)
-    # Submitting the repair before removing the resource says so and keeps it.
+    flows = await _repair_flows(hass)
+    # Opening the repair (HA passes the issue as the first input) only shows the form.
     result = await flows.async_init(DOMAIN, data={"issue_id": "legacy_card_resource"})
-    assert result["type"] == "form" and result["errors"] == {"base": "legacy_resource_remains"}, result
-    flows.async_abort(result["flow_id"])
-    assert issues.async_get_issue(DOMAIN, "legacy_card_resource") is not None
-    # The administrator removes the old resource in Settings -> Dashboards -> Resources.
-    await hass.data["lovelace"].resources.async_delete_item("hacs")
-    # Opening the repair checks the resources at once (HA passes the issue as the first input).
-    result = await flows.async_init(DOMAIN, data={"issue_id": "legacy_card_resource"})
+    assert result["type"] == "form" and result["step_id"] == "confirm" and not result["errors"], result
+    assert result["description_placeholders"] == {"resources": HACS_RESOURCE}
+    assert _resource_urls(hass) == [HACS_RESOURCE, "/hacsfiles/other/other.js"]
+    result = await flows.async_configure(result["flow_id"], {})
     assert result["type"] == "create_entry", result
     await hass.async_block_till_done()
+    items = hass.data["lovelace"].resources.async_items()
+    assert [(item["id"], item["url"]) for item in items] == [
+        ("hacs", CARD_URL), ("other", "/hacsfiles/other/other.js")], "Same entry, new URL; other card untouched"
     assert issues.async_get_issue(DOMAIN, "legacy_card_resource") is None
-    modules = _extra_modules(hass)
-    assert len(modules) == 1 and modules[0].startswith(CARD_URL)
+    assert _extra_modules(hass) == [], "The switched resource serves the card; no second module"
     # After the migration a restart does not bring the prompt back.
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
     assert issues.async_get_issue(DOMAIN, "legacy_card_resource") is None
-    assert len(_extra_modules(hass)) == 1
+    assert _extra_modules(hass) == []
+    assert await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert _resource_urls(hass) == ["/hacsfiles/other/other.js"]
+
+
+async def test_migration_repair_reports_a_copy_it_does_not_change(hass, disk, hass_storage):
+    manual = "/local/ha-storage-monitor.js"
+    hass_storage["lovelace_resources"] = {"version": 1, "minor_version": 1, "key": "lovelace_resources",
+                                          "data": {"items": [{"id": "manual", "type": "module", "url": manual}]}}
+    assert await async_setup_component(hass, "lovelace", {})
+    assert await async_setup_component(hass, "repairs", {})
+    await _create_entry(hass, mountpoints=["/config"])
+    flows = await _repair_flows(hass)
+    result = await flows.async_init(DOMAIN, data={"issue_id": "legacy_card_resource"})
+    assert result["description_placeholders"] == {"resources": manual}
+    result = await flows.async_configure(result["flow_id"], {})
+    assert result["type"] == "form" and result["errors"] == {"base": "legacy_resource_remains"}, result
+    assert _resource_urls(hass) == [manual]
+    assert ir.async_get(hass).async_get_issue(DOMAIN, "legacy_card_resource") is not None
+
+
+async def test_start_up_updates_the_version_of_the_integration_resource(hass, disk, hass_storage):
+    old = CARD_URL.split("?", 1)[0] + "?v=5.4.3"
+    hass_storage["lovelace_resources"] = {"version": 1, "minor_version": 1, "key": "lovelace_resources",
+                                          "data": {"items": [{"id": "own", "type": "module", "url": old}]}}
+    assert await async_setup_component(hass, "lovelace", {})
+    await _create_entry(hass, mountpoints=["/config"])
+    assert _resource_urls(hass) == [CARD_URL] and CARD_URL.endswith("?v=" + VERSION)
+    assert _extra_modules(hass) == []
+    assert ir.async_get(hass).async_get_issue(DOMAIN, "legacy_card_resource") is None
 
 
 async def test_migration_repair_clears_on_restart_after_the_old_resource_was_removed(hass, disk, hass_storage):

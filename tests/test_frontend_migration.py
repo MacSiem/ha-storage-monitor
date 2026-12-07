@@ -108,5 +108,97 @@ class MigrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.urls)
 
 
+    # 5.4.4: the repair switches the HACS Dashboard resource in place.
+    def _writable(self):
+        async def update(item_id, data):
+            for item in self.items:
+                if item['id'] == item_id:
+                    item.update(data)
+                    return item
+            raise KeyError(item_id)
+
+        async def delete(item_id):
+            self.items[:] = [item for item in self.items if item['id'] != item_id]
+
+        self.resources.async_update_item = update
+        self.resources.async_delete_item = delete
+
+    async def test_repair_switches_the_hacs_resource_in_place_without_a_gap(self):
+        self._writable()
+        for path in ('/hacsfiles/ha-storage-monitor/ha-storage-monitor.js?hacstag=1',
+                     '/local/community/ha-storage-monitor/ha-storage-monitor.js?v=1183060154-v5.4.3'):
+            self.items[:] = [{'id': 'hacs', 'url': path, 'type': 'module'},
+                             {'id': 'other', 'url': '/hacsfiles/other-card/other-card.js', 'type': 'module'}]
+            self.assertEqual(self.m.legacy_resource_urls(self.hass), [path])
+            self.assertEqual(await self.m.async_reconcile_card(self.hass, self.receipt), 'migration_required')
+            self.assertEqual(self.items[0]['url'], path, 'Nothing changes before the administrator submits')
+            self.assertEqual(await self.m.async_switch_legacy_resource(self.hass, self.receipt), 'switched')
+            self.assertEqual(self.items, [{'id': 'hacs', 'url': self.m.CARD_URL, 'type': 'module'},
+                                          {'id': 'other', 'url': '/hacsfiles/other-card/other-card.js', 'type': 'module'}])
+            self.assertFalse(self.urls, 'The switched resource serves the card; no second module is added')
+            self.assertEqual(self.m.legacy_resource_urls(self.hass), [])
+            self.assertEqual(await self.m.async_reconcile_card(self.hass, self.receipt), 'existing_resource')
+
+    async def test_repair_removes_a_duplicate_next_to_the_integration_resource(self):
+        self._writable()
+        self.items[:] = [{'id': 'own', 'url': self.m.CARD_URL, 'type': 'module'},
+                         {'id': 'hacs', 'url': '/hacsfiles/ha-storage-monitor/ha-storage-monitor.js', 'type': 'module'}]
+        self.assertEqual(await self.m.async_reconcile_card(self.hass, self.receipt), 'migration_required')
+        self.assertEqual(await self.m.async_switch_legacy_resource(self.hass, self.receipt), 'switched')
+        self.assertEqual([item['id'] for item in self.items], ['own'])
+
+    async def test_repair_leaves_other_paths_and_yaml_and_reports_them(self):
+        self._writable()
+        manual = {'id': 'manual', 'url': '/local/ha-storage-monitor.js', 'type': 'module'}
+        renamed = {'id': 'renamed', 'url': '/hacsfiles/storage/ha-storage-monitor.js', 'type': 'module'}
+        self.items[:] = [manual.copy(), renamed.copy()]
+        self.assertEqual(await self.m.async_switch_legacy_resource(self.hass, self.receipt), 'migration_required')
+        self.assertEqual(self.items, [manual, renamed])
+        self.assertEqual(self.m.legacy_resource_urls(self.hass), [manual['url'], renamed['url']])
+        # A HACS copy is switched while a manual copy elsewhere still blocks the repair.
+        self.items.append({'id': 'hacs', 'url': '/hacsfiles/ha-storage-monitor/ha-storage-monitor.js', 'type': 'module'})
+        self.assertEqual(await self.m.async_switch_legacy_resource(self.hass, self.receipt), 'migration_required')
+        self.assertEqual(self.items[:2], [manual, renamed])
+        self.assertEqual(self.items[2]['url'], self.m.CARD_URL)
+        self.hass.data['lovelace'] = {'mode': 'yaml', 'resources': self.resources}
+        self.items[:] = [{'id': 'hacs', 'url': '/hacsfiles/ha-storage-monitor/ha-storage-monitor.js', 'type': 'module'}]
+        self.assertEqual(await self.m.async_switch_legacy_resource(self.hass, self.receipt), 'manual_required')
+        self.assertEqual(self.items[0]['url'], '/hacsfiles/ha-storage-monitor/ha-storage-monitor.js')
+        self.hass.data['lovelace'] = None
+        self.assertEqual(await self.m.async_switch_legacy_resource(self.hass, self.receipt), 'manual_required')
+
+    async def test_repair_after_unload_changes_nothing(self):
+        self._writable()
+        self.items[:] = [{'id': 'hacs', 'url': '/hacsfiles/ha-storage-monitor/ha-storage-monitor.js', 'type': 'module'}]
+        await self.m.async_unregister(self.hass, self.receipt)
+        self.assertEqual(await self.m.async_switch_legacy_resource(self.hass, self.receipt), 'unavailable')
+        self.assertEqual(self.items[0]['url'], '/hacsfiles/ha-storage-monitor/ha-storage-monitor.js')
+
+    async def test_start_up_updates_only_the_version_of_the_integration_resource(self):
+        self._writable()
+        old = {'id': 'own', 'url': '/ha-storage-monitor-assets/ha-storage-monitor.js?v=5.4.3', 'type': 'module'}
+        other = {'id': 'other', 'url': '/hacsfiles/other-card/other-card.js?v=1', 'type': 'module'}
+        self.items[:] = [old.copy(), other.copy()]
+        self.assertEqual(await self.m.async_reconcile_card(self.hass, self.receipt), 'existing_resource')
+        self.assertEqual(self.items, [{**old, 'url': self.m.CARD_URL}, other])
+        # YAML resources are never rewritten.
+        self.items[:] = [old.copy()]
+        self.hass.data['lovelace'] = {'mode': 'yaml', 'resources': self.resources}
+        self.assertEqual(await self.m.async_reconcile_card(self.hass, self.receipt), 'existing_resource')
+        self.assertEqual(self.items, [old])
+
+    async def test_removing_the_integration_removes_only_its_resources(self):
+        self._writable()
+        hacs = {'id': 'hacs', 'url': '/hacsfiles/ha-storage-monitor/ha-storage-monitor.js', 'type': 'module'}
+        other = {'id': 'other', 'url': '/hacsfiles/other-card/other-card.js', 'type': 'module'}
+        self.items[:] = [{'id': 'own', 'url': self.m.CARD_URL, 'type': 'module'}, hacs.copy(), other.copy()]
+        await self.m.async_remove_card_resources(self.hass)
+        self.assertEqual(self.items, [hacs, other])
+        self.items[:] = [{'id': 'own', 'url': self.m.CARD_URL, 'type': 'module'}]
+        self.hass.data['lovelace'] = {'mode': 'yaml', 'resources': self.resources}
+        await self.m.async_remove_card_resources(self.hass)
+        self.assertEqual(len(self.items), 1)
+
+
 if __name__ == '__main__':
     unittest.main()
