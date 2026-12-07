@@ -224,3 +224,10 @@ test('the "Dyski" button opens a dialog titled "Dyski", shown once',async()=>{
   assert.equal(f.card._fullView.shadowRoot.querySelector('#t').textContent,'Dysk');
  }finally{f.dom.window.close();}
 });
+
+test('a backup finished on an HA clock up to 5 min ahead still reads "Backups OK", not an old date',async()=>{
+ const f=setup({states:entityStates({backup:new Date(Date.now()+120000).toISOString()})});try{
+  await f.mount({variant:'tile'});
+  assert.match(surface(f).querySelector('.hat-l-secondary').textContent,/^Backups OK, last /);
+ }finally{f.dom.window.close();}
+});

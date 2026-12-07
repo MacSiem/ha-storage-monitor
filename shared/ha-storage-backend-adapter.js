@@ -13,6 +13,10 @@
   const bool = (v, name) => { if (typeof v !== 'boolean') fail(name); return v; };
   const array = (v, name) => { if (!Array.isArray(v)) fail(name); return v; };
   const stamp = (v, name) => { number(v, name); if (!Number.isFinite(v * 1000) || v * 1000 > 8640000000000000) fail(name); return v; };
+  // HA's clock may run ahead of the browser's. Server times up to this far
+  // ahead of `now` are normal clock skew and count as now; times further ahead
+  // are rejected. Server times are compared with each other strictly.
+  const CLOCK_SKEW_SECONDS = 300;
   const clone = v => {
     if (Array.isArray(v)) return v.map(clone);
     if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clone(x)]));
@@ -54,7 +58,7 @@
     if (f.full_in_days !== null) number(f.full_in_days, 'full_in_days');
     if (f.growth_bytes_per_day !== null && (typeof f.growth_bytes_per_day !== 'number' || !Number.isFinite(f.growth_bytes_per_day))) fail('growth');
     let why = reason(item.error) || f.reason;
-    if (f.calculated_at > now || (f.measured_at !== null && f.measured_at > now)) why = 'future_clock';
+    if (f.calculated_at > now + CLOCK_SKEW_SECONDS || (f.measured_at !== null && f.measured_at > now + CLOCK_SKEW_SECONDS)) why = 'future_clock';
     else if (now - f.calculated_at > 3600 || (f.measured_at !== null && now - f.measured_at > 3600)) why = 'stale';
     if (f.full_in_days !== null && (f.quality !== 'limited_estimate' || f.reason !== null ||
         !(f.growth_bytes_per_day > 0) || f.measured_at === null || f.source_uuid !== source.source_uuid)) fail('invalid_estimate');
@@ -93,7 +97,7 @@
   function validateStatus(dto, {entryId, nowMs} = {}) {
     object(dto, 'status'); if (dto.schema_version !== 1) fail('schema_version');
     const now = stamp(number(nowMs, 'nowMs') / 1000, 'now'); stamp(dto.read_at, 'read_at');
-    if (dto.read_at > now) fail('future_read');
+    if (dto.read_at > now + CLOCK_SKEW_SECONDS) fail('future_read');
     const entryIdentity = optionalIdentity(dto, 'entry_id', entryId);
     if (object(dto.permissions, 'permissions').admin_only !== true) fail('permissions');
     const ids = new Set(); const sources = array(dto.sources, 'sources');
@@ -108,7 +112,7 @@
         tuple(item.current);
         if (item.current.free_computed !== false || item.current.free_semantics !== 'available_to_process') fail('free_semantics');
         if (item.error !== null) fail('current_with_error');
-        if (item.current.measured_at > dto.read_at || item.current.measured_at > now) { copy.current = null; copy.error = 'future_clock'; }
+        if (item.current.measured_at > dto.read_at || item.current.measured_at > now + CLOCK_SKEW_SECONDS) { copy.current = null; copy.error = 'future_clock'; }
         else if (now - item.current.measured_at > 3600 || now - dto.read_at > 3600) { copy.current = null; copy.error = 'stale'; }
       } else if (item.error === null) fail('missing_current_reason');
       forecastView(copy, {nowMs});

@@ -73,7 +73,7 @@ test('reject malformed status semantics, duplicate UUID, and primitive coercion'
     d => { d.sources[0].current.used_bytes = '60'; }, d => { d.sources[0].current.free_bytes = null; },
     d => { d.sources[0].current.reserved_bytes = 0; }, d => { d.sources[0].current.total_bytes = 0; },
     d => { d.sources[0].current.used_bytes = NaN; }, d => { d.sources[0].current.free_computed = true; },
-    d => { d.sources[0].current.measured_at = Infinity; }, d => { d.read_at = NOW + 1; },
+    d => { d.sources[0].current.measured_at = Infinity; }, d => { d.read_at = NOW + 300.001; },
     d => { d.sources[0].current.used_bytes = true; }]) {
     const dto = status(); mutate(dto); rejected(() => validate(dto));
   }
@@ -207,7 +207,7 @@ test('forecast age boundary, future and source errors retain machine reasons', (
   const item = estimate(status().sources[0]);
   assert.equal(adapter.forecastView(item, {nowMs: (NOW + 3600) * 1000}).fullInDays, 2.5);
   assert.equal(adapter.forecastView(item, {nowMs: (NOW + 3600.001) * 1000}).reason, 'stale');
-  assert.equal(adapter.forecastView(item, {nowMs: (NOW - 1) * 1000}).reason, 'future_clock');
+  assert.equal(adapter.forecastView(item, {nowMs: (NOW - 300.001) * 1000}).reason, 'future_clock');
   item.error = 'source_unavailable'; assert.equal(adapter.forecastView(item, {nowMs: NOW * 1000}).reason, 'source_unavailable');
 });
 test('UMD browser export evaluates without DOM, I/O, HA, Date.now, or CommonJS', () => {
@@ -279,4 +279,36 @@ test('recorded-state steps never cross a segment, capacity, reservation or quali
     assert.ok(r.recordedStateSeries, 'native observation step projection is missing');
     assert.deepEqual(r.recordedStateSeries[0].segments.map(s => s.points.length), [1, 1, 1]);
   }
+});
+
+// 5.4.3: HA's clock may run ahead of the browser's. A server time up to
+// CLOCK_SKEW_SECONDS (300 s) ahead is normal clock skew and is read as now;
+// further ahead is rejected as before.
+test('clock skew: a read up to 300 s ahead of the browser is valid, further ahead is rejected', () => {
+  for (const ahead of [0.01, 0.0067, 60, 300]) {
+    const dto = status(); dto.read_at = NOW + ahead; dto.sources[0].current.measured_at = NOW + ahead;
+    dto.sources[0].forecast.calculated_at = NOW + ahead; dto.sources[0].forecast.measured_at = NOW + ahead;
+    dto.sources[0].forecast.window = {maximum_seconds: 7 * 86400, start: NOW + ahead, end: NOW + ahead, observed_seconds: 0};
+    const item = adapter.selectSource(validate(dto));
+    assert.equal(item.error, null, `ahead ${ahead} s`); assert.ok(item.current, `ahead ${ahead} s`);
+    assert.equal(adapter.forecastView(item, {nowMs: NOW * 1000}).reason, 'insufficient_samples');
+    assert.equal(adapter.capacitySnapshot(item, {readAt: dto.read_at * 1000}).diskUsed, 60 / 1e9);
+  }
+  for (const ahead of [300.001, 3600]) {
+    const dto = status(); dto.read_at = NOW + ahead; dto.sources[0].current.measured_at = NOW + ahead;
+    rejected(() => validate(dto), 'future_read');
+  }
+});
+test('clock skew: a forecast up to 300 s ahead is not future_clock, further ahead is', () => {
+  const item = estimate(status().sources[0]);
+  assert.equal(adapter.forecastView(item, {nowMs: (NOW - 300) * 1000}).fullInDays, 2.5);
+  assert.equal(adapter.forecastView(item, {nowMs: (NOW - 300.001) * 1000}).reason, 'future_clock');
+});
+test('the card bundle carries the same backend adapter as shared/', () => {
+  const bundle = fs.readFileSync(require.resolve('../ha-storage-monitor.js'), 'utf8').split('\n');
+  const shared = fs.readFileSync(require.resolve('../shared/ha-storage-backend-adapter.js'), 'utf8').split('\n');
+  const start = bundle.indexOf('const _StorageBackend = (() => {'), end = bundle.indexOf('})();', start);
+  const sharedStart = shared.findIndex(line => line.startsWith('}(typeof globalThis')) + 1, sharedEnd = shared.lastIndexOf('}));');
+  assert.ok(start > 0 && end > start && sharedStart > 0 && sharedEnd > sharedStart);
+  assert.equal(bundle.slice(start + 1, end).join('\n'), shared.slice(sharedStart, sharedEnd).join('\n'));
 });

@@ -382,3 +382,29 @@ test('native source controls follow the card header with regular-size header but
     assert.match(css, /:host \.card-header button \{font-size:14px!important;font-weight:500!important/);
   } finally { f.close(); }
 });
+
+// 5.4.3 (P-HOME): HA's clock ran 6 ms ahead of the browser and the window and
+// the panel showed "Error · The filesystem measurement is unavailable".
+for (const ahead of [0.0067, 0.5, 60]) test(`native read with the HA clock ${ahead} s ahead shows the measurement, not an error`, async () => {
+  // The read happens right after the transform, so the HA times are ahead of the card's clock.
+  const shift = status => { const by = Date.now() / 1000 + ahead - status.read_at; status.read_at += by; const item = status.sources[0];
+    item.current.measured_at += by; item.forecast.calculated_at += by; item.forecast.measured_at += by;
+    item.forecast.window.start += by; item.forecast.window.end += by; };
+  for (const variant of ['full', 'compact']) {
+    const f = fixture({variant, statusTransform: shift});
+    try {
+      f.mount(); await f.card._loadStorageData(); f.card._doUpdateContent();
+      assert.equal(f.card._nativeError, null);
+      assert.equal(f.card._storageResult, 'partial');
+      assert.equal(f.card._storageData.diskUsed, 94);
+      assert.equal(f.card._smallState().pct, 94);
+      assert.equal(f.card._nativeReason(), 'Storage Monitor measurements · filesystems visible to the HA process. Category sizes are not measured.');
+      assert.doesNotMatch(f.card.shadowRoot.textContent, /The filesystem measurement is unavailable|measurement is too old/);
+    } finally { f.close(); }
+  }
+});
+test('native read clearly from the future (1 h ahead) is still refused', async () => {
+  const f = fixture({statusTransform: status => { status.read_at += 3600; status.sources[0].current.measured_at += 3600; }});
+  try { f.mount(); await f.card._loadStorageData(); assert.equal(f.card._nativeError, 'error'); assert.equal(f.card._storageData, null); }
+  finally { f.close(); }
+});

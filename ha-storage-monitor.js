@@ -1224,6 +1224,9 @@ button:disabled {opacity:.6;cursor:default;}
 `;
 
 // BEGIN STORAGE_BACKEND_ADAPTER (canonical source in shared/)
+// HA's clock may run ahead of the browser's; as in the backend adapter, server
+// times up to 300 s ahead count as now (an age below zero is shown as zero).
+const SMON_CLOCK_SKEW_MS = 300000;
 const _StorageBackend = (() => {
   'use strict';
   const own = (v, k) => Object.prototype.hasOwnProperty.call(v, k);
@@ -1235,6 +1238,10 @@ const _StorageBackend = (() => {
   const bool = (v, name) => { if (typeof v !== 'boolean') fail(name); return v; };
   const array = (v, name) => { if (!Array.isArray(v)) fail(name); return v; };
   const stamp = (v, name) => { number(v, name); if (!Number.isFinite(v * 1000) || v * 1000 > 8640000000000000) fail(name); return v; };
+  // HA's clock may run ahead of the browser's. Server times up to this far
+  // ahead of `now` are normal clock skew and count as now; times further ahead
+  // are rejected. Server times are compared with each other strictly.
+  const CLOCK_SKEW_SECONDS = 300;
   const clone = v => {
     if (Array.isArray(v)) return v.map(clone);
     if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clone(x)]));
@@ -1276,7 +1283,7 @@ const _StorageBackend = (() => {
     if (f.full_in_days !== null) number(f.full_in_days, 'full_in_days');
     if (f.growth_bytes_per_day !== null && (typeof f.growth_bytes_per_day !== 'number' || !Number.isFinite(f.growth_bytes_per_day))) fail('growth');
     let why = reason(item.error) || f.reason;
-    if (f.calculated_at > now || (f.measured_at !== null && f.measured_at > now)) why = 'future_clock';
+    if (f.calculated_at > now + CLOCK_SKEW_SECONDS || (f.measured_at !== null && f.measured_at > now + CLOCK_SKEW_SECONDS)) why = 'future_clock';
     else if (now - f.calculated_at > 3600 || (f.measured_at !== null && now - f.measured_at > 3600)) why = 'stale';
     if (f.full_in_days !== null && (f.quality !== 'limited_estimate' || f.reason !== null ||
         !(f.growth_bytes_per_day > 0) || f.measured_at === null || f.source_uuid !== source.source_uuid)) fail('invalid_estimate');
@@ -1315,7 +1322,7 @@ const _StorageBackend = (() => {
   function validateStatus(dto, {entryId, nowMs} = {}) {
     object(dto, 'status'); if (dto.schema_version !== 1) fail('schema_version');
     const now = stamp(number(nowMs, 'nowMs') / 1000, 'now'); stamp(dto.read_at, 'read_at');
-    if (dto.read_at > now) fail('future_read');
+    if (dto.read_at > now + CLOCK_SKEW_SECONDS) fail('future_read');
     const entryIdentity = optionalIdentity(dto, 'entry_id', entryId);
     if (object(dto.permissions, 'permissions').admin_only !== true) fail('permissions');
     const ids = new Set(); const sources = array(dto.sources, 'sources');
@@ -1330,7 +1337,7 @@ const _StorageBackend = (() => {
         tuple(item.current);
         if (item.current.free_computed !== false || item.current.free_semantics !== 'available_to_process') fail('free_semantics');
         if (item.error !== null) fail('current_with_error');
-        if (item.current.measured_at > dto.read_at || item.current.measured_at > now) { copy.current = null; copy.error = 'future_clock'; }
+        if (item.current.measured_at > dto.read_at || item.current.measured_at > now + CLOCK_SKEW_SECONDS) { copy.current = null; copy.error = 'future_clock'; }
         else if (now - item.current.measured_at > 3600 || now - dto.read_at > 3600) { copy.current = null; copy.error = 'stale'; }
       } else if (item.error === null) fail('missing_current_reason');
       forecastView(copy, {nowMs});
@@ -2868,8 +2875,8 @@ function smonSummary(hass, config = {}, snapshot = null) {
   let secondary = '';
   if (backup?.failed) secondary = t('Last backup failed', 'Ostatnia kopia nieudana');
   else if (backup?.last) {
-    const age = Date.now() - Date.parse(backup.last);
-    secondary = age >= -60000 && age < 20 * 3600000 ? t('Backups OK, last ', 'Kopie OK, ostatnia ') + format.clock(backup.last)
+    const age = Math.max(0, Date.now() - Date.parse(backup.last));
+    secondary = Date.parse(backup.last) <= Date.now() + SMON_CLOCK_SKEW_MS && age < 20 * 3600000 ? t('Backups OK, last ', 'Kopie OK, ostatnia ') + format.clock(backup.last)
       : t('Last backup ', 'Ostatnia kopia ') + format.date(backup.last, true);
   } else if (data.free) secondary = data.free;
   else if (data.reason) secondary = data.reason;
@@ -3227,7 +3234,7 @@ class HAStorageMonitor extends HTMLElement {
   _nativeReason() {
     let reason = this._nativeError || this._nativeItem()?.error;
     const measured = this._nativeItem()?.current?.measured_at;
-    if (!reason && Number.isFinite(measured) && (measured * 1000 > Date.now() || Date.now() - measured * 1000 > 3600000)) reason = 'stale';
+    if (!reason && Number.isFinite(measured) && (measured * 1000 > Date.now() + SMON_CLOCK_SKEW_MS || Date.now() - measured * 1000 > 3600000)) reason = 'stale';
     if (reason === 'source_selection_required') return this._label('Choose the filesystem to display.', 'Wybierz system plików do wyświetlenia.');
     if (reason === 'selected_source_missing') return this._label('The selected filesystem is unavailable. Choose a source explicitly.', 'Wybrany system plików jest niedostępny. Wybierz źródło ponownie.');
     if (reason === 'integration_required') return this._label('Install and configure the Storage Monitor integration in Home Assistant.', 'Zainstaluj i skonfiguruj integrację Storage Monitor w Home Assistant.');
@@ -4683,7 +4690,7 @@ class HAStorageMonitor extends HTMLElement {
   _smallState() {
     const admin = this._hass?.user?.is_admin === true && this._hass.user.is_active !== false;
     const d = admin && this._storageOnline() ? this._storageData : null;
-    const nativeFresh = d?.source !== 'local_fs_samples' || Number.isFinite(d.measuredAt) && d.measuredAt <= Date.now() && Date.now() - d.measuredAt <= 3600000;
+    const nativeFresh = d?.source !== 'local_fs_samples' || Number.isFinite(d.measuredAt) && d.measuredAt <= Date.now() + SMON_CLOCK_SKEW_MS && Date.now() - d.measuredAt <= 3600000;
     const valid = d && nativeFresh && !d.permissionDenied && !d.error && !d.noSupervisor &&
       Number.isFinite(d.diskUsed) && d.diskUsed >= 0 && ((Number.isFinite(d.diskTotal) && d.diskTotal > 0 && d.diskUsed <= d.diskTotal) ||
       (d.source === 'ha_entities' && d.diskTotal === null && Number.isFinite(d.diskFree) && d.diskFree >= 0));
@@ -5612,7 +5619,7 @@ ${STORAGE_PRESENTATION_CSS}
   _doUpdateContent() {
     this._syncRefreshIndicator();
     if (this._storageData?.source === 'local_fs_samples' && (!Number.isFinite(this._storageData.measuredAt) ||
-        this._storageData.measuredAt > Date.now() || Date.now() - this._storageData.measuredAt > 3600000)) {
+        this._storageData.measuredAt > Date.now() + SMON_CLOCK_SKEW_MS || Date.now() - this._storageData.measuredAt > 3600000)) {
       this._storageData = {...this._storageData, diskUsed:null,diskTotal:null,diskFree:null,diskReserved:null,usedPercent:null};
     }
     this._publishFullView(); this._syncDashboardPlacementV53(); this._syncNativeSurface();
