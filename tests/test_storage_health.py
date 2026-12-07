@@ -41,6 +41,41 @@ class HealthTest(unittest.TestCase):
         self.assertEqual(health.backup_status(hass), {"available": False, "last_completed": None,
                                                       "last_attempted": None, "last_attempt_failed": False})
 
+    def _backup(self, attempted, completed, state=None, event_state=None, has_state=True):
+        """backup_status with a stand-in core backup manager (no HA needed)."""
+        from datetime import datetime, timezone
+        from unittest.mock import patch
+        at = lambda hour: None if hour is None else datetime(2026, 12, 7, hour, tzinfo=timezone.utc)
+        manager = SimpleNamespace(config=SimpleNamespace(data=SimpleNamespace(
+            last_attempted_automatic_backup=at(attempted), last_completed_automatic_backup=at(completed))))
+        if has_state:
+            manager.state = state
+            manager.last_event = SimpleNamespace(manager_state=state, state=event_state)
+        backup = SimpleNamespace(async_get_manager=lambda hass: manager)
+        modules = {"homeassistant": SimpleNamespace(), "homeassistant.components": SimpleNamespace(),
+                   "homeassistant.components.backup": backup}
+        hass = SimpleNamespace(config=SimpleNamespace(components={"backup"}))
+        with patch.dict(sys.modules, modules):
+            return health.backup_status(hass)["last_attempt_failed"]
+
+    def test_a_running_automatic_backup_is_not_a_failed_one(self):
+        # P-HOME 5.4.2: problem was on with backup_failed for the ~9 minutes of every automatic backup.
+        self.assertFalse(self._backup(5, 4, "create_backup", "in_progress"))
+        self.assertFalse(self._backup(5, 4, "create_backup", "completed"), "Finished, the manager not idle yet")
+        self.assertFalse(self._backup(5, None, "create_backup", "in_progress"), "The first automatic backup")
+
+    def test_a_finished_failed_automatic_backup_is_still_reported(self):
+        self.assertTrue(self._backup(5, 4, "create_backup", "failed"))
+        self.assertTrue(self._backup(5, 4, "idle"))
+        self.assertTrue(self._backup(5, 4, "blocked"))
+        self.assertTrue(self._backup(5, None, "idle"))
+        self.assertTrue(self._backup(5, 4, has_state=False), "Older backup managers keep the old rule")
+
+    def test_a_finished_successful_automatic_backup_is_ok(self):
+        self.assertFalse(self._backup(5, 5, "idle"))
+        self.assertFalse(self._backup(4, 5, "idle"))
+        self.assertFalse(self._backup(None, None, "idle"))
+
     def test_sqlite_size_matches_the_page_count(self):
         try:
             import sqlalchemy  # noqa: F401

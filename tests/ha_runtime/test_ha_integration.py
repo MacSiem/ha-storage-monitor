@@ -395,6 +395,65 @@ async def test_backup_status_reports_the_last_automatic_backup_and_a_failed_atte
         assert await hass.config_entries.async_unload(entry.entry_id)
 
 
+async def test_a_running_automatic_backup_does_not_turn_the_problem_on(hass, disk):
+    """P-HOME 5.4.2: problem was on with backup_failed for the whole automatic backup."""
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from homeassistant.components.backup.manager import (
+        BackupManagerState, CreateBackupEvent, CreateBackupState, IdleEvent)
+    yesterday = datetime(2026, 12, 6, 4, 34, tzinfo=timezone.utc)
+    today = datetime(2026, 12, 7, 4, 25, tzinfo=timezone.utc)
+    data = SimpleNamespace(last_completed_automatic_backup=yesterday, last_attempted_automatic_backup=yesterday)
+    listeners = []
+    manager = SimpleNamespace(config=SimpleNamespace(data=data), last_event=IdleEvent(), state=BackupManagerState.IDLE,
+                              async_subscribe_events=lambda callback: listeners.append(callback) or (lambda: None))
+
+    def emit(event):
+        manager.last_event, manager.state = event, event.manager_state
+        for callback in listeners:
+            callback(event)
+
+    def problem():
+        state = hass.states.get("binary_sensor.storage_monitor_problem")
+        return state.state, state.attributes.get("reasons")
+
+    hass.config.components.add("backup")
+    with patch("homeassistant.components.backup.async_get_manager", return_value=manager):
+        assert await async_setup_component(hass, "lovelace", {})
+        entry = await _create_entry(hass, mountpoints=["/config"])
+        assert problem() == ("off", [])
+        # The automatic backup starts: attempted moves ahead of completed.
+        data.last_attempted_automatic_backup = today
+        emit(CreateBackupEvent(reason=None, stage=None, state=CreateBackupState.IN_PROGRESS))
+        await hass.async_block_till_done()
+        assert problem() == ("off", [])
+        assert hass.states.get("sensor.storage_monitor_last_backup").attributes["last_attempt_failed"] is False
+        # The 30-minute sample during the backup reads the same.
+        await hass.services.async_call(DOMAIN, "refresh", {}, blocking=True)
+        await hass.async_block_till_done()
+        assert problem() == ("off", [])
+        # It finishes: completed catches up, the manager goes idle.
+        data.last_completed_automatic_backup = datetime(2026, 12, 7, 4, 34, tzinfo=timezone.utc)
+        emit(CreateBackupEvent(reason=None, stage=None, state=CreateBackupState.COMPLETED))
+        emit(IdleEvent())
+        await hass.async_block_till_done()
+        assert problem() == ("off", [])
+        assert hass.states.get("sensor.storage_monitor_last_backup").state == "2026-12-07T04:34:00+00:00"
+        # The next automatic backup fails: reported as soon as it has finished.
+        data.last_attempted_automatic_backup = datetime(2026, 12, 8, 4, 25, tzinfo=timezone.utc)
+        emit(CreateBackupEvent(reason=None, stage=None, state=CreateBackupState.IN_PROGRESS))
+        await hass.async_block_till_done()
+        assert problem() == ("off", [])
+        emit(CreateBackupEvent(reason="upload_failed", stage=None, state=CreateBackupState.FAILED))
+        await hass.async_block_till_done()
+        assert problem() == ("on", ["backup_failed"])
+        emit(IdleEvent())
+        await hass.async_block_till_done()
+        assert problem() == ("on", ["backup_failed"])
+        assert hass.states.get("sensor.storage_monitor_last_backup").attributes["last_attempt_failed"] is True
+        assert await hass.config_entries.async_unload(entry.entry_id)
+
+
 async def test_diagnostics_hold_counts_and_codes_only(hass, disk):
     from custom_components.ha_storage_monitor.diagnostics import async_get_config_entry_diagnostics
     assert await async_setup_component(hass, "lovelace", {})

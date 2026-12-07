@@ -83,6 +83,17 @@ def _iso(value):
     return value.isoformat() if isinstance(value, datetime) else None
 
 
+def _creating_backup(manager):
+    """True while the core backup manager creates a backup that has not failed.
+
+    BackupManagerState and CreateBackupState are StrEnums ("create_backup",
+    "failed"); managers without a state keep the attempt/completion rule.
+    """
+    if getattr(manager, "state", None) != "create_backup":
+        return False
+    return getattr(getattr(manager, "last_event", None), "state", None) != "failed"
+
+
 def backup_status(hass):
     """Automatic backup results from the core backup manager (no I/O)."""
     if "backup" not in hass.config.components:
@@ -90,12 +101,17 @@ def backup_status(hass):
     try:
         from homeassistant.components.backup import async_get_manager  # noqa: PLC0415
 
-        data = async_get_manager(hass).config.data
+        manager = async_get_manager(hass)
+        data = manager.config.data
     except Exception:  # noqa: BLE001 - backup integration not ready or changed
         return {"available": False, "last_completed": None, "last_attempted": None, "last_attempt_failed": False}
     completed = getattr(data, "last_completed_automatic_backup", None)
     attempted = getattr(data, "last_attempted_automatic_backup", None)
-    failed = isinstance(attempted, datetime) and (not isinstance(completed, datetime) or attempted > completed)
+    # An automatic backup marks its attempt when it starts and its completion
+    # when it ends; while it runs the attempt is newer than the completion
+    # without having failed. Only a finished attempt counts as failed.
+    failed = (isinstance(attempted, datetime) and (not isinstance(completed, datetime) or attempted > completed)
+              and not _creating_backup(manager))
     return {"available": True, "last_completed": _iso(completed), "last_attempted": _iso(attempted),
             "last_attempt_failed": failed}
 
