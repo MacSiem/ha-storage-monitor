@@ -1,4 +1,4 @@
-/* Storage Monitor 5.4.2 — native panel adapter. Public code, no household data. */
+/* Storage Monitor 5.4.3 — native panel adapter. Public code, no household data. */
 (() => {
   'use strict';
 // HA_PANEL_TOOLBAR_START

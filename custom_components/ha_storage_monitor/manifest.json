@@ -11,5 +11,5 @@
   "issue_tracker": "https://github.com/MacSiem/ha-storage-monitor/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "5.4.2"
+  "version": "5.4.3"
 }

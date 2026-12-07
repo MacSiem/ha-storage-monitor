@@ -1,5 +1,12 @@
 # Changelog — Storage Monitor
 
+## 5.4.3 (2026-12-07)
+
+**Fixed**
+
+- The **Dyski** window and the sidebar panel no longer show *Error · The filesystem measurement is unavailable* at random. A measurement was refused when Home Assistant's clock ran even a few milliseconds ahead of the browser's. A difference of up to 5 minutes is now treated as normal; only a clearly future time is still refused. The same applies to the fill forecast and to *Backups OK*.
+- A running automatic backup no longer turns **Problem** on with `backup_failed`, so the card no longer goes red for the few minutes of the daily backup. A backup that really failed is still reported as soon as it has finished.
+
 ## 5.4.2 (2026-12-07)
 
 **Fixed**

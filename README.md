@@ -104,7 +104,7 @@ integration does not remove or overwrite existing resources. If another copy
 remains, identify it before removing it and retry the repair.
 
 For YAML-managed resources, replace only the old Storage Monitor resource with
-`/ha-storage-monitor-assets/ha-storage-monitor.js?v=5.4.2` as `type: module`,
+`/ha-storage-monitor-assets/ha-storage-monitor.js?v=5.4.3` as `type: module`,
 restart HA and refresh the browser. Keep all other resources. Without Repairs,
 the same URL can be added in the Resources UI after removing the old copy.
 Never load both copies simultaneously; they define the same card element.
@@ -125,7 +125,7 @@ odśwież przeglądarkę i sprawdź karty. Integracja nie przejmuje ani nie usuw
 cudzych zasobów; jeśli inna kopia pozostała, ustal jej pochodzenie przed usunięciem.
 
 W YAML zastąp tylko stary zasób Storage Monitor adresem
-`/ha-storage-monitor-assets/ha-storage-monitor.js?v=5.4.2` i `type: module`,
+`/ha-storage-monitor-assets/ha-storage-monitor.js?v=5.4.3` i `type: module`,
 uruchom HA ponownie i odśwież przeglądarkę. Bez Napraw można dodać ten adres w
 Zasobach po usunięciu starej kopii. Nie ładuj obu kopii jednocześnie.
 Powrót: usuń integrację oraz jej zasób (również ręczny), przywróć wydanie
@@ -243,7 +243,7 @@ language; `config` is the slug of the measured filesystem):
 
 | Entity | Meaning |
 |---|---|
-| `binary_sensor.storage_monitor_problem` | On when a filesystem is at least 90 % full or full within 30 days, or the last automatic backup failed. Attribute `reasons`: `disk_critical`, `backup_failed`. |
+| `binary_sensor.storage_monitor_problem` | On when a filesystem is at least 90 % full or full within 30 days, or the last automatic backup failed (a backup that is still running does not count). Attribute `reasons`: `disk_critical`, `backup_failed`. |
 | `sensor.storage_monitor_config_used_percent` | Used share of each measured filesystem (%), sampled every 30 minutes. |
 | `sensor.storage_monitor_database_size` | Recorder database size, the same estimate as Settings → System → Repairs → System information (diagnostic). After a restart it keeps the last size until the Recorder has started. |
 | `sensor.storage_monitor_last_backup` | Time of the last successful automatic backup; attribute `last_attempt_failed`. |
