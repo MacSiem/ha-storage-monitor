@@ -385,7 +385,8 @@ install links, which only open if you click them.
 | `name`, `icon` | text, `mdi:` icon | Override the small-size label (default *Disk*, or your `title`) and icon. |
 | `quick_actions` | `refresh` | Administrator *Refresh now* button on the small sizes (shown by default). |
 | `tap_target`, `hold_action`, `double_tap_action` | `full`, `more-info`, `navigate`, `none` | Tap opens the Full card in a dialog by default. |
-| `tabs`, `show_header`, `show_help` | tab list, true/false | Full card only: visible tabs, title and help sections. |
+| `tabs`, `show_help` | tab list, true/false | Full card only: visible tabs and help sections. |
+| `show_title` | true/false | Full card only: `false` hides the card title; Refresh, the cleanup review and the tabs stay. The older `show_header: false` does the same and keeps working. |
 | `default_tab` | `overview`, `addons`, `backups`, `files`, `trend` | An explicit value selects the initial Full tab. Otherwise the saved tab or Overview is used. |
 | Legacy `top` | Saved key or `default_tab` | Opens Resources and folders with the measured ranking expanded. |
 | Legacy `cleanup` | Saved key or `default_tab` | Opens Overview with a notice about the cleanup review action. It performs no cleanup. |

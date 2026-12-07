@@ -137,9 +137,9 @@ test('tap opens the full card in the shared dialog with the owner\'s data and fu
   const reads=f.calls.length;
   f.root().getElementById('storage-open-full').click();
   const view=f.card._fullView;assert.equal(view.localName,'ha-tools-full-card-dialog-v1');
-  assert.equal(view.shadowRoot.querySelector('#t').textContent,'Home server');
+  assert.equal(view.shadowRoot.querySelector('#t').textContent,'Disk');
   const full=view._card;assert.equal(full._variant(),'full');
-  assert.deepEqual({...full._raw},{title:'Home server',default_tab:'backups',tabs:['overview','backups'],show_help:false,variant:'full',show_support:false,show_header:false});
+  assert.deepEqual({...full._raw},{title:'Home server',default_tab:'backups',tabs:['overview','backups'],show_help:false,variant:'full',show_support:false,show_title:false});
   assert.match(full.shadowRoot.innerHTML,/\.card-header h2\{display:none\}/,'The dialog header carries the title once');
   assert.equal(full._storageData,f.card._storageData);assert.equal(f.calls.length,reads,'The dialog reuses the owner measurement');
   assert.deepEqual([...full.shadowRoot.querySelectorAll('.tab-button')].map(b=>b.dataset.tab),['overview','backups']);
@@ -191,5 +191,35 @@ test('a second copy of the bundle does not throw and registers the card once',()
   f.dom.window.eval(SOURCE);
   assert.equal(f.dom.window.customCards.filter(c=>c.type==='ha-storage-monitor').length,1);
   assert.ok(f.dom.window.customElements.get('ha-storage-monitor-editor'));
+ }finally{f.dom.window.close();}
+});
+
+// Card layout 1.0.1: show_title hides only the h2; the older show_header keeps
+// doing the same for YAML written before 5.4.1; without either the title stays.
+for (const [label,extra,hidden] of [['show_title: false',{show_title:false},true],['show_header: false',{show_header:false},true],['no title option',{},false],['show_title: true',{show_title:true},false]]) {
+ test(`full card with ${label} ${hidden?'hides only the title':'keeps the title'}; Refresh and cleanup review stay`,async()=>{
+  const f=setup();try{
+   await f.mount({variant:'full',title:'Home server',...extra});
+   const root=f.root(),css=[...root.querySelectorAll('style')].map(s=>s.textContent).join('\n');
+   assert.equal(/\.card-header h2\{display:none\}/.test(css),hidden);
+   assert.equal(root.querySelector('.card-header h2').textContent.includes('Home server'),true,'The title stays in the DOM for assistive context');
+   assert.ok(root.getElementById('refreshBtn'),'Refresh stays');assert.ok(root.getElementById('cleanupBtn'),'Cleanup review stays');
+   assert.ok(root.querySelector('.tab-button'),'Tabs stay');
+  }finally{f.dom.window.close();}
+ });
+}
+
+test('the "Dyski" button opens a dialog titled "Dyski", shown once',async()=>{
+ const f=setup({language:'pl'});try{
+  await f.mount({variant:'button',name:'Dyski'});
+  f.root().getElementById('storage-open-full').click();
+  const view=f.card._fullView;
+  assert.equal(view.shadowRoot.querySelector('#t').textContent,'Dyski');
+  assert.match(view._card.shadowRoot.innerHTML,/\.card-header h2\{display:none\}/,'The card title inside the dialog is hidden');
+  view.shadowRoot.querySelector('[data-close]').click();
+  await f.mount({variant:'button'});
+  f.root().getElementById('storage-open-full').click();
+  assert.equal(f.card._fullView.shadowRoot.querySelector('#t').textContent,surface(f).querySelector('.hat-l-name').textContent,'Without a name or title the dialog repeats the name the button shows');
+  assert.equal(f.card._fullView.shadowRoot.querySelector('#t').textContent,'Dysk');
  }finally{f.dom.window.close();}
 });

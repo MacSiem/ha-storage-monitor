@@ -51,7 +51,8 @@ test('a narrow panel opens with Home Assistant\'s menu button and the title, and
     assert.equal(menu.narrow, true, 'narrow passed to ha-menu-button');
     assert.equal(bar.querySelector('.hat-panel-title').textContent, 'Storage Monitor');
     assert.ok(card(), 'the full card stays below the toolbar');
-    assert.equal(card()._raw.show_header, false);
+    assert.equal(card()._raw.show_title, false);
+    assert.equal('show_header' in card()._raw, false, 'one mechanism: show_title');
     assert.ok(titleHidden(card()), 'the title is shown once, in the toolbar');
     assert.ok(card().shadowRoot.getElementById('refreshBtn'), 'the card keeps its administrator buttons');
     assert.equal(el.narrow, true);
@@ -78,6 +79,7 @@ test('the wide panel is unchanged: no toolbar and the card keeps its title', asy
   try {
     assert.equal(toolbar(root), null);
     assert.ok(card());
+    assert.equal('show_title' in card()._raw, false);
     assert.equal('show_header' in card()._raw, false);
     assert.equal(titleHidden(card()), false);
     assert.equal(card().shadowRoot.querySelector('.card-header h2').textContent.trim(), 'Storage Monitor');

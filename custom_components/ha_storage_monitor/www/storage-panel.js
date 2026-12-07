@@ -68,7 +68,7 @@ const createPanelToolbar = () => {
     connectedCallback() { this._syncToolbar(); this._sync(); }
     // On a phone (or with the sidebar hidden) Home Assistant's toolbar carries
     // the menu button and the panel title. The card then leaves out its own
-    // title (show_header: false) but keeps its buttons, so the title is not
+    // title (show_title: false) but keeps its buttons, so the title is not
     // shown twice; on wider screens the card's title is the page title.
     _syncToolbar() {
       const shown = this._toolbar.sync(this.shadowRoot, {hass: this._hass, narrow: this._narrow, panel: this._panel, title: this._panel?.title});
@@ -78,7 +78,7 @@ const createPanelToolbar = () => {
     }
     _cardConfig(entry) {
       return {type: 'custom:ha-storage-monitor', variant: 'full', default_tab: 'trend',
-        backend_entry_id: entry, backend_source: 'auto', ...(this._toolbarShown ? {show_header: false} : {})};
+        backend_entry_id: entry, backend_source: 'auto', ...(this._toolbarShown ? {show_title: false} : {})};
     }
     disconnectedCallback() { this._epoch++; this._removeCard(); }
     _removeCard() {
