@@ -2892,7 +2892,7 @@ class HAStorageMonitor extends HTMLElement {
   // tells Home Assistant Sections to follow the card's natural content height.
   getGridOptions() { return SMON_L.cardGridOptions(this._layout || {variant: null}, SMON_LAYOUT); }
 
-  static getStubConfig() { return {type: 'custom:ha-storage-monitor', title: 'Storage Monitor', variant: 'compact', default_tab: 'trend'}; }
+  static getStubConfig() { return {type: 'custom:ha-storage-monitor', title: 'Storage Monitor', variant: 'compact'}; }
   constructor() {
     super();
     this._toolId = this.tagName.toLowerCase().replace('ha-', '');
@@ -4561,11 +4561,10 @@ class HAStorageMonitor extends HTMLElement {
     const components = this._hass?.config?.components || [];
     if (!this._usesNativeStorage() && out.data_source === undefined && out.backend_source === undefined &&
         !this._hasCapacitySelection() && components.includes('ha_storage_monitor')) out.backend_source = 'auto';
-    // Measured history only when it has a source; otherwise the first tab, never
+    // Overview first: it shows the occupancy the small card shows at once, while
+    // measured history waits for an explicit read and without a source is only
     // the setup hint. An explicit default_tab is kept.
-    const measured = out.data_source !== 'legacy' && (typeof out.backend_source === 'string' || this._usesNativeStorage()) ||
-      this._trendConfig().valid;
-    if (out.default_tab === undefined) out.default_tab = measured && tabs.includes('trend') ? 'trend' : tabs[0];
+    if (out.default_tab === undefined) out.default_tab = tabs.includes('overview') ? 'overview' : tabs[0];
     out.show_support = false;
     return out;
   }

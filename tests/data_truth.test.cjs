@@ -225,7 +225,7 @@ test('small variants preserve Supervisor disk_free as measured, not total minus 
 test('new picker is Compact, legacy YAML is Full and grid sizing comes from the shared layout',()=>{
  const {dom,card}=fixture();try{
   const stub=card.constructor.getStubConfig();
-  assert.equal(stub.variant,'compact');assert.equal(stub.default_tab,'trend');
+  assert.equal(stub.variant,'compact');assert.equal('default_tab' in stub,false,'The window opens on the tab with data, not on a fixed tab');
   assert.equal(card._variant(),'full');assert.equal(card.getCardSize(),6);
   assert.deepEqual(JSON.parse(JSON.stringify(card.getGridOptions())),{columns:12,min_columns:6});
   card.setConfig({variant:'tile'});assert.equal(card.getCardSize(),1);

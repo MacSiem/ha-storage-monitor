@@ -1,6 +1,7 @@
 // The full card a small card opens shows the measurement first: with the
-// Integration the measured filesystem (as in the panel), else measured history
-// from configured sensors, else the first tab. An explicit default_tab wins.
+// Integration the measured filesystem (as in the panel) on Overview, so the
+// occupancy the small card shows is there at once; measured history waits for
+// an explicit read. An explicit default_tab wins.
 'use strict';
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
@@ -48,13 +49,14 @@ function setup({components = ['hassio', 'ha_storage_monitor'], states = {}} = {}
 }
 const SETUP_HINT = /W edytorze karty wybierz istniejące sensory rozmiaru/;
 
-test('with the Integration the "Dyski" window opens on the measured filesystem the panel shows', async () => {
+test('with the Integration the "Dyski" window opens on Overview with the measured filesystem and its occupancy', async () => {
   const f = setup();
   try {
     const full = await f.open({variant: 'button', name: 'Dyski'});
     assert.equal(f.card._usesNativeStorage(), false, 'The small card keeps the Supervisor read on HA OS');
     assert.equal(full._usesNativeStorage(), true);
-    assert.equal(full._activeTab, 'trend');
+    assert.equal(full._activeTab, 'overview');
+    assert.match(full.shadowRoot.querySelector('#content').textContent, /35(,0)?\s?%/, 'The occupancy is shown at once');
     const surface = full.shadowRoot.querySelector('[data-storage-native-surface]');
     assert.ok(surface, 'The Integration measurement is shown');
     const picker = surface.querySelector('[data-storage-native-source]');
@@ -98,6 +100,11 @@ test('an explicit default_tab and data_source from YAML are kept', async () => {
   } finally { f.dom.window.close(); }
   f = setup();
   try {
+    const full = await f.open({variant: 'button', default_tab: 'trend'});
+    assert.equal(full._activeTab, 'trend', 'An explicit Measured history stays');
+  } finally { f.dom.window.close(); }
+  f = setup();
+  try {
     const full = await f.open({variant: 'button', data_source: 'legacy'});
     assert.equal(full._usesNativeStorage(), false);
     assert.equal(full._activeTab, 'overview');
@@ -105,13 +112,14 @@ test('an explicit default_tab and data_source from YAML are kept', async () => {
   } finally { f.dom.window.close(); }
 });
 
-test('configured measured history opens on that history', async () => {
+test('configured measured history also opens on Overview with its occupancy', async () => {
   const unit = {device_class: 'data_size', unit_of_measurement: 'GB'};
   const f = setup({components: ['hassio'], states: {'sensor.nas_used': {state: '10', attributes: unit}, 'sensor.nas_total': {state: '20', attributes: unit}}});
   try {
     const full = await f.open({variant: 'button', measured_history: {used_entity: 'sensor.nas_used', total_entity: 'sensor.nas_total', scope: 'NAS', same_filesystem: true}});
     assert.equal(full._usesNativeStorage(), false);
-    assert.equal(full._activeTab, 'trend');
+    assert.equal(full._activeTab, 'overview');
+    assert.equal(full._storageData.diskUsed, 10);
   } finally { f.dom.window.close(); }
 });
 
@@ -120,7 +128,7 @@ test('a small card that already reads the Integration shares its measurement wit
   try {
     const full = await f.open({variant: 'button'});
     assert.equal(f.card._usesNativeStorage(), true);
-    assert.equal(full._activeTab, 'trend');
+    assert.equal(full._activeTab, 'overview');
     assert.equal(full._storageData, f.card._storageData);
     assert.equal(f.calls.filter(c => c === 'ha_storage_monitor/status').length, 1, 'One read for both');
   } finally { f.dom.window.close(); }
