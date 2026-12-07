@@ -3192,6 +3192,12 @@ class HAStorageMonitor extends HTMLElement {
       (!this._hasCapacitySelection() && components.includes('ha_storage_monitor') && !components.includes('hassio'));
   }
 
+  // The full card in a small card's window reads the Integration itself when
+  // the small card stays on the Supervisor read (automatic mode on HA OS).
+  _readsOwnStorage() {
+    return Boolean(this._sourceCard) && this._usesNativeStorage() && !this._sourceCard._usesNativeStorage();
+  }
+
   _nativeEntryId() {
     return this._config.backend_entry_id || this._nativeStatus?.entryId || undefined;
   }
@@ -3287,7 +3293,7 @@ class HAStorageMonitor extends HTMLElement {
     if (detailsOpen && surface.querySelector('details')) surface.querySelector('details').open = true;
     const picker = surface.querySelector('[data-storage-native-source]');
     picker?.addEventListener('change', () => {
-      const owner = this._sourceCard || this;
+      const owner = this._readsOwnStorage() ? this : this._sourceCard || this;
       if (!picker.value || owner._hass?.user?.is_admin !== true || !owner._storageOnline()) return;
       owner._nativeSourceUuid = picker.value;
       owner._storageData = null;
@@ -4196,7 +4202,7 @@ class HAStorageMonitor extends HTMLElement {
 
   async _readStorageData({ background = false } = {}) {
     if (this._detached) return;
-    if (this._sourceCard) { this._adoptSourceSnapshot(); return; }
+    if (this._sourceCard && !this._readsOwnStorage()) { this._adoptSourceSnapshot(); return; }
     if (this._hass?.user?.is_admin !== true || this._hass.user.is_active === false) {
       this._storageResult = 'not_checked';
       this._storageData = { permissionDenied: true };
@@ -4484,7 +4490,7 @@ class HAStorageMonitor extends HTMLElement {
   }
 
   _refreshStorageData() {
-    const source = this._sourceCard || this;
+    const source = this._readsOwnStorage() ? this : this._sourceCard || this;
     if (source._hass?.user?.is_admin !== true || source._hass.user.is_active === false || !source._storageOnline()) return;
     source._lastDataFetch = Date.now();
     return source._loadStorageData();
@@ -4492,7 +4498,7 @@ class HAStorageMonitor extends HTMLElement {
 
   _adoptSourceSnapshot() {
     const source = this._sourceCard;
-    if (!source || this._detached) return;
+    if (!source || this._detached || this._readsOwnStorage()) return;
     const nativeAllowed = source._hass === this._hass && this._hass?.user?.is_admin === true && this._hass.user.is_active !== false && source._storageOnline();
     this._nativeStatus = nativeAllowed ? source._nativeStatus : null;
     this._nativeSourceUuid = nativeAllowed ? source._nativeSourceUuid : undefined;
@@ -4538,7 +4544,17 @@ class HAStorageMonitor extends HTMLElement {
   _fullCardConfig() {
     const out = SMON_L.fullConfigFor(this._raw || {});
     const tabs = this._layout?.tabs || SMON_TABS;
-    if (out.default_tab === undefined && tabs.includes('trend')) out.default_tab = 'trend';
+    // The window shows the measurement first. With the Integration it reads the
+    // measured filesystem, as the panel does, also where this card keeps the
+    // Supervisor read (HA OS); a source chosen in YAML is kept.
+    const components = this._hass?.config?.components || [];
+    if (!this._usesNativeStorage() && out.data_source === undefined && out.backend_source === undefined &&
+        !this._hasCapacitySelection() && components.includes('ha_storage_monitor')) out.backend_source = 'auto';
+    // Measured history only when it has a source; otherwise the first tab, never
+    // the setup hint. An explicit default_tab is kept.
+    const measured = out.data_source !== 'legacy' && (typeof out.backend_source === 'string' || this._usesNativeStorage()) ||
+      this._trendConfig().valid;
+    if (out.default_tab === undefined) out.default_tab = measured && tabs.includes('trend') ? 'trend' : tabs[0];
     out.show_support = false;
     return out;
   }
