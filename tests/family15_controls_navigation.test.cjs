@@ -279,7 +279,10 @@ test('browser back closes the full-card dialog without leaving the dashboard',as
   f.dom.window.HTMLDialogElement.prototype.close=function(){this.removeAttribute('open');};
   f.card.setConfig({variant:'tile',show_support:false});f.card._openFullView();
   const view=f.card._fullView;assert.ok(view.isConnected);assert.ok(f.dom.window.history.state?.haToolsFullCard);
-  f.dom.window.history.back();await new Promise(r=>setTimeout(r,50));
+  // Wait for the popstate the dialog listens to, not a fixed delay: under a
+  // full parallel run a 50 ms timer can fire before jsdom delivers it.
+  const popped=new Promise(r=>f.dom.window.addEventListener('popstate',()=>setTimeout(r,0),{once:true}));
+  f.dom.window.history.back();await popped;
   assert.equal(view.isConnected,false);assert.equal(f.card._fullView,null);assert.equal(f.dom.window.location.pathname,'/');
   assert.equal(f.requests.length,0);
  }finally{f.dom.window.close();}
