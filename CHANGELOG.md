@@ -1,5 +1,15 @@
 # Changelog — Storage Monitor
 
+## 5.4.2 (2026-12-07)
+
+**Fixed**
+
+- The window that a small card such as **Dyski** opens now starts with the measurement. With the Integration it shows the measured filesystem, as the sidebar panel does: the filesystem selector, used space and the fill forecast, also on HA OS. Before, it opened on **Measured history**, which without configured sensors only said to choose sensors in the card editor. Without the Integration it opens on the first tab, and with `measured_history` sensors on their history. A `default_tab` set in YAML is kept.
+
+**Changed**
+
+- Button and Tile use your theme's card shadow, like Bubble Card's buttons next to them. Themes without one keep no shadow.
+
 ## 5.4.1 (2026-12-07)
 
 **Changed**

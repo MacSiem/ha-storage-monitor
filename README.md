@@ -104,7 +104,7 @@ integration does not remove or overwrite existing resources. If another copy
 remains, identify it before removing it and retry the repair.
 
 For YAML-managed resources, replace only the old Storage Monitor resource with
-`/ha-storage-monitor-assets/ha-storage-monitor.js?v=5.4.1` as `type: module`,
+`/ha-storage-monitor-assets/ha-storage-monitor.js?v=5.4.2` as `type: module`,
 restart HA and refresh the browser. Keep all other resources. Without Repairs,
 the same URL can be added in the Resources UI after removing the old copy.
 Never load both copies simultaneously; they define the same card element.
@@ -125,7 +125,7 @@ odśwież przeglądarkę i sprawdź karty. Integracja nie przejmuje ani nie usuw
 cudzych zasobów; jeśli inna kopia pozostała, ustal jej pochodzenie przed usunięciem.
 
 W YAML zastąp tylko stary zasób Storage Monitor adresem
-`/ha-storage-monitor-assets/ha-storage-monitor.js?v=5.4.1` i `type: module`,
+`/ha-storage-monitor-assets/ha-storage-monitor.js?v=5.4.2` i `type: module`,
 uruchom HA ponownie i odśwież przeglądarkę. Bez Napraw można dodać ten adres w
 Zasobach po usunięciu starej kopii. Nie ładuj obu kopii jednocześnie.
 Powrót: usuń integrację oraz jej zasób (również ręczny), przywróć wydanie
@@ -387,7 +387,7 @@ install links, which only open if you click them.
 | `tap_target`, `hold_action`, `double_tap_action` | `full`, `more-info`, `navigate`, `none` | Tap opens the Full card in a dialog by default. |
 | `tabs`, `show_help` | tab list, true/false | Full card only: visible tabs and help sections. |
 | `show_title` | true/false | Full card only: `false` hides the card title; Refresh, the cleanup review and the tabs stay. The older `show_header: false` does the same and keeps working. |
-| `default_tab` | `overview`, `addons`, `backups`, `files`, `trend` | An explicit value selects the initial Full tab. Otherwise the saved tab or Overview is used. |
+| `default_tab` | `overview`, `addons`, `backups`, `files`, `trend` | An explicit value selects the initial Full tab. Otherwise the saved tab or Overview is used. The window a small size opens shows the measurement first: with the Integration the measured filesystem (as in the sidebar panel, also on HA OS), with `measured_history` sensors their history, otherwise the first tab. |
 | Legacy `top` | Saved key or `default_tab` | Opens Resources and folders with the measured ranking expanded. |
 | Legacy `cleanup` | Saved key or `default_tab` | Opens Overview with a notice about the cleanup review action. It performs no cleanup. |
 
@@ -510,7 +510,10 @@ Edytor integracji może zaproponować jednoznaczną aktywną parę zajęte / wol
 Stary YAML bez `variant` zachowuje Full. Nowy picker daje Compact. Rozmiary
 `button`, `tile` i `compact` (z `appearance: card | flat | pill`) pokazują jedno
 podsumowanie, np. „Dysk · 72% · Kopie OK, ostatnia 05:12”; dotknięcie otwiera
-pełną kartę w oknie. Domownicy bez uprawnień administratora widzą to samo
+pełną kartę w oknie. Okno zaczyna od pomiaru: z integracją od zmierzonego
+systemu plików (jak w panelu bocznym, także na HA OS), z sensorami
+`measured_history` od ich historii, a bez nich od pierwszej zakładki; jawne
+`default_tab` ma pierwszeństwo. Domownicy bez uprawnień administratora widzą to samo
 podsumowanie z encji integracji, bez zapytań administracyjnych i bez „Odśwież
 teraz”; ich dotknięcie otwiera szczegóły encji, a administratorzy dostają pełną
 kartę. W pełnej karcie domownicy widzą tytuł i listę tych encji zamiast zakładek
