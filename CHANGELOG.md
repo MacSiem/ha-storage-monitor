@@ -4,7 +4,7 @@
 
 **Fixed**
 
-- The window that a small card such as **Dyski** opens now starts on **Overview** with the occupancy the small card shows. With the Integration it reads the measured filesystem, as the sidebar panel does: the filesystem selector, used space and the fill forecast, also on HA OS. Before, it opened on **Measured history**, which showed nothing until you refreshed the history and, without configured sensors, only said to choose sensors in the card editor. Cards added from the card picker no longer fix the first tab to Measured history. A `default_tab` set in YAML is kept.
+- The window that a small card such as **Dyski** opens now starts on **Overview** with the occupancy the small card shows. With the Integration it reads the measured filesystem, as the sidebar panel does: the filesystem selector, used space and the fill forecast, also on HA OS. Before, it opened on **Measured history**, which showed nothing until you refreshed the history and, without configured sensors, only said to choose sensors in the card editor. Cards added from the card picker or with **Add to my dashboard** in the sidebar panel no longer fix the first tab to Measured history. A `default_tab` set in YAML is kept.
 
 **Changed**
 

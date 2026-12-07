@@ -4582,7 +4582,12 @@ class HAStorageMonitor extends HTMLElement {
   }
   _placementConfigV53() {
     const variant=this.shadowRoot.querySelector('[data-storage-dashboard-variant]')?.value||this._placementVariantV53||'compact';
-    return JSON.parse(JSON.stringify({...this._config, ...(this._usesNativeStorage() ? {backend_entry_id:this._nativeEntryId(),backend_source:this._nativeSourceChoice()||'auto'} : {}),type:'custom:ha-storage-monitor',variant,default_tab:this._config.default_tab??'trend'}));
+    // The sidebar panel's tab and title options are its own presentation: the
+    // placed card follows the automatic rule (its window opens on Overview).
+    // A dashboard card's own default_tab is kept; none is added.
+    const config={...this._config};
+    if (this.getRootNode()?.host?.localName==='ha-storage-monitor-panel') { delete config.default_tab; delete config.show_title; }
+    return JSON.parse(JSON.stringify({...config, ...(this._usesNativeStorage() ? {backend_entry_id:this._nativeEntryId(),backend_source:this._nativeSourceChoice()||'auto'} : {}),type:'custom:ha-storage-monitor',variant}));
   }
   _stopPlacementV53() {
     if (!this._dashboardPlacementV53?.sourceDisconnected?.()) this._dashboardPlacementV53?.close();

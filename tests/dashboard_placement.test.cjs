@@ -31,3 +31,23 @@ test('household and preview cannot start placement; live authority loss clears i
  for(const config of [{variant:'tile'},{variant:'compact'}]){const g=await setup(config);try{assert.equal(g.card.shadowRoot.querySelector('[data-storage-dashboard-footer]'),null);assert.equal(g.calls.length,0);}finally{g.close();}}
  const h=await setup();try{h.card.preview=true;h.card.hass=h.hass;assert.equal(h.card.shadowRoot.querySelector('[data-storage-dashboard-footer]'),null);assert.equal(h.calls.length,0);}finally{h.close();}
 });
+// 5.4.2: the card added from the panel follows the automatic rule (its window
+// opens on Overview); the panel's own presentation keys are not copied.
+test('Add to my dashboard from the panel writes no default_tab or show_title of the panel',async()=>{
+ const dom=new JSDOM('',{runScripts:'dangerously',pretendToBeVisual:true,url:'http://localhost/ha-storage-monitor'}),w=dom.window;
+ w.console.info=()=>{};w.eval(fs.readFileSync('ha-storage-monitor.js','utf8'));
+ try{
+  const panel=w.document.createElement('ha-storage-monitor-panel');panel.attachShadow({mode:'open'});w.document.body.append(panel);
+  const card=w.document.createElement('ha-storage-monitor');
+  card.setConfig({type:'custom:ha-storage-monitor',variant:'full',default_tab:'trend',backend_entry_id:'entry-1',backend_source:'auto',show_title:false});
+  panel.shadowRoot.append(card);
+  const config=card._placementConfigV53();
+  assert.equal(config.variant,'compact');assert.equal(config.backend_entry_id,'entry-1');assert.equal(config.backend_source,'auto');
+  assert.equal('default_tab' in config,false,'The placed card opens its window on the tab with data');
+  assert.equal('show_title' in config,false,'The panel hides its title only for its own phone toolbar');
+ }finally{w.close();}
+});
+test('Add to my dashboard from a dashboard card keeps its own default_tab and adds none',async()=>{
+ let f=await setup();try{assert.equal('default_tab' in f.card._placementConfigV53(),false);}finally{f.close();}
+ f=await setup({default_tab:'backups',show_title:false});try{const c=f.card._placementConfigV53();assert.equal(c.default_tab,'backups');assert.equal(c.show_title,false);}finally{f.close();}
+});
