@@ -9,7 +9,7 @@
 
 **Fixed**
 
-- The dialog a small card opens is now titled with the small card's name, for example **Dyski**, instead of the Full card's title.
+- The dialog a small card opens is now titled with the small card's name, for example **Dyski**, instead of the Full card's title. Screen readers now also start the button's description with that name.
 - When the measurement refreshes while the dialog is open, closing it returns focus to the small card instead of the top of the page.
 - On phones the **Storage Monitor** sidebar panel now shows Home Assistant's toolbar with the menu button and the title, so you can open the sidebar without the browser's back button. The card inside then leaves out its own title, so it is not shown twice; Refresh and the cleanup review stay. The panel looks the same as before on wider screens.
 

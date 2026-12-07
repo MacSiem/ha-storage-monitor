@@ -4696,7 +4696,8 @@ class HAStorageMonitor extends HTMLElement {
       const forecastText = this.ownerDocument.createElement('span');
       forecastText.innerHTML = this._usesNativeStorage() ? this._nativeForecastHtml() : '';
       const exactTimes = s.times.map(time => Number.isFinite(time) ? this._trendDate(time, true) + ' · ' + new Date(time).toISOString() : this._copy('timeUnknown')).join(' / ');
-      label = [summary.name, s.identity, this._copy('used') + ': ' + pct + ', ' + s.used,
+      // Starts with the name the card shows, so the spoken label contains the visible one.
+      label = [(typeof this._layout?.name === 'string' && this._layout.name) || summary.name, s.identity, this._copy('used') + ': ' + pct + ', ' + s.used,
         this._copy(s.d?.freeComputed ? 'freeComputed' : 'free') + ': ' + s.free, s.reason,
         forecastText.textContent, exactTimes, smonBackup(this._hass) ? summary.secondary : '', this._copy('openFull')].filter(Boolean).join('. ');
     }

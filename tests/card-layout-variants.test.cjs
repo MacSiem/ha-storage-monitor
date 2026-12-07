@@ -212,6 +212,7 @@ for (const [label,extra,hidden] of [['show_title: false',{show_title:false},true
 test('the "Dyski" button opens a dialog titled "Dyski", shown once',async()=>{
  const f=setup({language:'pl'});try{
   await f.mount({variant:'button',name:'Dyski'});
+  assert.match(f.root().getElementById('storage-open-full').getAttribute('aria-label'),/^Dyski\. /,'The spoken label starts with the visible name');
   f.root().getElementById('storage-open-full').click();
   const view=f.card._fullView;
   assert.equal(view.shadowRoot.querySelector('#t').textContent,'Dyski');
