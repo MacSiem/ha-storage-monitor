@@ -1,4 +1,4 @@
-/* Storage Monitor 5.4.4 — native panel adapter. Public code, no household data. */
+/* Storage Monitor 5.4.5 — native panel adapter. Public code, no household data. */
 (() => {
   'use strict';
 // The card module the panel may import: the integration's copy or the Dashboard (HACS) download.

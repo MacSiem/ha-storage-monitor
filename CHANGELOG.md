@@ -1,5 +1,22 @@
 # Changelog — Storage Monitor
 
+## 5.4.5 (2026-12-07)
+
+**Changed**
+
+- Nothing to migrate. A Dashboard (card-only) install from HACS keeps working and keeps getting updates; adding the integration is optional and needs no further steps.
+- With both installed, the card loads from exactly one of them: the newer copy, and the integration's copy when both have the same version. The integration settles this at start-up and again whenever dashboard resources change, so removing, updating or downloading the Dashboard entry again in HACS needs no restart and no repair. A resource is switched in place (same entry), and only at the integration's own path, `/hacsfiles/ha-storage-monitor/ha-storage-monitor.js` or `/local/community/ha-storage-monitor/ha-storage-monitor.js`; copies at other paths are left as they are.
+- On a storage-mode dashboard the integration now serves the card through one dashboard resource instead of an extra frontend module.
+- With YAML-managed resources nothing is edited; the integration adds the card as a frontend module when the resources list no copy that can load, also after the Dashboard entry is removed while Home Assistant runs.
+- Removing or disabling the integration hands the card back to the Dashboard entry if it is still installed, instead of removing the resource.
+- The sidebar panel loads the same card module as the dashboards.
+
+**Removed**
+
+- The repairs *Switch the Storage Monitor resource* and *Add the Storage Monitor card resource*. Existing ones are removed when Home Assistant starts.
+- The migration notices in the card. Without the integration and without Supervisor (Home Assistant Container or Core) the card states neutrally that the integration or a selected sensor pair measures disks there.
+- The README migration steps, replaced by *Nothing to do when you update*.
+
 ## 5.4.4 (2026-12-07)
 
 **Changed**

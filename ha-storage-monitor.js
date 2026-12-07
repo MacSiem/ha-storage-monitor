@@ -1,4 +1,4 @@
-/* HA Tools split — ha-storage-monitor v5.4.4 (2026-12-07) — single-tool standalone repo */
+/* HA Tools split — ha-storage-monitor v5.4.5 (2026-12-07) — single-tool standalone repo */
 (function() {
 'use strict';
 
@@ -6283,7 +6283,7 @@ SMON_L.registerCardOnce(window, 'ha-storage-monitor', HAStorageMonitor, {
 });
 
 console.info(
-  '%c  HA-STORAGE-MONITOR  %c v5.4.4 ',
+  '%c  HA-STORAGE-MONITOR  %c v5.4.5 ',
   'background: #4caf50; color: white; font-weight: bold; padding: 2px 6px; border-radius: 4px 0 0 4px;',
   'background: #e8f5e9; color: #4caf50; font-weight: bold; padding: 2px 6px; border-radius: 0 4px 4px 0;'
 );
