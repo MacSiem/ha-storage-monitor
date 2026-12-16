@@ -33,3 +33,12 @@ test('every shipped version marker and documented cache-bust URL matches the man
   const changelog = readFileSync(join(root, 'CHANGELOG.md'), 'utf8');
   assert.equal(changelog.match(/^## (\S+)/m)?.[1], version, 'Newest CHANGELOG entry is the shipped version');
 });
+
+// 5.4.6 (V8): the card bundle stays under 450 000 bytes; dead shared CSS was
+// removed instead of adding a build step.
+test('the card bundle is smaller than 450 000 bytes and both copies are identical', () => {
+  const card = readFileSync(join(root, 'ha-storage-monitor.js'));
+  const installed = readFileSync(join(root, 'custom_components/ha_storage_monitor/www/ha-storage-monitor.js'));
+  assert.ok(card.length < 450000, `card is ${card.length} bytes`);
+  assert.ok(card.equals(installed));
+});

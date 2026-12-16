@@ -166,7 +166,28 @@ test('YAML without variant renders the 5.3 full card byte for byte',{skip:OLD?fa
  };
  const [before,after]=await Promise.all([render(old),render(SOURCE)]);
  assert.ok(before.shell.length>1000);
- assert.equal(after.shell,before.shell);assert.equal(after.grid,before.grid);assert.equal(after.size,before.size);
+ // 5.4.6 (V8): the markup stays byte for byte. The stylesheet may only lose
+ // rules whose selectors match no element the card renders (dead CSS of the
+ // shared design system); no rule is added or changed.
+ const split=shell=>{const parts=shell.split(/<\/?style>/);assert.equal(parts.length%2,1);return {markup:parts.filter((_,i)=>i%2===0).join('<style/>'),css:parts.filter((_,i)=>i%2===1).join('\n')};};
+ const rules=css=>[...css.replace(/\/\*[\s\S]*?\*\//g,'').matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(m=>({parts:m[1].trim().split(',').map(p=>p.trim()),body:m[2].trim()}));
+ const a=split(before.shell),b=split(after.shell);
+ assert.equal(b.markup,a.markup);
+ const oldRules=rules(a.css),newRules=rules(b.css);
+ const dom=new JSDOM('<!doctype html><body>'+a.markup+'</body>');
+ const matches=selector=>{const plain=selector.replace(/:host\(([^)]*)\)/g,'$1').replace(/:host/g,'').replace(/::?[a-z-]+(\([^)]*\))?/gi,'').trim();
+  if(!plain||/^(from|to|[\d.]+%)$/.test(plain))return false;try{return dom.window.document.querySelectorAll(plain).length>0;}catch(_){return false;}};
+ let cursor=0;
+ for(const rule of newRules){
+  const index=oldRules.findIndex((old,i)=>i>=cursor&&old.body===rule.body&&rule.parts.every(p=>old.parts.includes(p)));
+  assert.ok(index>=0,'unchanged rule order and content: '+rule.parts.join(', '));
+  for(const old of oldRules.slice(cursor,index))for(const part of old.parts)assert.equal(matches(part),false,'removed rule is used: '+part);
+  for(const part of oldRules[index].parts.filter(p=>!rule.parts.includes(p)))assert.equal(matches(part),false,'removed selector is used: '+part);
+  cursor=index+1;
+ }
+ for(const old of oldRules.slice(cursor))for(const part of old.parts)assert.equal(matches(part),false,'removed rule is used: '+part);
+ dom.window.close();
+ assert.equal(after.grid,before.grid);assert.equal(after.size,before.size);
 });
 
 test('editor keeps YAML minimal and clearing the size restores the full card',()=>{
