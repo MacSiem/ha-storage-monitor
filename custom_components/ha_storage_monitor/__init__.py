@@ -5,10 +5,12 @@ import logging
 
 from homeassistant.const import Platform
 from homeassistant.core import SupportsResponse
-from homeassistant.exceptions import ConfigEntryError, HomeAssistantError, ServiceValidationError
+import voluptuous as vol
+
+from homeassistant.exceptions import (ConfigEntryError, HomeAssistantError, ServiceValidationError,
+                                    Unauthorized, UnknownUser)
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import issue_registry as ir
-from homeassistant.helpers.service import async_register_admin_service
 
 from . import frontend, websocket_api
 from .const import DOMAIN, SERVICE_REFRESH, SERVICE_TEST_NOTIFICATION
@@ -32,19 +34,37 @@ def _delete_retired_issues(hass):
         ir.async_delete_issue(hass, DOMAIN, issue_id)
 
 
+async def _require_admin(hass, call):
+    """Same check as HA's admin-service helper.
+
+    Home Assistant 2025.2 (the minimum version) has no ``supports_response`` in
+    ``async_register_admin_service``, so these actions check the user here.
+    Automations and scripts run without a user and are allowed.
+    """
+    if not call.context.user_id:
+        return
+    user = await hass.auth.async_get_user(call.context.user_id)
+    if user is None:
+        raise UnknownUser(context=call.context)
+    if not user.is_admin:
+        raise Unauthorized(context=call.context)
+
+
 async def async_setup(hass, config):
     _delete_retired_issues(hass)
 
     async def refresh(call):
+        await _require_admin(hass, call)
         return await _async_refresh_service(hass, call)
 
-    async_register_admin_service(hass, DOMAIN, SERVICE_REFRESH, refresh,
+    hass.services.async_register(DOMAIN, SERVICE_REFRESH, refresh, schema=vol.Schema({}),
                                  supports_response=SupportsResponse.OPTIONAL)
 
     async def send_test(call):
+        await _require_admin(hass, call)
         return await _async_test_service(hass, call)
 
-    async_register_admin_service(hass, DOMAIN, SERVICE_TEST_NOTIFICATION, send_test,
+    hass.services.async_register(DOMAIN, SERVICE_TEST_NOTIFICATION, send_test, schema=vol.Schema({}),
                                  supports_response=SupportsResponse.OPTIONAL)
     return True
 

@@ -10,6 +10,10 @@
 - When a value is unknown the card says why and what to do, in English and Polish, instead of a dash or a missing row: the forecast is collecting data (since when and when the first estimate can come) or the disk is not filling up, the Recorder is off or still starting, the database cannot be measured, no automatic backup yet, and which problem the Problem state means.
 - The *days until full* sensor has a new attribute `collecting_since`.
 
+**Fixed**
+
+- On Home Assistant 2025.2 to 2025.x the integration did not start since 5.4.0 (the refresh action used an option that Home Assistant added later). It starts again on every supported version; the refresh and test actions still accept only administrators, automations and scripts.
+
 **Changed**
 
 - Household members read a short note that values are read automatically and which views are for administrators.

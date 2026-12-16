@@ -283,9 +283,20 @@ async def test_removing_the_integration_without_the_download_removes_its_resourc
     assert _resource_urls(hass) == ["/hacsfiles/other/other.js"]
 
 
+def _yaml_mode_key() -> str:
+    """HA 2026.x splits resource_mode from mode; 2025.2 only has mode."""
+    try:
+        from homeassistant.components.lovelace import const as lovelace_const
+    except ImportError:  # pragma: no cover
+        return "mode"
+    return "resource_mode" if hasattr(lovelace_const, "CONF_RESOURCE_MODE") else "mode"
+
+
+YAML_MODE_KEY = _yaml_mode_key()
+
 async def test_yaml_resources_without_the_card_get_the_module_and_no_repair(hass, disk):
     """T7a: YAML is never edited; the integration adds its module and raises nothing."""
-    assert await async_setup_component(hass, "lovelace", {"lovelace": {"resource_mode": "yaml", "resources": []}})
+    assert await async_setup_component(hass, "lovelace", {"lovelace": {YAML_MODE_KEY: "yaml", "resources": []}})
     entry = await _create_entry(hass, mountpoints=["/config"])
     assert entry.state is ConfigEntryState.LOADED
     modules = _extra_modules(hass)
@@ -299,7 +310,7 @@ async def test_yaml_resources_without_the_card_get_the_module_and_no_repair(hass
 
 async def test_yaml_resource_with_the_integration_card_adds_nothing(hass, disk):
     assert await async_setup_component(hass, "lovelace", {"lovelace": {
-        "resource_mode": "yaml", "resources": [{"url": CARD_URL, "type": "module"}]}})
+        YAML_MODE_KEY: "yaml", "resources": [{"url": CARD_URL, "type": "module"}]}})
     entry = await _create_entry(hass, mountpoints=["/config"])
     assert entry.state is ConfigEntryState.LOADED
     assert _extra_modules(hass) == [] and _issues(hass) == []
@@ -309,7 +320,7 @@ async def test_yaml_dashboard_download_is_followed_on_disk(hass, disk, fast_reco
     """T7: YAML lists the Dashboard download; removing it brings the module without a restart."""
     _plugin(hass, VERSION)
     assert await async_setup_component(hass, "lovelace", {"lovelace": {
-        "resource_mode": "yaml", "resources": [{"url": HACS_RESOURCE, "type": "module"}]}})
+        YAML_MODE_KEY: "yaml", "resources": [{"url": HACS_RESOURCE, "type": "module"}]}})
     await _create_entry(hass, mountpoints=["/config"])
     assert _extra_modules(hass) == [] and _issues(hass) == []
     _plugin(hass, None)
@@ -679,6 +690,23 @@ async def test_test_notification_action_is_administrator_only(hass, disk, hass_a
     with pytest.raises(Unauthorized):
         await hass.services.async_call(DOMAIN, "send_test_notification", {}, blocking=True,
                                        context=Context(user_id=hass_read_only_user.id))
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_actions_allow_automations_and_reject_unknown_users(hass, disk):
+    """2025.2 has no supports_response on the admin helper; the check is ours."""
+    from homeassistant.core import Context
+    from homeassistant.exceptions import UnknownUser
+    assert await async_setup_component(hass, "lovelace", {})
+    entry = await _create_entry(hass, mountpoints=["/config"])
+    # An automation or script runs without a user.
+    response = await hass.services.async_call(DOMAIN, "send_test_notification", {}, blocking=True,
+                                              return_response=True, context=Context())
+    assert response == {"delivered": ["persistent_notification"], "skipped": []}
+    for action in ("refresh", "send_test_notification"):
+        with pytest.raises(UnknownUser):
+            await hass.services.async_call(DOMAIN, action, {}, blocking=True,
+                                           context=Context(user_id="no-such-user"))
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
