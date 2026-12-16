@@ -827,6 +827,13 @@ const STORAGE_HISTORY_CSS = `
 
 const FAMILY_NAV='.tabs',FAMILY_ATTR='data-tab',FAMILY_ACTIVE='active';
 // Add-on details (disk usage) change slowly; the list is still read on every refresh.
+// Noun forms for counts (see _plural).
+const SMON_PLURAL = Object.freeze({
+  days: {en: ['day', 'days'], pl: {one: 'dzień', few: 'dni', many: 'dni', other: 'dnia'}},
+  integrationsDetected: {en: ['integration detected', 'integrations detected'],
+    pl: {one: 'wykryta integracja', few: 'wykryte integracje', many: 'wykrytych integracji', other: 'wykrytej integracji'}},
+  addons: {en: ['addon', 'addons'], pl: {one: 'dodatek', few: 'dodatki', many: 'dodatków', other: 'dodatku'}},
+});
 // The box of the card's inline notes (padding, tint, radius, space below).
 const SMON_NOTE_STYLE = 'padding:8px 12px;background:rgba(59,130,246,0.06);border-radius:8px;margin:0 0 12px;line-height:1.45;color:var(--bento-text-secondary,#64748b);';
 // The Integration's sample interval (runtime.SAMPLE_SECONDS).
@@ -3216,13 +3223,13 @@ class HAStorageMonitor extends HTMLElement {
       '< ' + format.number(0.1, {minimumFractionDigits: 1, maximumFractionDigits: 1}) :
       format.number(result.fullInDays, {maximumFractionDigits: 1});
     const label = '<span data-native-forecast>' + this._label('Estimated time to fill: ', 'Szacowany czas do zapełnienia: ') +
-      _esc(value) + ' ' + this._label('days', 'dni') + ' · ' + this._label('limited estimate', 'szacunek z ograniczeniami') + '</span>';
+      _esc(value) + ' ' + this._days(result.fullInDays < 0.1 ? 0.1 : Math.round(result.fullInDays * 10) / 10) + ' · ' + this._label('limited estimate', 'szacunek z ograniczeniami') + '</span>';
     if (!details) return label;
     const raw = result.raw, coverage = raw.coverage;
     return label + '<details data-storage-details="forecast"><summary>' + this._label('Forecast details', 'Szczegóły prognozy') +
       '</summary><p>' + this._label('Observed samples: ', 'Zaobserwowane próbki: ') + _esc(format.number(result.sampleCount)) +
       ' · ' + this._label('observed window: ', 'zaobserwowane okno: ') +
-      _esc(format.number(raw.window.observed_seconds / 86400, {maximumFractionDigits: 1})) + ' ' + this._label('days', 'dni') + '</p><p>' +
+      _esc(format.number(raw.window.observed_seconds / 86400, {maximumFractionDigits: 1})) + ' ' + this._days(Math.round(raw.window.observed_seconds / 8640) / 10) + '</p><p>' +
       this._label('Observed scheduled checks: ', 'Zaobserwowane planowe odczyty: ') +
       _esc(format.number(coverage.successful_slots)) + ' / ' + _esc(format.number(coverage.expected_slots)) + '</p><p>' +
       this._label('Measured growth: ', 'Zmierzony przyrost: ') + _esc(this._trendValue({bytes: result.growthBytesPerDay})) +
@@ -3795,7 +3802,7 @@ class HAStorageMonitor extends HTMLElement {
       this._copy('capacity') + ': <code>' + _esc(c.entityIds[1]) + '</code></p>' : '';
     const controls = '<div class="trend-controls"><label>' + this._label('Recorded range', 'Zakres historii') +
       '<select class="trend-range">' + [7, 30].map(days => '<option value="' + days + '" ' +
-        (this._trendDays === days ? 'selected' : '') + '>' + days + ' ' + this._label('days', 'dni') + '</option>').join('') +
+        (this._trendDays === days ? 'selected' : '') + '>' + days + ' ' + this._days(days) + '</option>').join('') +
       '</select></label><button type="button" class="trend-load" ' + (support || this._trendWire ? 'disabled' : '') + '>' +
       this._label('Refresh history', 'Odśwież historię') + '</button></div>';
     const status = '<p class="trend-status" role="status" aria-live="polite">' + ui.statusHtml(resultState) + ' ' +
@@ -3839,14 +3846,14 @@ class HAStorageMonitor extends HTMLElement {
 
   _renderTrendComparison(r) {
     const comparison = this._trendComparison(r);
-    const heading = '<h4>' + this._copy('comparison') + ' (' + this._trendDays + ' ' + this._label('days', 'dni') + ')</h4>';
+    const heading = '<h4>' + this._copy('comparison') + ' (' + this._trendDays + ' ' + this._days(this._trendDays) + ')</h4>';
     if (!comparison.available) return '<section class="trend-comparison" data-comparison="unavailable">' +
       heading + '<p>' + this._copy(comparison.reason) + '</p></section>';
     const {first, last, deltaBytes, capacityBytes, count} = comparison;
     const delta = (deltaBytes < 0 ? '−' : deltaBytes > 0 ? '+' : '') + this._trendValue({bytes: Math.abs(deltaBytes)});
     const elapsed = comparison.elapsedMs;
     const divisor = elapsed >= 86400000 ? 86400000 : elapsed >= 3600000 ? 3600000 : elapsed >= 60000 ? 60000 : 1000;
-    const unit = divisor === 86400000 ? this._label('days', 'dni') : divisor === 3600000 ? 'h' : divisor === 60000 ? 'min' : 's';
+    const unit = divisor === 86400000 ? this._days(Math.round(elapsed / divisor * 10) / 10) : divisor === 3600000 ? 'h' : divisor === 60000 ? 'min' : 's';
     const duration = new Intl.NumberFormat(this._hass?.language || 'en', {maximumFractionDigits: 1}).format(elapsed / divisor);
     return '<section class="trend-comparison" data-comparison="available-fragment">' + heading + '<p class="trend-change-summary"><strong>' +
       _esc(delta) + ' ' + this._label('over', 'w ciągu') + ' ' + _esc(duration) + ' ' + unit + '</strong> · ' +
@@ -4748,7 +4755,7 @@ class HAStorageMonitor extends HTMLElement {
     }
     for (const id of ids.full_in_days) {
       const days = number(id);
-      if (days !== null) row(id, this._label('About ', 'Ok. ') + format.number(Math.round(days)) + this._label(' days', ' dni'), days < 30 ? 'error' : days < 60 ? 'warn' : 'ok');
+      if (days !== null) row(id, this._label('About ', 'Ok. ') + format.number(Math.round(days)) + ' ' + this._days(Math.round(days)), days < 30 ? 'error' : days < 60 ? 'warn' : 'ok');
       else explained(id, 'full_in_days');
     }
     const database = smonDatabaseSize(hass);
@@ -5698,6 +5705,17 @@ ${STORAGE_PRESENTATION_CSS}
     return this._lang === 'pl' ? (kind === 'size' ? 'Nie zmierzono' : kind === 'short' ? '—' : 'Nie odczytano') : 'N/A';
   }
   _rawState(state) { return state || this._label('unknown', 'nieznany'); }
+  // 5.4.6: the noun form a count needs (Polish: 1 dzień, 2 dni, 1 dodatek,
+  // 2 dodatki, 5 dodatków; a fraction takes the "other" form, 1,5 dnia).
+  // forms: {en: [one, other], pl: {one, few, many, other}}.
+  _plural(count, forms) {
+    if (this._lang === 'pl') {
+      const pl = forms.pl, key = new Intl.PluralRules('pl').select(count);
+      return pl[key] ?? pl.many;
+    }
+    return new Intl.PluralRules('en').select(count) === 'one' ? forms.en[0] : forms.en[1];
+  }
+  _days(count) { return this._plural(count, SMON_PLURAL.days); }
 
   // 5.4.6: why the add-on or backup list is missing and what can be done.
   // Only the Supervisor read lists them. The Integration and a sensor pair
@@ -5835,8 +5853,8 @@ ${STORAGE_PRESENTATION_CSS}
         \u{1F4CA} ${this._t.dataLimited} &mdash;
         ${L ? 'to lista ścieżek, nie pomiar katalogów. Rozmiary nie są mierzone; kopie mogą znajdować się także poza lokalnym dyskiem.' : 'This is a path inventory, not a directory measurement. Sizes are N/A; backups may also be stored off the local disk.'}
         ${this._t.disk} <strong>${d.diskUsed == null ? this._na('short') : d.diskUsed.toFixed(1)} / ${d.diskTotal == null ? this._na('short') : d.diskTotal.toFixed(1)} ${_esc(d.unit || 'GB')} (${d.usedPercent == null ? this._na() : d.usedPercent + '%'})</strong>
-        &bull; ${d.integrationsAvailable === false ? this._na() : (d.integrations || []).length} ${this._t.integrationsDetected}
-        &bull; ${d.addonsAvailable === false ? this._na() : (d.addons || []).length} ${this._t.addonsText}
+        &bull; ${d.integrationsAvailable === false ? this._label('N/A integrations detected', 'Nie odczytano wykrytych integracji') : (d.integrations || []).length + ' ' + this._plural((d.integrations || []).length, SMON_PLURAL.integrationsDetected)}
+        &bull; ${d.addonsAvailable === false ? this._label('N/A addons', 'Nie odczytano dodatków') : (d.addons || []).length + ' ' + this._plural((d.addons || []).length, SMON_PLURAL.addons)}
       </div>
       <div class="table-container">
         <table class="entity-table">

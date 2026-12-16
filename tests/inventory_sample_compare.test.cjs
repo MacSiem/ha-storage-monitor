@@ -171,7 +171,8 @@ test('the Polish Files tab reads naturally', () => {
     assert.match(files, /Nie odczytano wykrytych integracji/);
     assert.doesNotMatch(files, /integracji wykrytych|— [A-ZĄĆĘŁŃÓŚŹŻ]/);
     const counted = text(dom, el._renderFiles({ ...supervisorData, usedPercent: 29 }));
-    assert.match(counted, /2 wykrytych integracji/);
+    assert.match(counted, /2 wykryte integracje/);
+    assert.match(counted, /2 dodatki/);
   } finally { dom.window.close(); }
 });
 
@@ -185,4 +186,40 @@ test('no Polish text puts a capital letter after a dash mid-sentence', () => {
     if (/(—|&mdash;)\s*$/.test(line) && /'[A-ZĄĆĘŁŃÓŚŹŻ][^']*[ąćęłńóśźż]/.test(lines[n + 1] || '')) offenders.push(`${n + 2}: ${lines[n + 1].trim().slice(0, 80)}`);
   });
   assert.deepEqual(offenders, []);
+});
+
+// Round 5: Polish counts take the noun form Intl.PluralRules('pl') selects.
+const PL_COUNTS = {
+  integrations: {1: '1 wykryta integracja', 2: '2 wykryte integracje', 5: '5 wykrytych integracji', 12: '12 wykrytych integracji', 22: '22 wykryte integracje', 25: '25 wykrytych integracji'},
+  addons: {1: '1 dodatek', 2: '2 dodatki', 5: '5 dodatków', 12: '12 dodatków', 22: '22 dodatki', 25: '25 dodatków'},
+  days: {1: '1 dzień', 2: '2 dni', 5: '5 dni', 12: '12 dni', 22: '22 dni', 25: '25 dni'},
+};
+test('Polish counts agree with the number (1, 2, 5, 12, 22, 25)', () => {
+  const { dom, el } = card('pl', ['hassio']);
+  try {
+    for (const n of [1, 2, 5, 12, 22, 25]) {
+      const list = count => Array.from({ length: count }, (_, i) => ({ domain: 'd' + i, title: 'T' + i, slug: 's' + i, name: 'N' + i, state: 'started', size: 0, measured: false }));
+      const files = text(dom, el._renderFiles({ ...supervisor, usedPercent: 29, ...unread, integrationsAvailable: true, addonsAvailable: true, integrations: list(n), addons: list(n) }));
+      assert.ok(files.includes(PL_COUNTS.integrations[n]), `${n}: ${files.slice(0, 300)}`);
+      assert.ok(files.includes(PL_COUNTS.addons[n]), `${n} addons`);
+      assert.equal(n + ' ' + el._days(n), PL_COUNTS.days[n]);
+    }
+    assert.equal('1,5 ' + el._days(1.5), '1,5 dnia');
+    const unreadFiles = text(dom, el._renderFiles({ ...supervisor, usedPercent: 29, ...unread }));
+    assert.match(unreadFiles, /Nie odczytano wykrytych integracji/);
+    assert.match(unreadFiles, /Nie odczytano dodatków/);
+    // Range options and the comparison heading use the same forms.
+    assert.equal(el._days(7), 'dni'); assert.equal(el._days(30), 'dni');
+  } finally { dom.window.close(); }
+  const en = card('en');
+  try {
+    assert.equal(en.el._days(1), 'day'); assert.equal(en.el._days(2), 'days'); assert.equal(en.el._days(1.5), 'days');
+    assert.match(text(en.dom, en.el._renderFiles({ ...supervisor, usedPercent: 29, ...unread, integrationsAvailable: true, integrations: [{ domain: 'a', title: 'A' }] })), /1 integration detected/);
+  } finally { en.dom.window.close(); }
+});
+
+test('the household view and the forecast use the day forms', () => {
+  assert.match(SOURCE, /format\.number\(Math\.round\(days\)\) \+ ' ' \+ this\._days\(Math\.round\(days\)\)/);
+  assert.match(SOURCE, /_esc\(value\) \+ ' ' \+ this\._days\(/);
+  assert.doesNotMatch(SOURCE, /this\._label\('days', 'dni'\)|this\._label\(' days', ' dni'\)/, 'no fixed "dni" after a count');
 });
