@@ -5,7 +5,7 @@ from datetime import timedelta
 import logging
 
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
-from homeassistant.core import CoreState
+from homeassistant.core import CoreState, callback
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -13,6 +13,8 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from .const import CONF_BINDINGS, DOMAIN
 from .filesystem import sample_source
 from .health import async_measure_database, backup_status
+from .issues import DatabaseIssue, clear_history_unavailable, report_history_unavailable
+from .notifications import ProblemNotifier
 from .persistence import VerifiedStore
 from .runtime import RuntimeUnavailable, StorageRuntime
 
@@ -33,7 +35,13 @@ class StorageCoordinator(DataUpdateCoordinator):
         self._cancel_timer = None
         self._cancel_stop = None
         self._cancel_backup = None
+        self._cancel_listener = None
         self.active = False
+        # 5.4.6: problem notifications (own small Store) and the database Repair.
+        self.notifier = ProblemNotifier(
+            hass, Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.notifications", private=True, atomic_writes=True),
+            {**entry.data, **entry.options})
+        self.database_issue = DatabaseIssue(hass)
         # Recorder size and backup results; refreshed with every sample tick.
         self.database = {"bytes": None, "engine": None, "reason": "not_measured", "measured_at": None}
         self.backup = {"available": False, "last_completed": None, "last_attempted": None, "last_attempt_failed": False}
@@ -51,6 +59,7 @@ class StorageCoordinator(DataUpdateCoordinator):
     async def async_start(self):
         payload, exists = await self._verified.load()
         await self.engine.start(payload, file_exists=exists)
+        await self.notifier.async_load()
         self.active = True
         await self.async_refresh()
         # A source can be unavailable; the UI should explain it. A failed
@@ -60,9 +69,28 @@ class StorageCoordinator(DataUpdateCoordinator):
             self.hass, self._async_tick, timedelta(minutes=30))
         self._cancel_stop = self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, self._async_hass_stop)
         self._subscribe_backup_events()
+        # The history file is readable again: an earlier Repair is settled.
+        clear_history_unavailable(self.hass)
+        self._cancel_listener = self.async_add_listener(self._async_on_update)
+        self._async_on_update()
         if self.database["reason"] == "recorder_starting":
             self.entry.async_create_background_task(
                 self.hass, self._async_measure_when_recorder_ready(), f"{DOMAIN} database size")
+
+    @callback
+    def _async_on_update(self):
+        """After every result: settle the database Repair and check the notifications."""
+        if not self.active:
+            return
+        self.database_issue.update(self.database)
+        self.notifier.schedule(self._notification_source)
+
+    def _notification_source(self):
+        try:
+            status = self.engine.status() if self.active else None
+        except RuntimeUnavailable:
+            status = None
+        return status, self.backup, {}
 
     def _subscribe_backup_events(self):
         """Backup results change at the end of a backup, not on the sample tick."""
@@ -118,6 +146,8 @@ class StorageCoordinator(DataUpdateCoordinator):
             await self.engine.refresh()
             status = self.engine.status()
         except RuntimeUnavailable as err:
+            if str(err) == "storage_error":
+                report_history_unavailable(self.hass, self.entry.entry_id)
             raise UpdateFailed(str(err)) from err
         self.database = await async_measure_database(self.hass)
         self.backup = backup_status(self.hass)
@@ -134,4 +164,8 @@ class StorageCoordinator(DataUpdateCoordinator):
         if self._cancel_backup:
             self._cancel_backup()
             self._cancel_backup = None
+        if self._cancel_listener:
+            self._cancel_listener()
+            self._cancel_listener = None
+        await self.notifier.async_stop()
         await self.engine.stop()

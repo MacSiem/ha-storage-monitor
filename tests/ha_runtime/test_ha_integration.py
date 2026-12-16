@@ -600,3 +600,96 @@ async def test_database_size_keeps_the_last_known_value_until_the_recorder_is_re
         await hass.async_block_till_done()
         assert hass.states.get(entity_id).state == "unknown"
         assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+def _recorded_notifications():
+    """Patch the HA notification calls Storage Monitor makes and record them."""
+    created, dismissed = [], []
+    from homeassistant.components import persistent_notification as pn
+    real_create, real_dismiss = pn.async_create, pn.async_dismiss
+
+    def create(hass, message, title=None, notification_id=None):
+        created.append((notification_id, title, message))
+        real_create(hass, message, title=title, notification_id=notification_id)
+
+    def dismiss(hass, notification_id):
+        dismissed.append(notification_id)
+        real_dismiss(hass, notification_id)
+
+    return created, dismissed, patch.multiple(pn, async_create=create, async_dismiss=dismiss)
+
+
+async def test_a_critically_full_disk_gets_one_notification_also_after_a_reload(hass, disk):
+    """5.4.6: out of the box, once per ongoing problem, with the measured value."""
+    disk.used_bytes = 91 * 10**9
+    assert await async_setup_component(hass, "lovelace", {})
+    created, _dismissed, patcher = _recorded_notifications()
+    with patcher:
+        entry = await _create_entry(hass, mountpoints=["/config"])
+        await hass.async_block_till_done()
+        disk_ids = [item for item in created if item[0] == "ha_storage_monitor_disk_critical"]
+        assert len(disk_ids) == 1, created
+        assert "/config" in disk_ids[0][1] and "%" in disk_ids[0][2]
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        assert len([item for item in created if item[0] == "ha_storage_monitor_disk_critical"]) == 1
+        assert hass.states.get("binary_sensor.storage_monitor_problem").attributes["reasons"] == ["disk_critical"]
+        assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_options_hold_the_notification_settings_and_send_a_test(hass, disk):
+    assert await async_setup_component(hass, "lovelace", {})
+    calls = []
+
+    async def phone(call):
+        calls.append(dict(call.data))
+
+    hass.services.async_register("notify", "mobile_app_qa", phone)
+    entry = await _create_entry(hass, mountpoints=["/config"])
+    created, _dismissed, patcher = _recorded_notifications()
+    with patcher:
+        result = await hass.config_entries.options.async_init(entry.entry_id)
+        assert result["type"] == "form"
+        fields = {str(key) for key in result["data_schema"].schema}
+        assert {"notify_disk_critical", "notify_backup_failed", "notify_full_soon", "full_soon_days",
+                "notify_services", "send_test_notification"} <= fields
+        result = await hass.config_entries.options.async_configure(result["flow_id"], {
+            "mountpoints": ["/config"], "show_panel": True, "native_forecast": False,
+            "notify_disk_critical": True, "notify_backup_failed": False, "notify_full_soon": True,
+            "full_soon_days": 90, "notify_services": ["mobile_app_qa"], "send_test_notification": True})
+        assert result["type"] == "create_entry", result
+        await hass.async_block_till_done()
+    assert entry.options["notify_backup_failed"] is False and entry.options["full_soon_days"] == 90
+    assert entry.options["notify_services"] == ["mobile_app_qa"]
+    assert "send_test_notification" not in entry.options
+    assert [item[0] for item in created] == ["ha_storage_monitor_notification_test"]
+    assert calls and calls[0]["title"] == "Storage Monitor: test notification"
+    assert [b["mountpoint"] for b in entry.options["bindings"]] == ["/config"]
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_test_notification_action_is_administrator_only(hass, disk, hass_admin_user, hass_read_only_user):
+    from homeassistant.core import Context
+    from homeassistant.exceptions import Unauthorized
+    assert await async_setup_component(hass, "lovelace", {})
+    entry = await _create_entry(hass, mountpoints=["/config"])
+    response = await hass.services.async_call(DOMAIN, "send_test_notification", {}, blocking=True,
+                                              return_response=True, context=Context(user_id=hass_admin_user.id))
+    assert response == {"delivered": ["persistent_notification"], "skipped": []}
+    with pytest.raises(Unauthorized):
+        await hass.services.async_call(DOMAIN, "send_test_notification", {}, blocking=True,
+                                       context=Context(user_id=hass_read_only_user.id))
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_unreadable_history_gets_a_repair_with_cause_and_the_file_is_kept(hass, disk):
+    assert await async_setup_component(hass, "lovelace", {})
+    entry = await _create_entry(hass, mountpoints=["/config"])
+    path = Path(hass.config.path(".storage", f"{DOMAIN}.{entry.entry_id}"))
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    path.write_text("{not json", encoding="utf-8")
+    assert not await hass.config_entries.async_setup(entry.entry_id)
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, "stored_history_unavailable")
+    assert issue is not None and issue.translation_placeholders == {"file": f".storage/{DOMAIN}.{entry.entry_id}"}
+    assert path.read_text(encoding="utf-8") == "{not json"

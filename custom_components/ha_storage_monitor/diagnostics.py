@@ -36,5 +36,9 @@ async def async_get_config_entry_diagnostics(hass, entry):
         "backup": {"available": backup.get("available") is True,
                    "has_completed": backup.get("last_completed") is not None,
                    "last_attempt_failed": backup.get("last_attempt_failed") is True},
+        "notifications": {"events": coordinator.notifier.config["events"],
+                          "full_soon_days": coordinator.notifier.config["full_soon_days"],
+                          "notify_services": len(coordinator.notifier.config["notify_services"]),
+                          "active": sorted(coordinator.notifier.active)},
         "last_update_success": coordinator.last_update_success,
     }

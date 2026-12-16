@@ -92,8 +92,13 @@ class StorageForecastSensor(_SourceSensor):
         if item is None:
             return {"quality": "unknown", "reason": "source_unavailable"}
         result = item["forecast"]
-        return {key: result[key] for key in
-                ("quality", "reason", "sample_count", "method", "measured_at")}
+        attributes = {key: result[key] for key in
+                      ("quality", "reason", "sample_count", "method", "measured_at")}
+        # 5.4.6: while samples are still collected the card says since when and
+        # when the first estimate can come (24 hours after this time).
+        window = result.get("window") or {}
+        attributes["collecting_since"] = window.get("start") if result.get("full_in_days") is None else None
+        return attributes
 
 
 class StorageDatabaseSensor(StorageEntity, RestoreSensor):

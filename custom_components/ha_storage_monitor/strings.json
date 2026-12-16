@@ -23,11 +23,25 @@
     "step": {
       "init": {
         "title": "Storage Monitor",
-        "description": "Select filesystems visible to the Home Assistant process. This does not measure a remote NAS or the entire Supervisor host. Forecasting needs at least a day of regular samples; earlier history is not backfilled. The optional forecast sensor uses normal HA entity permissions and may be visible to household members.",
+        "description": "Select filesystems visible to the Home Assistant process. This does not measure a remote NAS or the entire Supervisor host. Forecasting needs at least a day of regular samples; earlier history is not backfilled. The optional forecast sensor uses normal HA entity permissions and may be visible to household members. Notifications: Storage Monitor creates a Home Assistant notification when a disk is almost full or an automatic backup has failed, and removes it when the problem is gone. Choose phones below to get the same message there.",
         "data": {
           "mountpoints": "Filesystems",
           "show_panel": "Show administrator panel",
-          "native_forecast": "Expose forecast sensor in HA"
+          "native_forecast": "Expose forecast sensor in HA",
+          "notify_disk_critical": "Notify when a disk is almost full",
+          "notify_backup_failed": "Notify when an automatic backup fails",
+          "notify_full_soon": "Notify when a disk is expected to fill up soon",
+          "full_soon_days": "\"Fills up soon\" means within (days)",
+          "notify_services": "Also send to these notify services (phones)",
+          "send_test_notification": "Send a test notification after saving"
+        },
+        "data_description": {
+          "notify_disk_critical": "At 90% used or when the disk is expected to be full within 30 days. On by default.",
+          "notify_backup_failed": "When an automatic backup has finished without success. A backup that is still running does not count. On by default.",
+          "notify_full_soon": "An earlier warning based on the measured growth. Off by default.",
+          "full_soon_days": "From 31 to 365 days. Used only for the warning above.",
+          "notify_services": "Services that no longer exist are skipped with a warning in the log.",
+          "send_test_notification": "Sends one test message to Home Assistant notifications and to the services chosen above."
         }
       }
     },
@@ -65,7 +79,12 @@
         }
       },
       "full_in_days": {
-        "name": "{filesystem} days until full"
+        "name": "{filesystem} days until full",
+        "state_attributes": {
+          "collecting_since": {
+            "name": "Collecting since"
+          }
+        }
       },
       "database_size": {
         "name": "Database size",
@@ -98,6 +117,10 @@
     "refresh": {
       "name": "Refresh storage",
       "description": "Administrator only. Reads the database size and backup status now and samples each filesystem that was not sampled in the last 30 minutes."
+    },
+    "send_test_notification": {
+      "name": "Send a test notification",
+      "description": "Administrator only. Sends one test message to Home Assistant notifications and to the notify services chosen in the Storage Monitor options."
     }
   },
   "exceptions": {
@@ -106,6 +129,20 @@
     },
     "refresh_failed": {
       "message": "Storage history is unavailable; the refresh did not run."
+    }
+  },
+  "issues": {
+    "stored_history_unavailable": {
+      "title": "Storage Monitor cannot use its saved history",
+      "description": "Storage Monitor could not read or save its measured history in `{file}`. The file is left unchanged, so nothing is lost, but measurements and forecasts are stopped.\n\nWhat to do: restore this file from a Home Assistant backup made before the problem, or move it out of the `.storage` folder to start a new history. Then restart Home Assistant or reload Storage Monitor. This message disappears when the history can be used again."
+    },
+    "database_engine_unsupported": {
+      "title": "Database size cannot be measured",
+      "description": "Storage Monitor measures the Recorder database size for SQLite, MariaDB/MySQL and PostgreSQL. This Recorder uses `{engine}`, so the Database size sensor stays unknown.\n\nWhat to do: nothing breaks. If you do not need the size, disable the Database size entity. To measure it, use one of the supported databases for the Recorder."
+    },
+    "database_query_failed": {
+      "title": "Database size cannot be read",
+      "description": "Storage Monitor asked the Recorder database (`{engine}`) for its size several times in a row and got no answer, so the Database size sensor is unknown.\n\nWhat to do: open Settings → System → Logs and look for Recorder or database errors. Check that the database is running and has free space. This message disappears after the next successful measurement."
     }
   }
 }

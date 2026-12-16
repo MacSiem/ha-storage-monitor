@@ -5,11 +5,40 @@ import voluptuous as vol
 
 from homeassistant.config_entries import ConfigFlow, OptionsFlow
 from homeassistant.core import callback
-from homeassistant.helpers.selector import SelectSelector, SelectSelectorConfig
+from homeassistant.helpers.selector import (
+    NumberSelector, NumberSelectorConfig, NumberSelectorMode, SelectSelector, SelectSelectorConfig)
 
 from .bindings import confirm_bindings
 from .const import CONF_BINDINGS, CONF_NATIVE_FORECAST, CONF_SHOW_PANEL, DOMAIN, NAME
 from .filesystem import SourceUnavailable, enumerate_sources
+from .notifications import (
+    CONF_EVENT, CONF_FULL_SOON_DAYS, CONF_NOTIFY_SERVICES, EVENTS, MAX_FULL_SOON_DAYS, MIN_FULL_SOON_DAYS,
+    async_send_test, notification_config)
+
+CONF_SEND_TEST = "send_test_notification"
+# notify.send_message needs a notify entity; persistent_notification is sent anyway.
+_NOT_A_PHONE = {"send_message", "persistent_notification"}
+
+
+def notify_services(hass, saved=()):
+    """notify.<name> services an administrator can choose, plus saved ones that are gone now."""
+    try:
+        available = set(hass.services.async_services().get("notify", {}))
+    except Exception:  # noqa: BLE001 - notify not loaded
+        available = set()
+    return sorted((available - _NOT_A_PHONE) | set(saved))
+
+
+def notification_options(user_input, previous):
+    """Notification settings from the options form; services not offered keep their saved value."""
+    config = notification_config(previous)
+    result = {CONF_EVENT[event]: bool(user_input.get(CONF_EVENT[event], config["events"][event])) for event in EVENTS}
+    days = user_input.get(CONF_FULL_SOON_DAYS, config["full_soon_days"])
+    result[CONF_FULL_SOON_DAYS] = int(days) if isinstance(days, (int, float)) and not isinstance(days, bool) else config["full_soon_days"]
+    services = user_input.get(CONF_NOTIFY_SERVICES, config["notify_services"])
+    result[CONF_NOTIFY_SERVICES] = services if isinstance(services, list) else []
+    clean = notification_config(result)
+    return {**result, CONF_FULL_SOON_DAYS: clean["full_soon_days"], CONF_NOTIFY_SERVICES: clean["notify_services"]}
 
 
 def _default_mountpoints(available, config_dir):
@@ -39,23 +68,40 @@ async def _form(handler, step_id, user_input, previous, options):
         except ValueError:
             errors["base"] = "source_changed"
         else:
-            return handler.async_create_entry(
-                title=NAME if step_id == "user" else "",
-                data={CONF_BINDINGS: bindings,
-                      CONF_NATIVE_FORECAST: user_input.get(CONF_NATIVE_FORECAST, False),
-                      CONF_SHOW_PANEL: user_input.get(CONF_SHOW_PANEL, True)})
+            data = {CONF_BINDINGS: bindings,
+                    CONF_NATIVE_FORECAST: user_input.get(CONF_NATIVE_FORECAST, False),
+                    CONF_SHOW_PANEL: user_input.get(CONF_SHOW_PANEL, True)}
+            if step_id == "init":
+                data.update(notification_options(user_input, options))
+                if user_input.get(CONF_SEND_TEST):
+                    await async_send_test(handler.hass, notification_config(data))
+            return handler.async_create_entry(title=NAME if step_id == "user" else "", data=data)
     available = [item["mountpoint"] for item in inventory]
     selected = [b["mountpoint"] for b in previous if b["mountpoint"] in available]
     if not selected and not previous:
         selected = _default_mountpoints(available, handler.hass.config.config_dir)
     elif not selected and len(available) == 1:
         selected = available
-    return handler.async_show_form(step_id=step_id, errors=errors, data_schema=vol.Schema({
+    schema = {
         vol.Required("mountpoints", default=selected): SelectSelector(SelectSelectorConfig(
             options=available, multiple=True, custom_value=False)),
         vol.Required(CONF_SHOW_PANEL, default=options.get(CONF_SHOW_PANEL, True)): bool,
         vol.Required(CONF_NATIVE_FORECAST, default=options.get(CONF_NATIVE_FORECAST, False)): bool,
-    }))
+    }
+    if step_id == "init":
+        # 5.4.6: notifications, administrator only (options need an administrator).
+        config = notification_config(options)
+        for event in EVENTS:
+            schema[vol.Required(CONF_EVENT[event], default=config["events"][event])] = bool
+        schema[vol.Required(CONF_FULL_SOON_DAYS, default=config["full_soon_days"])] = NumberSelector(
+            NumberSelectorConfig(min=MIN_FULL_SOON_DAYS, max=MAX_FULL_SOON_DAYS, step=1,
+                                 mode=NumberSelectorMode.BOX, unit_of_measurement="d"))
+        choices = notify_services(handler.hass, config["notify_services"])
+        if choices:
+            schema[vol.Optional(CONF_NOTIFY_SERVICES, default=config["notify_services"])] = SelectSelector(
+                SelectSelectorConfig(options=choices, multiple=True, custom_value=False))
+        schema[vol.Optional(CONF_SEND_TEST, default=False)] = bool
+    return handler.async_show_form(step_id=step_id, errors=errors, data_schema=vol.Schema(schema))
 
 
 class StorageConfigFlow(ConfigFlow, domain=DOMAIN):

@@ -11,9 +11,11 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.service import async_register_admin_service
 
 from . import frontend, websocket_api
-from .const import DOMAIN, SERVICE_REFRESH
+from .const import DOMAIN, SERVICE_REFRESH, SERVICE_TEST_NOTIFICATION
 from .coordinator import StorageCoordinator
 from .health import used_percent
+from .issues import ISSUE_DATABASE, ISSUE_HISTORY, report_history_unavailable
+from .notifications import EVENTS, async_send_test, notification_id
 from .persistence import PersistenceError
 from .runtime import RuntimeUnavailable
 
@@ -38,7 +40,23 @@ async def async_setup(hass, config):
 
     async_register_admin_service(hass, DOMAIN, SERVICE_REFRESH, refresh,
                                  supports_response=SupportsResponse.OPTIONAL)
+
+    async def send_test(call):
+        return await _async_test_service(hass, call)
+
+    async_register_admin_service(hass, DOMAIN, SERVICE_TEST_NOTIFICATION, send_test,
+                                 supports_response=SupportsResponse.OPTIONAL)
     return True
+
+
+async def _async_test_service(hass, call):
+    """Administrator test: the HA notification and every chosen notify service."""
+    coordinators = [item for item in hass.data.get(DOMAIN, {}).values() if item.active]
+    if not coordinators:
+        raise ServiceValidationError("Storage Monitor is not loaded", translation_domain=DOMAIN,
+                                     translation_key="not_loaded")
+    result = await async_send_test(hass, coordinators[0].notifier.config)
+    return result if call.return_response else None
 
 
 async def _async_refresh_service(hass, call):
@@ -96,6 +114,8 @@ async def async_setup_entry(hass, entry):
         if receipt:
             await frontend.async_unregister(hass, receipt)
         if isinstance(err, (RuntimeUnavailable, PersistenceError)):
+            # Cause and what to do in Settings -> Repairs; the file stays untouched.
+            report_history_unavailable(hass, entry.entry_id)
             raise ConfigEntryError("Stored history is unavailable; preserve it and restore a verified backup") from err
         raise
     coordinator.frontend_receipt = receipt
@@ -125,6 +145,18 @@ async def async_remove_entry(hass, entry):
     # Keep the measured Store as a recovery source. Removing/re-adding an entry
     # must never silently erase history, including a corrupt original file.
     _delete_retired_issues(hass)
+    # Notifications and Repairs belong to this entry; a new entry starts afresh.
+    from homeassistant.components import persistent_notification  # noqa: PLC0415
+    from homeassistant.helpers.storage import Store  # noqa: PLC0415
+
+    for event in EVENTS:
+        persistent_notification.async_dismiss(hass, notification_id(event))
+    for issue_id in (ISSUE_HISTORY, ISSUE_DATABASE):
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+    try:
+        await Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.notifications").async_remove()
+    except Exception:  # noqa: BLE001 - removal must not fail on a small memory file
+        _LOGGER.debug("Notification memory could not be removed", exc_info=True)
     await _async_hand_back_card(hass)
     return None
 

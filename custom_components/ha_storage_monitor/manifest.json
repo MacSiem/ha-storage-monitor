@@ -4,12 +4,12 @@
   "after_dependencies": ["backup", "recorder", "systemmonitor"],
   "codeowners": ["@MacSiem"],
   "config_flow": true,
-  "dependencies": ["frontend", "http", "lovelace", "panel_custom", "websocket_api"],
+  "dependencies": ["frontend", "http", "lovelace", "panel_custom", "persistent_notification", "websocket_api"],
   "documentation": "https://github.com/MacSiem/ha-storage-monitor",
   "integration_type": "service",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/MacSiem/ha-storage-monitor/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "5.4.5"
+  "version": "5.4.6"
 }

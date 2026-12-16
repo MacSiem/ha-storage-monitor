@@ -23,11 +23,25 @@
     "step": {
       "init": {
         "title": "Storage Monitor",
-        "description": "Wybierz systemy plików widoczne dla procesu Home Assistant. To nie jest pomiar zdalnego NAS ani całego hosta Supervisor. Prognoza wymaga co najmniej doby regularnych pomiarów; nie uzupełniamy wcześniejszej historii. Opcjonalny sensor prognozy podlega zwykłym uprawnieniom encji HA i może być widoczny dla domowników.",
+        "description": "Wybierz systemy plików widoczne dla procesu Home Assistant. To nie jest pomiar zdalnego NAS ani całego hosta Supervisor. Prognoza wymaga co najmniej doby regularnych pomiarów; nie uzupełniamy wcześniejszej historii. Opcjonalny sensor prognozy podlega zwykłym uprawnieniom encji HA i może być widoczny dla domowników. Powiadomienia: Storage Monitor tworzy powiadomienie Home Assistant, gdy dysk jest prawie pełny albo automatyczna kopia zapasowa się nie udała, i usuwa je, gdy problem minie. Wybierz poniżej telefony, aby dostać tam tę samą wiadomość.",
         "data": {
           "mountpoints": "Systemy plików",
           "show_panel": "Pokaż panel administratora",
-          "native_forecast": "Udostępnij sensor prognozy w HA"
+          "native_forecast": "Udostępnij sensor prognozy w HA",
+          "notify_disk_critical": "Powiadom, gdy dysk jest prawie pełny",
+          "notify_backup_failed": "Powiadom, gdy automatyczna kopia zapasowa się nie uda",
+          "notify_full_soon": "Powiadom, gdy dysk wkrótce się zapełni",
+          "full_soon_days": "„Wkrótce się zapełni” oznacza w ciągu (dni)",
+          "notify_services": "Wysyłaj też do tych usług notify (telefony)",
+          "send_test_notification": "Wyślij powiadomienie testowe po zapisaniu"
+        },
+        "data_description": {
+          "notify_disk_critical": "Przy zajętości 90% albo gdy dysk ma się zapełnić w ciągu 30 dni. Domyślnie włączone.",
+          "notify_backup_failed": "Gdy automatyczna kopia zapasowa zakończyła się bez powodzenia. Kopia, która jeszcze trwa, się nie liczy. Domyślnie włączone.",
+          "notify_full_soon": "Wcześniejsze ostrzeżenie na podstawie zmierzonego przyrostu. Domyślnie wyłączone.",
+          "full_soon_days": "Od 31 do 365 dni. Używane tylko dla ostrzeżenia powyżej.",
+          "notify_services": "Usługi, których już nie ma, są pomijane z ostrzeżeniem w logu.",
+          "send_test_notification": "Wysyła jedną wiadomość testową do powiadomień Home Assistant i do usług wybranych powyżej."
         }
       }
     },
@@ -65,7 +79,12 @@
         }
       },
       "full_in_days": {
-        "name": "{filesystem} dni do zapełnienia"
+        "name": "{filesystem} dni do zapełnienia",
+        "state_attributes": {
+          "collecting_since": {
+            "name": "Zbieranie od"
+          }
+        }
       },
       "database_size": {
         "name": "Rozmiar bazy danych",
@@ -98,6 +117,10 @@
     "refresh": {
       "name": "Odśwież dane dysku",
       "description": "Tylko administrator. Odczytuje teraz rozmiar bazy danych i stan kopii zapasowych oraz próbkuje każdy system plików, którego nie próbkowano w ostatnich 30 minutach."
+    },
+    "send_test_notification": {
+      "name": "Wyślij powiadomienie testowe",
+      "description": "Tylko administrator. Wysyła jedną wiadomość testową do powiadomień Home Assistant i do usług notify wybranych w opcjach Storage Monitor."
     }
   },
   "exceptions": {
@@ -106,6 +129,20 @@
     },
     "refresh_failed": {
       "message": "Historia dysku jest niedostępna; odświeżenie nie zostało wykonane."
+    }
+  },
+  "issues": {
+    "stored_history_unavailable": {
+      "title": "Storage Monitor nie może użyć zapisanej historii",
+      "description": "Storage Monitor nie mógł odczytać ani zapisać zmierzonej historii w pliku `{file}`. Plik zostaje bez zmian, więc nic nie ginie, ale pomiary i prognozy są wstrzymane.\n\nCo zrobić: przywróć ten plik z kopii zapasowej Home Assistant sprzed problemu albo przenieś go poza folder `.storage`, aby zacząć nową historię. Potem uruchom ponownie Home Assistant albo przeładuj Storage Monitor. Ten komunikat zniknie, gdy historii znów da się używać."
+    },
+    "database_engine_unsupported": {
+      "title": "Nie da się zmierzyć rozmiaru bazy danych",
+      "description": "Storage Monitor mierzy rozmiar bazy Recordera dla SQLite, MariaDB/MySQL i PostgreSQL. Ten Recorder używa `{engine}`, więc sensor Rozmiar bazy danych pozostaje nieznany.\n\nCo zrobić: nic się nie psuje. Jeśli rozmiar nie jest potrzebny, wyłącz encję Rozmiar bazy danych. Aby go mierzyć, użyj dla Recordera jednej z obsługiwanych baz."
+    },
+    "database_query_failed": {
+      "title": "Nie da się odczytać rozmiaru bazy danych",
+      "description": "Storage Monitor kilka razy z rzędu pytał bazę Recordera (`{engine}`) o rozmiar i nie dostał odpowiedzi, więc sensor Rozmiar bazy danych jest nieznany.\n\nCo zrobić: otwórz Ustawienia → System → Logi i poszukaj błędów Recordera lub bazy danych. Sprawdź, czy baza działa i ma wolne miejsce. Ten komunikat zniknie po następnym udanym pomiarze."
     }
   }
 }
