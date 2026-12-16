@@ -161,3 +161,28 @@ test('the Polish card shows no N/A or unknown in its tabs', () => {
     assert.match(text(dom, el._renderOverview(empty)), /Łącznie\s*Nie odczytano/);
   } finally { dom.window.close(); }
 });
+
+// Round 4: Polish word order and no capital letter after a dash mid-sentence.
+test('the Polish Files tab reads naturally', () => {
+  const { dom, el } = card('pl', ['hassio']);
+  try {
+    const files = text(dom, el._renderFiles({ ...supervisor, usedPercent: 29, ...unread }));
+    assert.match(files, /Dane ograniczone do dostępnego API — to lista ścieżek, nie pomiar katalogów\./);
+    assert.match(files, /Nie odczytano wykrytych integracji/);
+    assert.doesNotMatch(files, /integracji wykrytych|— [A-ZĄĆĘŁŃÓŚŹŻ]/);
+    const counted = text(dom, el._renderFiles({ ...supervisorData, usedPercent: 29 }));
+    assert.match(counted, /2 wykrytych integracji/);
+  } finally { dom.window.close(); }
+});
+
+test('no Polish text puts a capital letter after a dash mid-sentence', () => {
+  const offenders = [];
+  const lines = SOURCE.split('\n');
+  lines.forEach((line, n) => {
+    for (const m of line.matchAll(/'((?:[^'\\\n]|\\.)*)'/g))
+      if (/[ąćęłńóśźż]/.test(m[1]) && /\S\s*(—|&mdash;)\s*[A-ZĄĆĘŁŃÓŚŹŻ][a-ząćęłńóśźż]/.test(m[1])) offenders.push(`${n + 1}: ${m[1].slice(0, 80)}`);
+    // A dash at the end of a template line continues the sentence on the next one.
+    if (/(—|&mdash;)\s*$/.test(line) && /'[A-ZĄĆĘŁŃÓŚŹŻ][^']*[ąćęłńóśźż]/.test(lines[n + 1] || '')) offenders.push(`${n + 2}: ${lines[n + 1].trim().slice(0, 80)}`);
+  });
+  assert.deepEqual(offenders, []);
+});

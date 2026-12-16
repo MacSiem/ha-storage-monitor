@@ -3007,7 +3007,7 @@ class HAStorageMonitor extends HTMLElement {
         dataLimited: 'Dane ograniczone do dost\u0119pnego API',
         estBreakdown: 'Szacowany rozk\u0142ad. Rzeczywiste rozmiary mog\u0105 si\u0119 r\u00F3\u017Cni\u0107 od warto\u015Bci supervisor API.',
         disk: 'Dysk:',
-        integrationsDetected: 'integracji wykrytych',
+        integrationsDetected: 'wykrytych integracji',
         addonsText: 'dodatk\u00F3w',
         description: 'Opis',
       },
@@ -5833,7 +5833,7 @@ ${STORAGE_PRESENTATION_CSS}
       </div>
       <div style="padding:8px 12px;background:rgba(59,130,246,0.06);border-radius:8px;margin-bottom:12px;font-size:12px;color:var(--bento-text-secondary,#64748b);">
         \u{1F4CA} ${this._t.dataLimited} &mdash;
-        ${L ? 'To lista ścieżek, nie pomiar katalogów. Rozmiary nie są mierzone; kopie mogą znajdować się także poza lokalnym dyskiem.' : 'This is a path inventory, not a directory measurement. Sizes are N/A; backups may also be stored off the local disk.'}
+        ${L ? 'to lista ścieżek, nie pomiar katalogów. Rozmiary nie są mierzone; kopie mogą znajdować się także poza lokalnym dyskiem.' : 'This is a path inventory, not a directory measurement. Sizes are N/A; backups may also be stored off the local disk.'}
         ${this._t.disk} <strong>${d.diskUsed == null ? this._na('short') : d.diskUsed.toFixed(1)} / ${d.diskTotal == null ? this._na('short') : d.diskTotal.toFixed(1)} ${_esc(d.unit || 'GB')} (${d.usedPercent == null ? this._na() : d.usedPercent + '%'})</strong>
         &bull; ${d.integrationsAvailable === false ? this._na() : (d.integrations || []).length} ${this._t.integrationsDetected}
         &bull; ${d.addonsAvailable === false ? this._na() : (d.addons || []).length} ${this._t.addonsText}
