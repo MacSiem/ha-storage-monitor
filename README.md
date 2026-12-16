@@ -100,7 +100,7 @@ copy the folder `custom_components/ha_storage_monitor` to
 - **YAML-managed resources** are never edited. The integration adds the card as
   a frontend module only when your resources do not list a copy that can load.
   To list the integration's copy yourself, use
-  `/ha-storage-monitor-assets/ha-storage-monitor.js?v=5.4.5` with `type: module`.
+  `/ha-storage-monitor-assets/ha-storage-monitor.js?v=5.4.6` with `type: module`.
 - Removing the integration hands the card back to the Dashboard entry, if it is
   still installed.
 
@@ -140,7 +140,7 @@ skopiuj folder `custom_components/ha_storage_monitor` do
 - **Zasoby zarządzane w YAML** nie są edytowane. Integracja dodaje kartę jako
   moduł frontendu tylko wtedy, gdy zasoby nie wskazują działającej kopii.
   Kopię integracji możesz wpisać sam:
-  `/ha-storage-monitor-assets/ha-storage-monitor.js?v=5.4.5` z `type: module`.
+  `/ha-storage-monitor-assets/ha-storage-monitor.js?v=5.4.6` z `type: module`.
 - Usunięcie integracji oddaje kartę wpisowi Dashboard, jeśli jest zainstalowany.
 
 HACS zostawia zainstalowany wpis w jego kategorii. Tylko jeśli świadomie chcesz
@@ -251,6 +251,63 @@ After restart, **Storage Monitor** appears in the HA sidebar. The `js_url` is th
 same HACS path as the dashboard resource above; if you copied the file manually
 to `/config/www/`, use `/local/ha-storage-monitor.js` instead.
 
+## Notifications
+
+With the Integration you do not need an automation to hear about real problems.
+Out of the box Storage Monitor creates one Home Assistant notification (the bell
+in the sidebar) when:
+
+- a disk is **almost full**: at least 90 % used, or expected to be full within
+  30 days. The notification names the filesystem, the used share, the free
+  space and, when known, the days until full;
+- an **automatic backup failed**: it names when it started and the last
+  successful automatic backup. A backup that is still running does not count.
+
+Each problem gets one notification with a fixed ID, so it is never duplicated,
+and it disappears by itself when the problem is gone. A restart does not announce
+the same ongoing problem again. The text follows the Home Assistant language
+(English or Polish) and says what to do.
+
+In **Settings → Devices & services → Storage Monitor → Configure** an
+administrator can:
+
+- switch each notification on or off (both are on by default);
+- switch on an earlier warning, *the disk will fill up within N days* (off by
+  default, N = 60, from 31 to 365);
+- choose notify services such as `notify.mobile_app_…` to get the same message
+  on phones. A service that no longer exists is skipped with a warning in the
+  log; an error from one phone does not stop the others;
+- tick *Send a test notification after saving*.
+
+The action `ha_storage_monitor.send_test_notification` (administrators only)
+sends the same test from a script.
+
+Settings → Repairs is used only when you have to act and the problem does not
+go away by itself: the saved history cannot be read or saved (the file is kept
+unchanged; restore it from a backup or move it aside), or the Recorder database
+size cannot be measured (an unsupported database, or the size query fails
+again and again). Each Repair says the cause and what to do.
+
+When a value is unknown, the card says why instead of showing a dash: for
+example that the forecast is still collecting data (since when and when the
+first estimate can come), that the Recorder is not running, or that no
+automatic backup has been made yet.
+
+### Powiadomienia
+
+Z integracją nie potrzebujesz automatyzacji. Od razu po instalacji Storage
+Monitor tworzy jedno powiadomienie Home Assistant, gdy dysk jest **prawie
+pełny** (zajęte co najmniej 90 % albo zapełni się w ciągu 30 dni) lub gdy
+**automatyczna kopia zapasowa się nie udała** (kopia, która jeszcze trwa, się
+nie liczy). Powiadomienie podaje zmierzone wartości i co zrobić, nie powtarza
+się po restarcie i znika samo, gdy problem minie. W **Ustawienia → Urządzenia
+oraz usługi → Storage Monitor → Konfiguruj** administrator włącza lub wyłącza
+każde powiadomienie, może włączyć wcześniejsze ostrzeżenie *dysk zapełni się
+w ciągu N dni* (domyślnie wyłączone), wybrać usługi notify (telefony) i wysłać
+powiadomienie testowe. Naprawy pojawiają się tylko wtedy, gdy trzeba działać:
+zapisanej historii nie da się odczytać lub zapisać albo nie da się zmierzyć
+rozmiaru bazy Recordera. Gdy wartość jest nieznana, karta mówi dlaczego.
+
 ## Automations
 
 The card itself creates no entities. The optional Integration adds these
@@ -264,7 +321,7 @@ language; `config` is the slug of the measured filesystem):
 | `sensor.storage_monitor_database_size` | Recorder database size, the same estimate as Settings → System → Repairs → System information (diagnostic). After a restart it keeps the last size until the Recorder has started. |
 | `sensor.storage_monitor_last_backup` | Time of the last successful automatic backup; attribute `last_attempt_failed`. |
 | `button.storage_monitor_refresh` | Measures now (diagnostic, administrators). |
-| `sensor.storage_monitor_config_full_in_days` | Optional *days until full* per filesystem (enable it in the Integration options). |
+| `sensor.storage_monitor_config_full_in_days` | Optional *days until full* per filesystem (enable it in the Integration options). Attributes `reason` and, while data is collected, `collecting_since`; the first estimate needs 24 hours of regular samples. |
 
 The action `ha_storage_monitor.refresh` (administrators only) measures now
 without changing the 30-minute sampling and can return the current values:

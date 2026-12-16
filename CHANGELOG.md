@@ -1,5 +1,24 @@
 # Changelog — Storage Monitor
 
+## 5.4.6 (Unreleased)
+
+**Added**
+
+- Notifications out of the box: with the Integration, Home Assistant shows one notification when a disk is almost full (at least 90 % used or full within 30 days) or an automatic backup has failed. It names the filesystem and the measured values, says what to do, follows the Home Assistant language (English or Polish) and disappears by itself when the problem is gone. A backup that is still running does not count, and a restart does not announce the same ongoing problem again.
+- In the Integration options (administrators): each notification on or off (both on by default), an earlier warning *the disk will fill up within N days* (off by default, N = 60), notify services such as phones to receive the same message (a missing service is skipped with a warning, an error on one phone does not stop the others) and *Send a test notification after saving*. The action `ha_storage_monitor.send_test_notification` sends the test from a script.
+- Repairs with the cause and what to do, only where you have to act: the saved history cannot be read or saved (the file is kept unchanged), or the Recorder database size cannot be measured (an unsupported database, or the size query failing repeatedly). They disappear when the problem is solved.
+- When a value is unknown the card says why and what to do, in English and Polish, instead of a dash or a missing row: the forecast is collecting data (since when and when the first estimate can come) or the disk is not filling up, the Recorder is off or still starting, the database cannot be measured, no automatic backup yet, and which problem the Problem state means.
+- The *days until full* sensor has a new attribute `collecting_since`.
+
+**Changed**
+
+- Household members read a short note that values are read automatically and which views are for administrators.
+- Tapping Refresh twice while a read is running sends one read instead of two.
+
+**Unchanged**
+
+- Entity IDs, unique IDs and the `reasons` codes of the Problem sensor (`disk_critical`, `backup_failed`) stay the same, so automations keep working. The measured history file is not changed; notification memory has its own small file.
+
 ## 5.4.5 (2026-12-07)
 
 **Changed**
