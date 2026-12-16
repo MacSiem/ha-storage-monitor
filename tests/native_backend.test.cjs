@@ -398,7 +398,7 @@ for (const ahead of [0.0067, 0.5, 60]) test(`native read with the HA clock ${ahe
       assert.equal(f.card._storageResult, 'partial');
       assert.equal(f.card._storageData.diskUsed, 94);
       assert.equal(f.card._smallState().pct, 94);
-      assert.equal(f.card._nativeReason(), 'Storage Monitor measurements · filesystems visible to the HA process. Category sizes are not measured.');
+      assert.ok(f.card._nativeReason().startsWith('Storage Monitor measurements · filesystems visible to the HA process. Category sizes are not measured. Measurement from less than a minute ago'));
       assert.doesNotMatch(f.card.shadowRoot.textContent, /The filesystem measurement is unavailable|measurement is too old/);
     } finally { f.close(); }
   }

@@ -15,7 +15,7 @@ test('configuration edit retains loaded data and selected tab',async()=>{
  const {dom,card}=fixture();try{await card._loadStorageData();card._doUpdateContent();card.setConfig({title:'Changed'});assert.match(card.shadowRoot.querySelector('#content').textContent,/100.0 GiB/);}finally{dom.window.close();}
 });
 test('unavailable inventories are never presented as empty',async()=>{
- const {dom,card}=fixture({'/addons':new Error('offline'),'/backups':new Error('offline')});try{await card._loadStorageData();assert.match(card._renderAddonsAndIntegrations(card._storageData),/Add-ons \(N\/A\)/);assert.match(card._renderBackups(card._storageData),/unavailable/i);assert.doesNotMatch(card._renderBackups(card._storageData),/No backups found/);}finally{dom.window.close();}
+ const {dom,card}=fixture({'/addons':new Error('offline'),'/backups':new Error('offline')});try{await card._loadStorageData();assert.match(card._renderAddonsAndIntegrations(card._storageData),/Add-ons \(N\/A\)/);assert.match(card._renderBackups(card._storageData),/The Supervisor did not return the backup list\. <button type="button" data-smon-retry>/);assert.doesNotMatch(card._renderBackups(card._storageData),/No backups found/);}finally{dom.window.close();}
 });
 test('backup measurements never claim to measure local directories',async()=>{
  const {dom,card}=fixture({'/backups':{backups:[{name:'Remote',slug:'qa',size_bytes:10485760,locations:['network']} ]}});try{await card._loadStorageData();const doc=new JSDOM(card._renderFiles(card._storageData));for(const path of ['/backup/','/addons/']){const row=[...doc.window.document.querySelectorAll('tr')].find(r=>r.textContent.includes(path));assert.match(row.cells[1].textContent,/N\/A/);}doc.window.close();}finally{dom.window.close();}

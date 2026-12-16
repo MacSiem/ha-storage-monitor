@@ -1,0 +1,101 @@
+// 5.4.6 (P-HOME QA): the add-on and backup notes say why the list is missing
+// and offer a retry only when one can help; the Integration status says how
+// old the shown sample is; the overview explains why Settings → System →
+// Storage shows other numbers for the same disk. The disk numbers below are
+// the P-HOME readback of 2026-12-16 (Supervisor /host/info, /host/disks/default/usage
+// and ha_storage_monitor/status of the same moment).
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const { JSDOM } = require('jsdom');
+
+const SOURCE = readFileSync(join(__dirname, '..', 'ha-storage-monitor.js'), 'utf8');
+const TOTAL = 491464019968, USED = 142423265280, FREE = 329029259264, RESERVED = 20011495424;
+
+function card(language, components = []) {
+  const dom = new JSDOM('', { runScripts: 'dangerously', pretendToBeVisual: true, url: 'http://localhost/' });
+  dom.window.console.info = () => {}; dom.window.console.warn = () => {}; dom.window.console.debug = () => {};
+  dom.window.eval(SOURCE);
+  const el = dom.window.document.createElement('ha-storage-monitor');
+  el.setConfig({ show_support: false });
+  el._hass = { language, user: { id: 'qa', is_admin: true }, config: { components, time_zone: 'UTC' }, locale: { language, time_format: '24' }, states: {} };
+  el._lang = language;
+  return { dom, el };
+}
+const native = { source: 'local_fs_samples', unit: 'GB', diskTotal: TOTAL / 1e9, diskUsed: USED / 1e9, diskFree: FREE / 1e9, diskReserved: RESERVED / 1e9 };
+const supervisor = { source: 'supervisor', unit: 'GiB', diskTotal: 457.7, diskUsed: 132.6, diskFree: 306.4 };
+
+for (const language of ['en', 'pl']) test(`list notes tell the real cause in ${language}`, () => {
+  const pl = language === 'pl';
+  for (const [components, kind, expected] of [
+    [['hassio'], 'addons', pl ? /Ta karta odczytuje tylko dysk z .+; nie wylicza dodatków\. Są w: Ustawienia → Aplikacje \(w starszych wersjach: Dodatki\)\./ : /This card reads only the disk from .+; it does not list add-ons\. They are in Settings → Apps \(Add-ons in older Home Assistant\)\./],
+    [[], 'addons', pl ? /Ta instalacja nie ma Supervisora/ : /This installation has no Supervisor/],
+    [['hassio'], 'backups', pl ? /; nie wylicza kopii zapasowych\. Kopie zapasowe są w: Ustawienia → System → Kopie zapasowe\./ : /; it does not list backups\. Your backups are in Settings → System → Backups\./],
+    [[], 'backups', pl ? /tylko z Supervisora .* Ustawienia → System → Kopie zapasowe\./ : /only from the Supervisor .* Settings → System → Backups\./],
+  ]) {
+    const { dom, el } = card(language, components);
+    try {
+      for (const source of ['local_fs_samples', 'ha_entities']) {
+        const html = el._inventoryNote(kind, { source });
+        assert.match(dom.window.document.createRange().createContextualFragment(html).textContent, expected, `${source} ${kind} ${components}`);
+        assert.doesNotMatch(html, /Refresh|Odśwież|data-smon-retry/, 'Refresh cannot load these lists');
+      }
+    } finally { dom.window.close(); }
+  }
+  const { dom, el } = card(language, ['hassio']);
+  try {
+    for (const kind of ['addons', 'backups']) assert.match(el._inventoryNote(kind, { source: 'supervisor' }), /data-smon-retry/, 'a failed Supervisor read can be retried');
+  } finally { dom.window.close(); }
+});
+
+test('the retry button reads again', async () => {
+  const dom = new JSDOM('', { runScripts: 'dangerously', pretendToBeVisual: true, url: 'http://localhost/' });
+  try {
+    dom.window.console.warn = () => {}; dom.window.console.info = () => {};
+    dom.window.eval(SOURCE);
+    const el = dom.window.document.createElement('ha-storage-monitor');
+    el.setConfig({ show_support: false, default_tab: 'backups' });
+    dom.window.document.body.append(el);
+    el.hass = { language: 'en', user: { id: 'qa', is_admin: true }, config: { components: ['hassio'] }, connection: { connected: true }, states: {}, callWS: async () => { throw new Error('offline'); } };
+    let reads = 0; el._refreshStorageData = () => { reads++; };
+    el._storageData = { ...supervisor, addons: [], backups: [], backupsAvailable: false, addonsAvailable: false, categories: [] };
+    el._activeTab = 'backups'; el._loading = false; el._doUpdateContent();
+    const button = el.shadowRoot.querySelector('[data-smon-retry]');
+    assert.ok(button);
+    button.click();
+    assert.equal(reads, 1);
+  } finally { dom.window.close(); }
+});
+
+for (const language of ['en', 'pl']) test(`the Integration status says how old the sample is in ${language}`, () => {
+  const { dom, el } = card(language);
+  try {
+    const now = Date.now(), measured = (now - 12 * 60000 - 5000) / 1000;
+    const text = el._nativeSampleAge(measured);
+    assert.match(text, language === 'pl' ? /Pomiar sprzed 12 min \(\d\d:\d\d\)\. Odśwież odczytuje ostatni pomiar; nowy powstaje co 30 minut, następny około \d\d:\d\d\./
+      : /Measurement from 12 min ago \(.+\)\. Refresh reads the latest measurement; a new one is taken every 30 minutes, next around .+\./);
+    const late = el._nativeSampleAge((now - 40 * 60000) / 1000);
+    assert.match(late, language === 'pl' ? /następny przy najbliższym sprawdzeniu co 30 minut\./ : /the next one at the next 30-minute check\./);
+    assert.equal(el._nativeSampleAge(null), '');
+  } finally { dom.window.close(); }
+});
+
+for (const language of ['en', 'pl']) test(`the overview explains the numbers of Settings → System → Storage in ${language}`, () => {
+  const { dom, el } = card(language);
+  try {
+    const text = html => dom.window.document.createRange().createContextualFragment(html).textContent;
+    // HA: used = total - free = 162.4 GB of 491.5 GB, 33 %; free 306.4 GiB shown as "GB".
+    // This card: used 142.4 GB, 29 %; free 329.0 GB; reserved 20.0 GB.
+    const n = text(el._haStorageComparison(native));
+    assert.match(n, language === 'pl'
+      ? /^Ustawienia → System → Pamięć masowa w Home Assistant liczy 20,0 GB zarezerwowane dla systemu jako zajęte, więc pokazuje 33% zajętości\. Podaje też rozmiary w jednostkach binarnych: 329,0 GB wolne tutaj to tam 306,4 GB\.$/
+      : /^Settings → System → Storage in Home Assistant counts the 20\.0 GB reserved for the system as used, so it shows 33% used\. It also gives sizes in binary units: 329\.0 GB free here is 306\.4 GB there\.$/);
+    const s = text(el._haStorageComparison(supervisor));
+    assert.match(s, language === 'pl' ? /liczy 18,7 GiB zarezerwowane .* 33% zajętości\.$/ : /counts the 18\.7 GiB reserved .* 33% used\.$/);
+    assert.doesNotMatch(s, /binary|binarnych/, 'the Supervisor read already uses GiB');
+    assert.equal(el._haStorageComparison({ ...native, diskReserved: 0 }), '');
+    assert.equal(el._haStorageComparison({ source: 'ha_entities', unit: 'GB', diskTotal: 100, diskUsed: 50, diskFree: 40 }), '');
+    assert.match(el._renderOverview({ ...native, hostname: '/config', usedPercent: 29, categories: [], osVersion: 'N/A' }), /data-smon-ha-compare/);
+  } finally { dom.window.close(); }
+});

@@ -35,6 +35,22 @@ has the Supervisor.** The card needs no configuration:
    `/backup` and `/addons`. Backup inventory can include remote locations.
    Integrations are counted via `config_entries/get`, without assigning
    imaginary byte sizes. Partial add-on and backup totals are labelled.
+4. **Comparable with Settings → System → Storage.** Home Assistant's storage
+   page reads the same disk but counts the space the filesystem reserves for
+   the system as used (used = total − free) and gives sizes in binary units
+   (GiB) labelled GB. The card counts only space in use, and with the
+   Integration shows decimal GB. The overview names the reserved space and
+   the numbers the storage page shows, for example *counts the 20.0 GB
+   reserved for the system as used, so it shows 33% used … 329.0 GB free
+   here is 306.4 GB there*.
+
+With the Integration, the card reads the latest sample: each filesystem is
+sampled every 30 minutes, and Refresh does not measure again. The status line
+says how old the shown sample is and when the next one is due. The add-on and
+backup lists come only from the Supervisor read; with the Integration or a
+sensor pair the tabs say where Home Assistant lists them (Settings → Apps,
+Add-ons in older Home Assistant, and Settings → System → Backups) and offer
+*Try again* only when a Supervisor read failed.
 
 ### What is automatic vs. manual
 
@@ -578,6 +594,14 @@ Kategorie z nieznanym rozmiarem mają opis „Nie zmierzono”. Przy mniej niż 
 dodatnich zmierzonych kategoriach widoczna jest lista danych. Zero i nieznane
 kategorie pozostają widoczne. Inwentarz obliczony z bajtów używa MiB lub GiB.
 Pomiary encji są pokazywane w dziesiętnych GB, a pomiar Supervisor w GiB.
+Ustawienia → System → Pamięć masowa liczy miejsce zarezerwowane przez system
+plików jako zajęte i podaje rozmiary w GiB z etykietą GB; przegląd karty podaje
+tę rezerwę i liczby ze strony Home Assistant, aby dało się je porównać. Przy
+integracji status mówi, sprzed ilu minut jest pomiar i kiedy będzie następny
+(co 30 minut; Odśwież nie mierzy ponownie). Listy dodatków i kopii zapasowych
+pochodzą tylko z Supervisora; w innym trybie zakładki wskazują Ustawienia →
+Aplikacje (w starszych wersjach: Dodatki) oraz Ustawienia → System → Kopie
+zapasowe, a *Spróbuj ponownie* pojawia się tylko po nieudanym odczycie Supervisora.
 
 Edytor integracji może zaproponować jednoznaczną aktywną parę zajęte / wolne z System Monitor dla danego systemu plików. Zastosowanie wymaga jawnego potwierdzenia; istniejące ręczne mapowanie ma pierwszeństwo. Para pokazuje oba pomiary, bez wyliczania pojemności, procentu ani historii. Brak, wyłączenie lub kolizja pozostają nieznane.
 

@@ -827,6 +827,8 @@ const STORAGE_HISTORY_CSS = `
 
 const FAMILY_NAV='.tabs',FAMILY_ATTR='data-tab',FAMILY_ACTIVE='active';
 // Add-on details (disk usage) change slowly; the list is still read on every refresh.
+// The Integration's sample interval (runtime.SAMPLE_SECONDS).
+const SMON_SAMPLE_MS = 30 * 60 * 1000;
 const STORAGE_ADDON_INFO_TTL_MS = 15 * 60 * 1000;
 const STORAGE_EDITOR_INPUT_DEBOUNCE_MS = 400;
 // Card content elements whose scroll position, open state or focus survive a repaint.
@@ -3172,7 +3174,24 @@ class HAStorageMonitor extends HTMLElement {
     if (reason === 'access_denied') return this._label('Home Assistant denied access. An active administrator is required.', 'Home Assistant odmówił dostępu. Wymagany jest aktywny administrator.');
     if (reason === 'timeout') return this._label('The read timed out. Wait for the pending request, then refresh.', 'Przekroczono czas odczytu. Poczekaj na zakończenie zapytania, potem odśwież.');
     if (reason) return this._label('The filesystem measurement is unavailable. Refresh to check again.', 'Pomiar systemu plików jest niedostępny. Odśwież, aby sprawdzić ponownie.');
-    return this._label('Storage Monitor measurements · filesystems visible to the HA process. Category sizes are not measured.', 'Pomiary Storage Monitor · systemy plików widoczne dla procesu HA. Rozmiary kategorii nie są mierzone.');
+    return this._label('Storage Monitor measurements · filesystems visible to the HA process. Category sizes are not measured.', 'Pomiary Storage Monitor · systemy plików widoczne dla procesu HA. Rozmiary kategorii nie są mierzone.') +
+      this._nativeSampleAge(measured);
+  }
+
+  // 5.4.6: the Integration samples each filesystem every 30 minutes; Refresh
+  // reads the latest sample and does not measure again. Say how old the shown
+  // value is and when the next one is due, so an unchanged value is expected.
+  _nativeSampleAge(measured) {
+    if (!Number.isFinite(measured)) return '';
+    const now = Date.now(), at = measured * 1000, next = at + SMON_SAMPLE_MS;
+    const minutes = Math.max(0, Math.floor((now - at) / 60000)), clock = time => this._formatUi().clock(time);
+    const age = minutes < 1 ? this._label('less than a minute ago', 'sprzed mniej niż minuty')
+      : this._label(minutes + ' min ago', 'sprzed ' + minutes + ' min');
+    return ' ' + this._label('Measurement from ', 'Pomiar ') + age + ' (' + clock(at) + '). ' +
+      this._label('Refresh reads the latest measurement; a new one is taken every 30 minutes, ',
+        'Odśwież odczytuje ostatni pomiar; nowy powstaje co 30 minut, ') +
+      (next > now ? this._label('next around ', 'następny około ') + clock(next) + '.'
+        : this._label('the next one at the next 30-minute check.', 'następny przy najbliższym sprawdzeniu co 30 minut.'));
   }
 
   _nativeForecastHtml(details = false) {
@@ -5283,6 +5302,7 @@ ${STORAGE_PRESENTATION_CSS}
     this.shadowRoot.getElementById('cleanupBtn')?.addEventListener('click', () => this._openCleanup());
     // Household rows open Home Assistant's entity details; nothing is requested.
     this.shadowRoot.getElementById('content')?.addEventListener('click', event => {
+      if (event.target.closest?.('[data-smon-retry]')) { this._refreshStorageData(); return; }
       const row = event.target.closest?.('[data-smon-entity]');
       if (row && !this._isAdmin()) SMON_L.fireTapAction(this, {kind: 'more-info', entityId: row.dataset.smonEntity}, null);
     });
@@ -5511,6 +5531,27 @@ ${STORAGE_PRESENTATION_CSS}
     if (target && !target.disabled && typeof target.focus === 'function') target.focus({ preventScroll: true });
   }
 
+  // 5.4.6: Settings → System → Storage reads the same disk from the Supervisor
+  // but counts the space the filesystem reserves for the system as used
+  // (used = total - free) and gives sizes in binary units (GiB) labelled GB.
+  // This card counts only space in use and, for the Integration, decimal GB.
+  // Say so with the numbers Home Assistant shows, so both can be compared.
+  _haStorageComparison(d) {
+    const supervisor = d.source === 'supervisor', native = d.source === 'local_fs_samples';
+    if ((!supervisor && !native) || ![d.diskTotal, d.diskUsed, d.diskFree].every(Number.isFinite) || d.diskTotal <= 0) return '';
+    const reserved = native ? d.diskReserved : d.diskTotal - d.diskUsed - d.diskFree;
+    if (!Number.isFinite(reserved) || reserved < 0.05) return '';
+    const unit = d.unit || 'GB', one = value => this._formatUi().number(value, {minimumFractionDigits: 1, maximumFractionDigits: 1});
+    const haPercent = Math.round((d.diskTotal - d.diskFree) / d.diskTotal * 100);
+    let text = this._label('Settings → System → Storage in Home Assistant counts the ', 'Ustawienia → System → Pamięć masowa w Home Assistant liczy ') +
+      one(reserved) + ' ' + unit + this._label(' reserved for the system as used, so it shows ', ' zarezerwowane dla systemu jako zajęte, więc pokazuje ') +
+      haPercent + this._label('% used.', '% zajętości.');
+    if (native) text += this._label(' It also gives sizes in binary units: ', ' Podaje też rozmiary w jednostkach binarnych: ') +
+      one(d.diskFree) + ' GB' + this._label(' free here is ', ' wolne tutaj to tam ') + one(d.diskFree * 1e9 / 2 ** 30) + ' GB' +
+      this._label(' there.', '.');
+    return '<div class="note-box" data-smon-ha-compare>' + _esc(text) + '</div>';
+  }
+
   _renderOverview(d) {
     d = { ...d, categories: d.categories.map(c => ({ ...c, name: this._categoryLabel(c.name) })) };
     const circ = 2 * Math.PI * 40;
@@ -5543,6 +5584,7 @@ ${STORAGE_PRESENTATION_CSS}
       </div>
 
       ${usedPct >= 90 ? `<div class="note-box" role="status">${this._label('Low free space.', 'Mało wolnego miejsca.')}</div>` : ''}
+      ${this._haStorageComparison(d)}
       <div class="note-box">${this._lang === 'pl' ? 'Widok pokazuje tylko zmierzone kategorie; nie sumuje się do całego dysku.' : 'This view shows measured categories only; it does not add up to total disk usage.'}${d.source === 'supervisor' ? ' ' + this._label('Backups category covers the local backup folder; inventory sizes describe the main copy.', 'Kategoria kopii obejmuje lokalny folder kopii; rozmiary na liście dotyczą kopii głównej.') : ''}</div>
       <div class="category-controls" ${hasCategoryComparison ? '' : 'hidden'} role="group" aria-label="${this._label('Category view', 'Widok kategorii')}">
         <button type="button" data-category-view="chart" aria-pressed="${this._categoryView === 'chart'}">${this._label('Chart', 'Wykres')}</button>
@@ -5587,7 +5629,7 @@ ${STORAGE_PRESENTATION_CSS}
     const sortedInts = [...(d.integrations || [])].sort((a, b) => String(a.source || '').localeCompare(String(b.source || '')));
 
     return `
-      ${d.addonsAvailable === false ? `<div class="note-box">${this._label('Add-on inventory unavailable. Use Refresh to retry.', 'Lista dodatków niedostępna. Użyj Odśwież, aby ponowić.')}</div>` : sizeNote}
+      ${d.addonsAvailable === false ? this._inventoryNote('addons', d) : sizeNote}
       <h3 style="margin:0 0 12px;font-size:15px;color:var(--bento-text,#1e293b);">\u{1F9E9} ${this._t.addons} (${d.addonsAvailable === false ? 'N/A' : d.addons.length})</h3>
       <div class="table-container">
         <table class="entity-table">
@@ -5643,8 +5685,40 @@ ${STORAGE_PRESENTATION_CSS}
     `;
   }
 
+  // 5.4.6: why the add-on or backup list is missing and what can be done.
+  // Only the Supervisor read lists them. The Integration and a sensor pair
+  // measure a filesystem and never read the lists, so Refresh cannot help
+  // there; a retry is offered only when the Supervisor read itself failed.
+  _inventoryNote(kind, d) {
+    const addons = kind === 'addons';
+    const apps = this._label('Settings → Apps (Add-ons in older Home Assistant)', 'Ustawienia → Aplikacje (w starszych wersjach: Dodatki)');
+    const backups = this._label('Settings → System → Backups', 'Ustawienia → System → Kopie zapasowe');
+    let text, retry = false;
+    if (d.source === 'supervisor') {
+      text = addons ? this._label('The Supervisor did not return the add-on list.', 'Supervisor nie zwrócił listy dodatków.')
+        : this._label('The Supervisor did not return the backup list.', 'Supervisor nie zwrócił listy kopii zapasowych.');
+      retry = true;
+    } else {
+      const supervisor = (this._hass?.config?.components || []).includes('hassio');
+      const reader = d.source === 'ha_entities'
+        ? this._label('This card reads only the disk from the selected sensors', 'Ta karta odczytuje tylko dysk z wybranych czujników')
+        : this._label('This card reads only the disk from the Storage Monitor integration', 'Ta karta odczytuje tylko dysk z integracji Storage Monitor');
+      if (addons) text = supervisor
+        ? reader + this._label('; it does not list add-ons. They are in ', '; nie wylicza dodatków. Są w: ') + apps + '.'
+        : this._label('Add-ons (apps) exist only on Home Assistant OS and Supervised installations. This installation has no Supervisor, so there is nothing to list.',
+          'Dodatki (aplikacje) są tylko w instalacjach Home Assistant OS i Supervised. Ta instalacja nie ma Supervisora, więc nie ma czego wyliczyć.');
+      else text = (supervisor
+        ? reader + this._label('; it does not list backups.', '; nie wylicza kopii zapasowych.')
+        : this._label('This card lists backups only from the Supervisor (Home Assistant OS or Supervised), and this installation has none.',
+          'Ta karta wylicza kopie zapasowe tylko z Supervisora (Home Assistant OS lub Supervised), a ta instalacja go nie ma.')) +
+        this._label(' Your backups are in ', ' Kopie zapasowe są w: ') + backups + '.';
+    }
+    return '<div class="note-box" data-smon-inventory="' + kind + '">' + _esc(text) + (retry
+      ? ' <button type="button" data-smon-retry>' + _esc(this._label('Try again', 'Spróbuj ponownie')) + '</button>' : '') + '</div>';
+  }
+
   _renderBackups(d) {
-    if (d.backupsAvailable === false) return `<div class="note-box">${this._label('Backup inventory unavailable. Use Refresh to retry.', 'Lista kopii niedostępna. Użyj Odśwież, aby ponowić.')}</div>`;
+    if (d.backupsAvailable === false) return this._inventoryNote('backups', d);
     if (!d.backups.length) return `<div class="loading">${this._label('No backups found', 'Nie znaleziono kopii zapasowych')}</div>`;
     const maxSize = Math.max(...d.backups.map(b => b.size), 1);
     return `

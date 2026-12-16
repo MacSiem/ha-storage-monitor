@@ -16,6 +16,9 @@
 - The size picker next to *Add to my dashboard* showed the sizes in English (for example *Compact*) on a Polish card. They now use the same names as the card editor: Przycisk, Kafelek, Kompaktowa, Pełna.
 - On a wide full card the tab bar no longer scrolls sideways or cuts a label (for example *Zasoby i katal…*): the tabs move to a second row, so all of them, including *Measured history*, are visible in full in English and Polish. Below 400 px the tab select is used as before.
 - Polish texts no longer use English words: *system plików* instead of *filesystem* (for example *Niedostępne dla wybranego systemu plików*) and *dodatki* instead of *addony*. English texts name the full menu path *Settings → System → Repairs*.
+- The Add-ons and Backups tabs no longer say *Use Refresh to retry* where Refresh cannot load the list. With the Integration or a sensor pair they say that the card reads only the disk and where Home Assistant lists them (*Settings → Apps*, *Add-ons* in older Home Assistant, and *Settings → System → Backups*); without a Supervisor they say there are no add-ons. *Try again* is offered only when the Supervisor read failed.
+- With the Integration, Refresh showed the same value without saying why: the status now says how old the sample is (for example *Measurement from 12 min ago*) and when the next one is due; filesystems are still sampled every 30 minutes.
+- The overview explains why *Settings → System → Storage* shows other numbers for the same disk: Home Assistant counts the space reserved for the system as used and gives sizes in binary units labelled GB. The card names the reserved space and the percentage and free space that page shows.
 
 **Changed**
 
