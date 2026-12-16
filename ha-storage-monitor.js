@@ -1,4 +1,4 @@
-/* HA Tools split — ha-storage-monitor v5.4.5 (2026-12-07) — single-tool standalone repo */
+/* HA Tools split — ha-storage-monitor v5.4.6 (2026-12-16) — single-tool standalone repo */
 (function() {
 'use strict';
 
@@ -2868,6 +2868,87 @@ function smonBackup(hass) {
   const last = typeof state.state === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(state.state) && Number.isFinite(Date.parse(state.state)) ? state.state : null;
   return {failed, last};
 }
+// 5.4.6: an Integration entity without a value says why and what to do,
+// never a bare dash. key is the translation key (used_percent, full_in_days,
+// database_size, last_backup, problem); returns {value, why} or null when the
+// entity has a value. The same words for household members and administrators.
+const SMON_FIRST_ESTIMATE_MS = 24 * 3600000;
+function smonExplainUnknown(hass, key, state, now = Date.now()) {
+  const pl = String(hass?.locale?.language || hass?.language || '').startsWith('pl');
+  const t = (en, polish) => pl ? polish : en;
+  const missing = !state || state.state === 'unavailable';
+  const unknown = missing || ['unknown', ''].includes(state.state);
+  const reason = typeof state?.attributes?.reason === 'string' ? state.attributes.reason : null;
+  const notRunning = {value: t('Not available', 'Niedostępne'), why: t('Storage Monitor is not running. An administrator can check it in Settings → Devices & services.',
+    'Storage Monitor nie działa. Administrator może to sprawdzić w Ustawienia → Urządzenia oraz usługi.')};
+  if (key === 'used_percent') {
+    if (!unknown) return null;
+    return {value: t('Not measured yet', 'Jeszcze nie zmierzono'), why: t('Home Assistant has not read this filesystem yet or cannot read it now. It is read every 30 minutes; if this stays, ask an administrator to check Storage Monitor.',
+      'Home Assistant jeszcze nie odczytał tego systemu plików albo nie może go teraz odczytać. Odczyt jest co 30 minut; jeśli to się utrzymuje, poproś administratora o sprawdzenie Storage Monitor.')};
+  }
+  if (key === 'full_in_days') {
+    if (!unknown) return null;
+    if (missing) return {value: t('Unknown', 'Nieznana'), why: t('There is no current reading of this filesystem, so there is no forecast. It comes back after the next reading (every 30 minutes).',
+      'Nie ma aktualnego odczytu tego systemu plików, więc nie ma prognozy. Wróci po następnym odczycie (co 30 minut).')};
+    if (['insufficient_samples', 'insufficient_span', 'no_samples', 'awaiting_sample'].includes(reason) || !reason) {
+      const since = Number(state.attributes?.collecting_since);
+      const format = createFormatUi.forHass(hass);
+      const at = ms => format.date(new Date(ms).toISOString(), true) + ' ' + format.clock(new Date(ms).toISOString());
+      if (Number.isFinite(since) && since > 0) {
+        const ready = since * 1000 + SMON_FIRST_ESTIMATE_MS;
+        return {value: t('Collecting data', 'Zbieranie danych'), why: t('Measurements collected since ', 'Pomiary zbierane od ') + at(since * 1000) + '. ' +
+          (ready > now ? t('The first estimate needs 24 hours of regular readings, about ', 'Pierwsza prognoza wymaga doby regularnych odczytów, około ') + at(ready) + '.' :
+            t('The first estimate comes with the next regular readings.', 'Pierwsza prognoza pojawi się z kolejnymi regularnymi odczytami.'))};
+      }
+      return {value: t('Collecting data', 'Zbieranie danych'), why: t('The first estimate needs 24 hours of regular readings (every 30 minutes). Nothing to do.',
+        'Pierwsza prognoza wymaga doby regularnych odczytów (co 30 minut). Nic nie trzeba robić.')};
+    }
+    if (reason === 'nonpositive_growth') return {value: t('Not filling up', 'Nie zapełnia się'), why: t('Used space did not grow in the measured days, so no fill date is expected. Nothing to do.',
+      'Zajęte miejsce nie rosło w zmierzonych dniach, więc nie ma daty zapełnienia. Nic nie trzeba robić.')};
+    if (['low_coverage', 'gap_too_long'].includes(reason)) return {value: t('Unknown', 'Nieznana'), why: t('Too few regular readings in the last days, for example while Home Assistant was off. The estimate comes back after 24 hours of regular readings.',
+      'Za mało regularnych odczytów w ostatnich dniach, np. gdy Home Assistant był wyłączony. Prognoza wróci po dobie regularnych odczytów.')};
+    if (reason === 'stale') return {value: t('Unknown', 'Nieznana'), why: t('The last reading is more than an hour old. The estimate comes back after the next reading.',
+      'Ostatni odczyt ma ponad godzinę. Prognoza wróci po następnym odczycie.')};
+    if (['source_unavailable', 'invalid_sample', 'source_identity_changed'].includes(reason)) return {value: t('Unknown', 'Nieznana'), why: t('This filesystem could not be read or changed. The estimate starts again after 24 hours of regular readings; if it cannot be read, ask an administrator to check Storage Monitor.',
+      'Tego systemu plików nie dało się odczytać albo się zmienił. Prognoza zacznie się od nowa po dobie regularnych odczytów; jeśli nie da się go odczytać, poproś administratora o sprawdzenie Storage Monitor.')};
+    if (reason === 'future_clock') return {value: t('Unknown', 'Nieznana'), why: t('The Home Assistant clock went back. Check the time settings; the estimate comes back after new readings.',
+      'Zegar Home Assistant cofnął się. Sprawdź ustawienia czasu; prognoza wróci po nowych odczytach.')};
+    return {value: t('Unknown', 'Nieznana'), why: t('Not enough reliable readings for an estimate yet. Nothing to do; it is checked every 30 minutes.',
+      'Za mało wiarygodnych odczytów do prognozy. Nic nie trzeba robić; sprawdzane co 30 minut.')};
+  }
+  if (key === 'database_size') {
+    if (!unknown) return null;
+    if (missing) return notRunning;
+    const value = t('Not measured', 'Nie zmierzono');
+    if (reason === 'recorder_not_loaded') return {value, why: t('The Recorder is not running, so there is no database to measure. Turn the Recorder on if you want the size.',
+      'Recorder nie działa, więc nie ma bazy do zmierzenia. Włącz Recorder, jeśli rozmiar jest potrzebny.')};
+    if (reason === 'engine_unsupported') return {value, why: t('The Recorder uses a database Storage Monitor cannot measure. Supported: SQLite, MariaDB/MySQL and PostgreSQL. See Settings → Repairs.',
+      'Recorder używa bazy, której Storage Monitor nie umie zmierzyć. Obsługiwane: SQLite, MariaDB/MySQL i PostgreSQL. Zobacz Ustawienia → Naprawy.')};
+    if (reason === 'recorder_starting') return {value, why: t('The Recorder is still starting. The size is measured as soon as it is ready.',
+      'Recorder jeszcze się uruchamia. Rozmiar zostanie zmierzony, gdy będzie gotowy.')};
+    if (reason === 'query_failed') return {value, why: t('The database did not answer the size query. If this stays, see Settings → Repairs.',
+      'Baza danych nie odpowiedziała na pytanie o rozmiar. Jeśli to się utrzymuje, zobacz Ustawienia → Naprawy.')};
+    return {value, why: t('Not measured yet. The size is read every 30 minutes.', 'Jeszcze nie zmierzono. Rozmiar jest odczytywany co 30 minut.')};
+  }
+  if (key === 'last_backup') {
+    if (missing) return {value: t('Not available', 'Niedostępne'), why: t('The Home Assistant Backup integration is not loaded, so automatic backups cannot be checked.',
+      'Integracja kopii zapasowych Home Assistant nie jest załadowana, więc nie da się sprawdzić automatycznych kopii.')};
+    if (!unknown || state.attributes?.last_attempt_failed === true) return null;
+    if (state.attributes?.last_attempted) return {value: t('None yet', 'Jeszcze brak'), why: t('The first automatic backup is running or has not finished yet.',
+      'Pierwsza automatyczna kopia zapasowa trwa albo jeszcze się nie zakończyła.')};
+    return {value: t('None yet', 'Jeszcze brak'), why: t('No automatic backup yet. Set up automatic backups in Settings → System → Backups.',
+      'Nie ma jeszcze automatycznej kopii. Ustaw automatyczne kopie w Ustawienia → System → Kopie zapasowe.')};
+  }
+  if (key === 'problem') {
+    if (unknown) return notRunning;
+    if (state.state !== 'on') return null;
+    const reasons = Array.isArray(state.attributes?.reasons) ? state.attributes.reasons : [];
+    const words = reasons.map(code => code === 'disk_critical' ? t('A disk is almost full.', 'Dysk jest prawie pełny.') :
+      code === 'backup_failed' ? t('The last automatic backup failed.', 'Ostatnia automatyczna kopia zapasowa się nie udała.') : '').filter(Boolean);
+    return words.length ? {value: t('Problem', 'Problem'), why: words.join(' ')} : null;
+  }
+  return null;
+}
 // One summary for the button, tile and compact sizes, e.g. "Disk · 72% · Backups OK, last 05:12".
 // `snapshot` is the administrator's own measurement; without it the entities are used.
 // Thresholds are the full card's: error at 90 % or full within 30 days, warning at 80 % or 60 days.
@@ -3271,13 +3352,11 @@ class HAStorageMonitor extends HTMLElement {
     try { if (item) result = _StorageBackend.forecastView(item, {nowMs: Date.now()}); } catch (_) {}
     if (!result || result.fullInDays === null) {
       const reason = result?.reason;
-      const message = ['insufficient_samples', 'insufficient_span', 'no_samples', 'awaiting_sample'].includes(reason) ?
-        this._label('Collecting at least 24 hours of regular measurements.', 'Zbieranie co najmniej doby regularnych pomiarów.') :
-        reason === 'nonpositive_growth' ? this._label('No stable positive growth was measured.', 'Nie zmierzono stałego dodatniego przyrostu.') :
-        ['gap_too_long', 'low_coverage'].includes(reason) ? this._label('Not enough regular measurements.', 'Za mało regularnych pomiarów.') :
-        reason === 'stale' ? this._label('The latest measurement is too old.', 'Ostatni pomiar jest zbyt stary.') :
-        reason === 'future_clock' ? this._label('Check the clocks before forecasting.', 'Sprawdź zegary przed wyznaczeniem prognozy.') :
-        this._label('No sufficient measurements for an estimate.', 'Brak wystarczających pomiarów do oszacowania.');
+      // 5.4.6: the same words as the household view: since when, when the first
+      // estimate can come, and whether anything needs to be done.
+      const start = result?.raw?.window?.start;
+      const message = smonExplainUnknown(this._hass, 'full_in_days', {state: 'unknown',
+        attributes: {reason: reason || 'no_samples', collecting_since: Number.isFinite(start) ? start : null}}).why;
       return '<span data-native-forecast>' + this._label('Fill forecast: unknown', 'Prognoza zapełnienia: nieznana') +
         (details ? ' · ' + _esc(message) : '') + '</span>';
     }
@@ -4085,7 +4164,17 @@ class HAStorageMonitor extends HTMLElement {
     });
   }
 
+  // 5.4.6: why the Recorder database is not measured, from the integration's
+  // database_size sensor (reason attribute); null when there is nothing to say.
+  _categoryWhy(category) {
+    if (category.measured !== false || !['Database (Recorder)', this._categoryLabel('Database (Recorder)')].includes(category.name)) return null;
+    const id = smonEntityIds(this._hass).database_size;
+    return id ? smonExplainUnknown(this._hass, 'database_size', this._hass?.states?.[id])?.why || null : null;
+  }
+
   _categorySource(category) {
+    const why = this._categoryWhy(category);
+    if (why) return why;
     if (category.recorderSize) return this._label('Storage Monitor integration · Recorder database size', 'Integracja Storage Monitor · rozmiar bazy Recorder') + (category.engine ? ' (' + category.engine + ')' : '');
     if (category.sourceUnavailable) return this._label('Unavailable for the selected filesystem', 'Niedostępne dla wybranego filesystemu');
     if (category.name === 'Backups' || category.name === this._categoryLabel('Backups')) return this._label('Supervisor /backups · size_bytes · local backup folder', 'Supervisor /backups · size_bytes · lokalny folder kopii');
@@ -4112,7 +4201,7 @@ class HAStorageMonitor extends HTMLElement {
   }
 
   _renderCategoryData(d) {
-    return `<div class="category-data">${d.categories.map(c => `<div class="category-data-row"><strong>${_esc(this._categoryLabel(c.name))}</strong><span>${c.measured === false ? this._label('Not measured', 'Nie zmierzono') : this._categorySize(c.size)} · ${c.measured === false ? '—' : _esc(c.size * 2 ** 20) + ' B'}${c.partial ? ' · ' + this._label('partial: some sizes unavailable', 'częściowo: brak części rozmiarów') : ''}</span><small>${_esc(this._categorySource(c))}</small></div>`).join('')}</div>`;
+    return `<div class="category-data">${d.categories.map(c => `<div class="category-data-row"><strong>${_esc(this._categoryLabel(c.name))}</strong><span>${c.measured === false ? this._label('Not measured', 'Nie zmierzono') : this._categorySize(c.size) + ' · ' + _esc(c.size * 2 ** 20) + ' B'}${c.partial ? ' · ' + this._label('partial: some sizes unavailable', 'częściowo: brak części rozmiarów') : ''}</span><small>${_esc(this._categorySource(c))}</small></div>`).join('')}</div>`;
   }
 
   _storageContextKey() {
@@ -4529,8 +4618,14 @@ class HAStorageMonitor extends HTMLElement {
   _refreshStorageData() {
     const source = this._readsOwnStorage() ? this : this._sourceCard || this;
     if (source._hass?.user?.is_admin !== true || source._hass.user.is_active === false || !source._storageOnline()) return;
+    // 5.4.6: a double tap (or a second press while reading) joins the running
+    // read instead of starting the same requests again.
+    if (source._storageRefreshBusy() && source._storageRefreshPending) return source._storageRefreshPending;
     source._lastDataFetch = Date.now();
-    return source._loadStorageData();
+    const pending = source._storageRefreshPending = source._loadStorageData();
+    const settled = () => { if (source._storageRefreshPending === pending) source._storageRefreshPending = null; };
+    pending.then(settled, settled);
+    return pending;
   }
 
   _adoptSourceSnapshot() {
@@ -4788,25 +4883,34 @@ class HAStorageMonitor extends HTMLElement {
     };
     const number = id => { const state = _smonLive(states[id]), value = state ? Number(state.state) : NaN; return Number.isFinite(value) ? value : null; };
     const rows = [];
-    const row = (id, value, level, bar = null) => rows.push('<li><button type="button" data-smon-entity="' + _esc(id) + '" data-level="' + level + '">' +
-      '<span class="smon-h-name">' + _esc(name(id)) + '</span>' +
+    const row = (id, value, level, bar = null, why = '') => rows.push('<li><button type="button" data-smon-entity="' + _esc(id) + '" data-level="' + level + '">' +
+      '<span class="smon-h-name">' + _esc(name(id)) + (why ? '<small class="smon-h-why" data-smon-why>' + _esc(why) + '</small>' : '') + '</span>' +
       (bar === null ? '' : '<span class="smon-h-bar" aria-hidden="true"><span style="width:' + Math.max(0, Math.min(100, bar)) + '%"></span></span>') +
       '<span class="smon-h-value">' + _esc(value) + '</span></button></li>');
+    // 5.4.6: an entity without a value gets a row that says why and what to do.
+    const explained = (id, key) => { const text = smonExplainUnknown(hass, key, states[id]); if (text) row(id, text.value, 'unknown', null, text.why); };
     for (const id of ids.used_percent) {
       const pct = number(id);
       if (pct !== null) row(id, format.number(Math.round(pct)) + '%', pct >= 90 ? 'error' : pct >= 80 ? 'warn' : 'ok', pct);
+      else explained(id, 'used_percent');
     }
     for (const id of ids.full_in_days) {
       const days = number(id);
       if (days !== null) row(id, this._label('About ', 'Ok. ') + format.number(Math.round(days)) + this._label(' days', ' dni'), days < 30 ? 'error' : days < 60 ? 'warn' : 'ok');
+      else explained(id, 'full_in_days');
     }
     const database = smonDatabaseSize(hass);
     if (database) row(ids.database_size, this._fmtSize(database.mib), 'ok');
+    else if (ids.database_size) explained(ids.database_size, 'database_size');
     const backup = smonBackup(hass);
-    if (backup?.failed) row(ids.last_backup, this._label('Failed', 'Nieudana'), 'error');
+    if (backup?.failed) row(ids.last_backup, this._label('Failed', 'Nieudana'), 'error', null,
+      this._label('Ask an administrator to check Settings → System → Backups.', 'Poproś administratora o sprawdzenie Ustawienia → System → Kopie zapasowe.'));
     else if (backup?.last) row(ids.last_backup, format.date(backup.last, true) + ' ' + format.clock(backup.last), 'ok');
+    else if (ids.last_backup) explained(ids.last_backup, 'last_backup');
     const problem = _smonLive(ids.problem && states[ids.problem]);
-    if (problem) row(ids.problem, problem.state === 'on' ? this._label('Problem', 'Problem') : this._label('OK', 'OK'), problem.state === 'on' ? 'error' : 'ok');
+    if (problem) row(ids.problem, problem.state === 'on' ? this._label('Problem', 'Problem') : this._label('OK', 'OK'), problem.state === 'on' ? 'error' : 'ok',
+      null, smonExplainUnknown(hass, 'problem', problem)?.why || '');
+    else if (ids.problem) explained(ids.problem, 'problem');
     if (!rows.length && smonCardOnly(hass) && !hass.config.components.includes('hassio')) {
       // Card-only without Supervisor: an administrator account would not show data either.
       return `<div data-smon-card-only style="text-align:center;padding:48px 24px;color:var(--bento-text-secondary,#64748B)">
@@ -4826,10 +4930,15 @@ class HAStorageMonitor extends HTMLElement {
       '.smon-household li:last-child{border-bottom:0}.smon-household button{display:flex;align-items:center;gap:12px;inline-size:100%;min-block-size:48px;padding:10px 0;' +
       'background:none;border:0;color:var(--primary-text-color,var(--bento-text));font:inherit;font-size:14px;text-align:start;cursor:pointer}' +
       '.smon-household button:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}.smon-h-name{flex:1;min-inline-size:0;overflow-wrap:anywhere}' +
-      '.smon-h-value{font-weight:600;white-space:nowrap}.smon-h-bar{flex:0 0 72px;block-size:6px;border-radius:3px;overflow:hidden;background:var(--divider-color,var(--bento-border))}' +
+      '.smon-h-value{font-weight:600;white-space:nowrap}.smon-h-why{display:block;margin-block-start:2px;font-size:12px;font-weight:400;line-height:1.35;color:var(--secondary-text-color,var(--bento-text-secondary))}' +
+      '.smon-household-note{margin:0;padding:8px 16px 16px;font-size:12px;line-height:1.35;color:var(--secondary-text-color,var(--bento-text-secondary))}' +
+      '.smon-h-bar{flex:0 0 72px;block-size:6px;border-radius:3px;overflow:hidden;background:var(--divider-color,var(--bento-border))}' +
       '.smon-h-bar span{display:block;block-size:100%;background:var(--success-color,#43a047)}[data-level=warn] .smon-h-bar span{background:var(--warning-color,#ffa600)}' +
       '[data-level=error] .smon-h-bar span{background:var(--error-color,#db4437)}' +
-      '@container (max-width: 360px){.smon-h-bar{display:none}}</style><ul class="smon-household">' + rows.join('') + '</ul>';
+      '@container (max-width: 360px){.smon-h-bar{display:none}}</style><ul class="smon-household">' + rows.join('') + '</ul>' +
+      // 5.4.6: why the administrator controls are missing here, as text (no dead controls).
+      '<p class="smon-household-note" data-smon-admin-note>' + _esc(this._label('Values are read automatically every 30 minutes. The cleanup review, measured history and notification settings are for administrators.',
+        'Wartości są odczytywane automatycznie co 30 minut. Przegląd porządków, zmierzona historia i ustawienia powiadomień są dla administratorów.')) + '</p>';
   }
 
   _openCleanup() {
@@ -5857,6 +5966,7 @@ ${STORAGE_PRESENTATION_CSS}
             <div class="cat-info">
               <div class="cat-name">${_esc(c.name)}${c.items ? ` (${(c.name === this._categoryLabel('Backups') && d.backupsAvailable === false) || (c.name === this._categoryLabel('Add-ons') && d.addonsAvailable === false) ? 'N/A' : c.items.length})` : ''}</div>
               <div class="cat-size">${c.measured === false ? this._label('Not measured', 'Nie zmierzono') : this._categorySize(c.size)}${c.partial ? this._label(' (partial — some unavailable)', ' (częściowo — brak części pomiarów)') : (c.estimated ? this._label(' (estimated)', ' (szacunek)') : '')}</div>
+              ${this._categoryWhy(c) ? `<div class="cat-why" data-smon-why style="font-size:11px;line-height:1.35;color:var(--secondary-text-color,var(--bento-text-secondary))">${_esc(this._categoryWhy(c))}</div>` : ''}
             </div>
             <div class="cat-bar"><div class="cat-bar-fill" style="width:${Math.min(100, (c.size / percentageBase) * 100)}%;background:${c.color}"></div></div>
           </div>
@@ -6283,7 +6393,7 @@ SMON_L.registerCardOnce(window, 'ha-storage-monitor', HAStorageMonitor, {
 });
 
 console.info(
-  '%c  HA-STORAGE-MONITOR  %c v5.4.5 ',
+  '%c  HA-STORAGE-MONITOR  %c v5.4.6 ',
   'background: #4caf50; color: white; font-weight: bold; padding: 2px 6px; border-radius: 4px 0 0 4px;',
   'background: #e8f5e9; color: #4caf50; font-weight: bold; padding: 2px 6px; border-radius: 0 4px 4px 0;'
 );
