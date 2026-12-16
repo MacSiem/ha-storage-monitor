@@ -157,6 +157,71 @@ class TextTest(unittest.TestCase):
                 self.assertNotIn("{", "".join(n.texts(event, {}, lang)), (lang, event))
 
 
+class DaysTextTest(unittest.TestCase):
+    """5.4.6: counts of days agree with the number ("za około 1 dni" was wrong)."""
+
+    def test_polish_and_english_forms(self):
+        cases = {1: ("1 dzień", "1 day"), 2: ("2 dni", "2 days"), 5: ("5 dni", "5 days"),
+                 12: ("12 dni", "12 days"), 22: ("22 dni", "22 days")}
+        for value, (pl, en) in cases.items():
+            self.assertEqual(n.days_text(value, "pl"), pl)
+            self.assertEqual(n.days_text(value, "en"), en)
+        self.assertEqual(n.days_text(1.5, "pl", 1), "1,5 dnia")
+        self.assertEqual(n.days_text(1.5, "en", 1), "1.5 days")
+        # The noun follows the shown, rounded value.
+        self.assertEqual(n.days_text(1.4, "pl"), "1 dzień")
+        self.assertEqual(n.days_text(0.6, "pl"), "1 dzień")
+        self.assertEqual(n.days_text(2.0, "pl", 1), "2 dni")
+
+    def test_notifications_use_the_forms(self):
+        _, message = n.texts("disk_critical", {"label": "/config", "percent": 95.0, "free": GIB, "days": 1.2}, "pl")
+        self.assertIn("zapełni się za około 1 dzień", message)
+        self.assertNotIn("1 dni", message)
+        _, message = n.texts("disk_critical", {"label": "/config", "percent": 95.0, "free": GIB, "days": 1.2}, "en")
+        self.assertIn("expected to be full in about 1 day.", message)
+        _, message = n.texts("full_soon", {"label": "/config", "percent": 70.0, "days": 22}, "pl",
+                             n.notification_config({"full_soon_days": 31}))
+        self.assertIn("za około 22 dni", message)
+        self.assertIn("31 dni lub więcej", message)
+        self.assertIn("w ciągu 30 dni", n.texts("disk_critical", {}, "pl")[1])
+
+    def test_placeholders_are_the_same_in_every_language(self):
+        import string
+        def fields(text):
+            return sorted(name for _, name, _, _ in string.Formatter().parse(text) if name)
+        languages = list(n.TEXT)
+        self.assertEqual(sorted(languages), ["en", "pl"])
+        for key in n.TEXT["en"]:
+            for lang in languages:
+                self.assertIn(key, n.TEXT[lang], (lang, key))
+                en, other = n.TEXT["en"][key], n.TEXT[lang][key]
+                if isinstance(en, tuple):
+                    for part_en, part_other in zip(en, other, strict=True):
+                        self.assertEqual(fields(part_other), fields(part_en), (lang, key))
+                else:
+                    self.assertEqual(fields(other), fields(en), (lang, key))
+        for text in ("".join(n.TEXT[lang][key]) if isinstance(n.TEXT[lang][key], tuple) else n.TEXT[lang][key]
+                     for lang in languages for key in n.TEXT[lang]):
+            self.assertNotRegex(text, r"\{(days_value|error_days|warn_days)\}")
+
+    def test_integration_translations_have_the_same_placeholders(self):
+        import json, re
+        from pathlib import Path
+        base = Path(__file__).resolve().parents[1] / "custom_components" / "ha_storage_monitor"
+        def flat(node, path=""):
+            if isinstance(node, dict):
+                for key, value in node.items():
+                    yield from flat(value, f"{path}/{key}")
+            elif isinstance(node, str):
+                yield path, sorted(re.findall(r"\{(\w+)\}", node))
+        reference = dict(flat(json.loads((base / "strings.json").read_text(encoding="utf-8"))))
+        for name in ("en.json", "pl.json"):
+            other = dict(flat(json.loads((base / "translations" / name).read_text(encoding="utf-8"))))
+            for path, fields in other.items():
+                if path in reference:
+                    self.assertEqual(fields, reference[path], (name, path))
+
+
 class NotifierTest(unittest.IsolatedAsyncioTestCase):
     def make(self, hass, store, options=None):
         notifier = n.ProblemNotifier(hass, store, options or {}, clock=lambda: 1000.0)

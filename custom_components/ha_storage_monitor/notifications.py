@@ -37,7 +37,7 @@ TEXT = {
             "{label} is {percent}% full, {free} free{days}. Free up space now: delete old backups "
             "(Settings → System → Backups), keep less Recorder history or remove media and add-ons you "
             "do not use. This notification disappears by itself when the disk is below {limit}% and not "
-            "expected to be full within {error_days} days."),
+            "expected to be full within {error_days_text}."),
         "backup_failed": (
             "Automatic backup failed",
             "The automatic backup started on {attempted} did not finish. Last successful automatic backup: "
@@ -46,14 +46,14 @@ TEXT = {
             "successful automatic backup."),
         "full_soon": (
             "Disk filling up: {label}",
-            "At the measured growth {label} will be full in about {days_value} days ({percent}% used now). "
+            "At the measured growth {label} will be full in about {days_text} ({percent}% used now). "
             "Plan a cleanup: delete old backups, keep less Recorder history or remove media you do not need. "
-            "This notification disappears by itself when the estimate is {warn_days} days or more."),
+            "This notification disappears by itself when the estimate is {warn_days_text} or more."),
         "test": (
             "Storage Monitor: test notification",
             "Notifications work. This is where Storage Monitor reports a nearly full disk or a failed "
             "automatic backup."),
-        "days": ", expected to be full in about {days_value} days",
+        "days": ", expected to be full in about {days_text}",
         "never": "none yet",
     },
     "pl": {
@@ -62,7 +62,7 @@ TEXT = {
             "{label} jest zajęty w {percent}%, wolne {free}{days}. Zwolnij miejsce teraz: usuń stare kopie "
             "zapasowe (Ustawienia → System → Kopie zapasowe), przechowuj krótszą historię Recordera albo usuń "
             "nieużywane multimedia i dodatki. To powiadomienie zniknie samo, gdy zajętość spadnie poniżej "
-            "{limit}% i dysk nie będzie się zapełniać w ciągu {error_days} dni."),
+            "{limit}% i dysk nie będzie się zapełniać w ciągu {error_days_text}."),
         "backup_failed": (
             "Automatyczna kopia zapasowa nieudana",
             "Automatyczna kopia zapasowa rozpoczęta {attempted} nie została ukończona. Ostatnia udana "
@@ -71,14 +71,14 @@ TEXT = {
             "zniknie samo po następnej udanej automatycznej kopii."),
         "full_soon": (
             "Dysk się zapełnia: {label}",
-            "Przy zmierzonym przyroście {label} zapełni się za około {days_value} dni (teraz zajęte {percent}%). "
+            "Przy zmierzonym przyroście {label} zapełni się za około {days_text} (teraz zajęte {percent}%). "
             "Zaplanuj porządki: usuń stare kopie zapasowe, przechowuj krótszą historię Recordera albo usuń "
-            "niepotrzebne multimedia. To powiadomienie zniknie samo, gdy prognoza wyniesie {warn_days} dni lub więcej."),
+            "niepotrzebne multimedia. To powiadomienie zniknie samo, gdy prognoza wyniesie {warn_days_text} lub więcej."),
         "test": (
             "Storage Monitor: powiadomienie testowe",
             "Powiadomienia działają. Tak Storage Monitor zgłosi prawie pełny dysk albo nieudaną automatyczną "
             "kopię zapasową."),
-        "days": ", zapełni się za około {days_value} dni",
+        "days": ", zapełni się za około {days_text}",
         "never": "jeszcze żadnej",
     },
 }
@@ -110,6 +110,22 @@ def notification_config(options):
 def _number(value, lang, digits=1):
     text = f"{value:.{digits}f}".rstrip("0").rstrip(".") if digits else f"{round(value)}"
     return text.replace(".", ",") if lang == "pl" else text
+
+
+def days_text(value, lang, digits=0):
+    """A count of days with its noun in the notification language.
+
+    Polish: 1 dzień, 2 dni, 5 dni, 22 dni, 1,5 dnia (a fraction takes the
+    genitive singular). English: 1 day, 2 days, 1.5 days. The number is shown
+    as the text shows it, so the noun agrees with the shown value.
+    """
+    shown = _number(value, lang, digits)
+    number = float(shown.replace(",", "."))
+    if lang == "pl":
+        noun = "dzień" if number == 1 else "dni" if number.is_integer() else "dnia"
+    else:
+        noun = "day" if number == 1 else "days"
+    return f"{shown} {noun}"
 
 
 def _size(value, lang):
@@ -210,8 +226,10 @@ def texts(event, details, lang, config=None):
         "label": details.get("label", "?"),
         "percent": _number(details["percent"], lang) if isinstance(details.get("percent"), (int, float)) else "?",
         "free": _size(details.get("free"), lang),
-        "days_value": _number(days, lang, 0) if isinstance(days, (int, float)) else "?",
-        "limit": DISK_ERROR_PERCENT, "error_days": FULL_ERROR_DAYS, "warn_days": config["full_soon_days"],
+        # Whole phrases with the noun: the same placeholders in every language.
+        "days_text": days_text(days, lang) if isinstance(days, (int, float)) else "?",
+        "limit": DISK_ERROR_PERCENT, "error_days_text": days_text(FULL_ERROR_DAYS, lang),
+        "warn_days_text": days_text(config["full_soon_days"], lang),
         "attempted": _when(details.get("attempted"), lang), "completed": _when(details.get("completed"), lang),
     }
     values["days"] = words["days"].format(**values) if isinstance(days, (int, float)) else ""
