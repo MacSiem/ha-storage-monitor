@@ -84,7 +84,8 @@ for (const [reason, pattern, plPattern] of [
   ['recorder_not_loaded', /Recorder is not running/, /Recorder nie działa/],
   ['engine_unsupported', /SQLite, MariaDB\/MySQL and PostgreSQL/, /SQLite, MariaDB\/MySQL i PostgreSQL/],
   ['recorder_starting', /still starting/, /uruchamia/],
-  ['query_failed', /Settings → Repairs/, /Ustawienia → Naprawy/],
+  ['query_failed', /Settings → Repairs/, /Ustawienia → System → Problemy\./],
+  ['engine_unsupported', /Settings → Repairs/, /Ustawienia → System → Problemy\./],
   ['no_data', /every 30 minutes/, /co 30 minut/],
 ]) {
   test(`database size without a value explains ${reason} in English and Polish`, () => {
@@ -213,10 +214,17 @@ test('5.4.6: the overview says why the system version is unknown instead of N/A'
         const shown = system(f.card._renderOverview({ ...base, source, osVersion: source === 'supervisor' ? null : 'N/A' }));
         assert.equal(shown.value, language === 'pl' ? 'Nie odczytano' : 'Not read', source);
         assert.match(shown.why, reason, source);
-        assert.match(shown.why, language === 'pl' ? /Ustawienia → Informacje/ : /Settings → About/);
+        assert.match(shown.why, language === 'pl' ? /Ustawienia → Informacje o systemie\./ : /Settings → About/);
       }
     }
     const known = system(f.card._renderOverview({ ...base, source: 'supervisor', osVersion: '17.0' }));
     assert.equal(known.value, '17.0'); assert.equal(known.why, '');
   } finally { f.dom.window.close(); }
+});
+
+test('Polish texts use the menu names of Polish Home Assistant', () => {
+  assert.match(SOURCE, /Ustawienia → Urządzenia oraz usługi → Storage Monitor/);
+  assert.match(SOURCE, /Ustawienia → System → Problemy/);
+  assert.match(SOURCE, /Ustawienia → Informacje o systemie/);
+  assert.doesNotMatch(SOURCE, /Urządzenia i usługi|→ Naprawy|→ Informacje[.']/);
 });

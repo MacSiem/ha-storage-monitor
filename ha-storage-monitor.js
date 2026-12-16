@@ -2746,11 +2746,11 @@ function smonExplainUnknown(hass, key, state, now = Date.now()) {
     if (reason === 'recorder_not_loaded') return {value, why: t('The Recorder is not running, so there is no database to measure. Turn the Recorder on if you want the size.',
       'Recorder nie działa, więc nie ma bazy do zmierzenia. Włącz Recorder, jeśli rozmiar jest potrzebny.')};
     if (reason === 'engine_unsupported') return {value, why: t('The Recorder uses a database Storage Monitor cannot measure. Supported: SQLite, MariaDB/MySQL and PostgreSQL. See Settings → Repairs.',
-      'Recorder używa bazy, której Storage Monitor nie umie zmierzyć. Obsługiwane: SQLite, MariaDB/MySQL i PostgreSQL. Zobacz Ustawienia → Naprawy.')};
+      'Recorder używa bazy, której Storage Monitor nie umie zmierzyć. Obsługiwane: SQLite, MariaDB/MySQL i PostgreSQL. Zobacz Ustawienia → System → Problemy.')};
     if (reason === 'recorder_starting') return {value, why: t('The Recorder is still starting. The size is measured as soon as it is ready.',
       'Recorder jeszcze się uruchamia. Rozmiar zostanie zmierzony, gdy będzie gotowy.')};
     if (reason === 'query_failed') return {value, why: t('The database did not answer the size query. If this stays, see Settings → Repairs.',
-      'Baza danych nie odpowiedziała na pytanie o rozmiar. Jeśli to się utrzymuje, zobacz Ustawienia → Naprawy.')};
+      'Baza danych nie odpowiedziała na pytanie o rozmiar. Jeśli to się utrzymuje, zobacz Ustawienia → System → Problemy.')};
     return {value, why: t('Not measured yet. The size is read every 30 minutes.', 'Jeszcze nie zmierzono. Rozmiar jest odczytywany co 30 minut.')};
   }
   if (key === 'last_backup') {
@@ -2848,7 +2848,7 @@ class HAStorageMonitor extends HTMLElement {
   _label(en, pl) { return this._lang === 'pl' ? pl : en; }
   // 5.4.6: why the overview has no system version, and where to find it.
   _osWhy(source) {
-    const where = this._label(' See Settings → About.', ' Wersję pokazuje Ustawienia → Informacje.');
+    const where = this._label(' See Settings → About.', ' Wersję pokazuje Ustawienia → Informacje o systemie.');
     if (source === 'local_fs_samples') return this._label('The integration measures the filesystems Home Assistant can see; it does not read the operating system.', 'Integracja mierzy systemy plików widoczne dla Home Assistant; nie odczytuje systemu operacyjnego.') + where;
     if (source === 'ha_entities') return this._label('The values come from sensor entities, which do not report the operating system.', 'Wartości pochodzą z encji czujników, które nie podają systemu operacyjnego.') + where;
     return this._label('The Supervisor did not return the system version (no answer from /os/info and /host/info).', 'Supervisor nie zwrócił wersji systemu (brak odpowiedzi z /os/info i /host/info).') + where;
@@ -6115,7 +6115,7 @@ class HaStorageMonitorEditor extends HTMLElement {
        ['legacy', text('Existing sensors / Supervisor', 'Istniejące sensory / Supervisor')]].map(([v,l]) => option(v,l,mode)).join('') +
       (!['auto','native','legacy'].includes(mode) ? option(mode,mode,mode) : '') + '</select></label><p>' +
       text('The integration samples filesystems visible to the HA process. It provides history and a limited fill estimate; it does not measure category sizes or remote NAS disks. Configure the available filesystems in Settings → Devices & services → Storage Monitor.',
-        'Integracja próbkuje systemy plików widoczne dla procesu HA. Zapewnia historię i ograniczoną prognozę zapełnienia; nie mierzy rozmiarów kategorii ani zdalnych dysków NAS. Dostępne systemy plików skonfiguruj w Ustawienia → Urządzenia i usługi → Storage Monitor.') +
+        'Integracja próbkuje systemy plików widoczne dla procesu HA. Zapewnia historię i ograniczoną prognozę zapełnienia; nie mierzy rozmiarów kategorii ani zdalnych dysków NAS. Dostępne systemy plików skonfiguruj w Ustawienia → Urządzenia oraz usługi → Storage Monitor.') +
       '</p><button type="button" data-native-editor-load ' + (this._nativeEditorPending || this._nativeEditorGuard?.occupied() ? 'disabled' : '') + '>' +
       text('Load configured filesystems', 'Wczytaj skonfigurowane systemy plików') + '</button><label>' + text('Filesystem', 'System plików') +
       '<select id="cf_backend_source">' + option('auto',text('Automatic only when exactly one source is configured', 'Automatycznie tylko przy jednym skonfigurowanym źródle'),source) +

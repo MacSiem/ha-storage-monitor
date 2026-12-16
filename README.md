@@ -304,7 +304,8 @@ się po restarcie i znika samo, gdy problem minie. W **Ustawienia → Urządzeni
 oraz usługi → Storage Monitor → Konfiguruj** administrator włącza lub wyłącza
 każde powiadomienie, może włączyć wcześniejsze ostrzeżenie *dysk zapełni się
 w ciągu N dni* (domyślnie wyłączone), wybrać usługi notify (telefony) i wysłać
-powiadomienie testowe. Naprawy pojawiają się tylko wtedy, gdy trzeba działać:
+powiadomienie testowe. W **Ustawienia → System → Problemy** wpis pojawia się
+tylko wtedy, gdy trzeba działać:
 zapisanej historii nie da się odczytać lub zapisać albo nie da się zmierzyć
 rozmiaru bazy Recordera. Gdy wartość jest nieznana, karta mówi dlaczego.
 
