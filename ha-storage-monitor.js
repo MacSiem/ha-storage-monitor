@@ -2617,6 +2617,23 @@ function smonEntityIds(hass) {
   }
   return index;
 }
+// 5.4.6: the name of an Integration entity in the user's language. HA names the
+// entity in the server's language (en or pl, the only translations shipped); a
+// name that still matches one of them is replaced by the card's own label, any
+// other name was set by the user and is kept. Mount names come from the entity name.
+const SMON_ENTITY_LABELS = {used_percent: [/^(?:Storage Monitor )?(.+) (?:used|zajęte)$/, '{fs} — used', '{fs} — zajęte'],
+  full_in_days: [/^(?:Storage Monitor )?(.+) (?:days until full|dni do zapełnienia)$/, '{fs} — days until full', '{fs} — dni do zapełnienia'],
+  database_size: [/^(?:Storage Monitor )?(?:Database size|Rozmiar bazy danych)$/, 'Database size', 'Rozmiar bazy danych'],
+  last_backup: [/^(?:Storage Monitor )?(?:Last automatic backup|Ostatnia automatyczna kopia)$/, 'Last automatic backup', 'Ostatnia automatyczna kopia'],
+  problem: [/^(?:Storage Monitor )?(?:Storage problem|Problem z miejscem)$/, 'Storage problem', 'Problem z miejscem']};
+function smonEntityLabel(hass, id, key, pl) {
+  const registered = hass?.entities?.[id]?.name, device = hass?.devices?.[hass?.entities?.[id]?.device_id];
+  const prefix = device?.name_by_user || device?.name || '', full = String(hass?.states?.[id]?.attributes?.friendly_name || '');
+  const name = typeof registered === 'string' && registered ? registered
+    : prefix && full.startsWith(prefix + ' ') && full.length > prefix.length + 1 ? full.slice(prefix.length + 1) : full;
+  const own = SMON_ENTITY_LABELS[key], match = own && name.match(own[0]);
+  return match ? own[pl ? 2 : 1].replace('{fs}', match[1]) : name || id;
+}
 const _smonLive = state => state && !['unavailable', 'unknown', ''].includes(state.state) ? state : null;
 // Recorder database size in MiB, or null when the integration has not measured it.
 function smonDatabaseSize(hass) {
@@ -2829,6 +2846,13 @@ class HAStorageMonitor extends HTMLElement {
   }
 
   _label(en, pl) { return this._lang === 'pl' ? pl : en; }
+  // 5.4.6: why the overview has no system version, and where to find it.
+  _osWhy(source) {
+    const where = this._label(' See Settings → About.', ' Wersję pokazuje Ustawienia → Informacje.');
+    if (source === 'local_fs_samples') return this._label('The integration measures the filesystems Home Assistant can see; it does not read the operating system.', 'Integracja mierzy systemy plików widoczne dla Home Assistant; nie odczytuje systemu operacyjnego.') + where;
+    if (source === 'ha_entities') return this._label('The values come from sensor entities, which do not report the operating system.', 'Wartości pochodzą z encji czujników, które nie podają systemu operacyjnego.') + where;
+    return this._label('The Supervisor did not return the system version (no answer from /os/info and /host/info).', 'Supervisor nie zwrócił wersji systemu (brak odpowiedzi z /os/info i /host/info).') + where;
+  }
 
   _copy(key) { return STORAGE_PRESENTATION_TEXT[this._lang === 'pl' ? 'pl' : 'en'][key] || key; }
 
@@ -4265,7 +4289,6 @@ class HAStorageMonitor extends HTMLElement {
       const diskUsed = measurement(hostInfo?.disk_used ?? hostInfo?.data?.disk_used);
       const diskFree = measurement(hostInfo?.disk_free ?? hostInfo?.data?.disk_free);
       const hostname = hostInfo?.hostname || hostInfo?.data?.hostname || 'homeassistant';
-      const os = hostInfo?.operating_system || hostInfo?.data?.operating_system || 'N/A';
 
       // Build storage breakdown
       // /addons already lists installed add-ons. An unknown runtime state
@@ -4377,7 +4400,8 @@ class HAStorageMonitor extends HTMLElement {
         totalBackupsMB,
         addonCount: addonSizes.length,
         intCount: intCount,
-        osVersion: osInfo?.version || osInfo?.data?.version || 'N/A',
+        // Home Assistant OS reports its version; a Supervised install names its host system.
+        osVersion: osInfo?.version || osInfo?.data?.version || hostInfo?.operating_system || hostInfo?.data?.operating_system || null,
         hostname: hostname
       };
     } catch (e) {
@@ -4539,7 +4563,7 @@ class HAStorageMonitor extends HTMLElement {
       css.textContent='[data-storage-dashboard-footer]{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:12px 16px}[data-storage-dashboard-footer] button,[data-storage-dashboard-footer] select{min-width:44px;min-height:44px;max-width:100%;font:inherit;font-size:14px;color:var(--primary-text-color);background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:8px;padding:8px}[data-storage-dashboard-footer] :focus-visible{outline:3px solid var(--primary-color);outline-offset:2px}';
       const label=this.ownerDocument.createElement('label'),select=this.ownerDocument.createElement('select');
       select.dataset.storageDashboardVariant='';label.append(select);
-      for (const value of ['button','tile','compact','full']) {const option=this.ownerDocument.createElement('option');option.value=value;option.textContent=value[0].toUpperCase()+value.slice(1);select.append(option);}
+      for (const value of ['button','tile','compact','full']) {const option=this.ownerDocument.createElement('option');option.value=value;select.append(option);}
       select.value=this._placementVariantV53||'compact';
       select.addEventListener('change',()=>{this._placementVariantV53=select.value;this._placementGuardV53?.observe();});
       const button=this.ownerDocument.createElement('button');button.type='button';button.dataset.storageDashboardAdd='';
@@ -4554,6 +4578,9 @@ class HAStorageMonitor extends HTMLElement {
       footer.append(css,label,button);card.append(footer);
     }
     footer.querySelector('select').setAttribute('aria-label',this._label('Dashboard card variant','Wariant karty na dashboardzie'));
+    // 5.4.6: the sizes use the editor's names in the user's language (Przycisk, Kafelek, Kompaktowa, Pełna).
+    const sizes={button:['Button','Przycisk'],tile:['Tile','Kafelek'],compact:['Compact','Kompaktowa'],full:['Full','Pełna']};
+    for (const option of footer.querySelectorAll('option')) option.textContent=this._label(...sizes[option.value]);
     footer.querySelector('[data-storage-dashboard-add]').textContent=this._label('Add to my dashboard','Dodaj do mojego dashboardu');
     if (this._dashboardPlacementMountV53 && !this._dashboardPlacementMountV53.isConnected) root.append(this._dashboardPlacementMountV53);
     this._dashboardPlacementV53?.update();
@@ -4682,11 +4709,9 @@ class HAStorageMonitor extends HTMLElement {
   // and no administrator-only control; a row opens the entity details.
   _householdHtml() {
     const hass = this._hass, states = hass?.states || {}, ids = smonEntityIds(hass), format = this._formatUi();
-    const deviceName = id => { const device = hass?.devices?.[hass?.entities?.[id]?.device_id]; return device?.name_by_user || device?.name || ''; };
-    const name = id => {
-      const full = String(states[id]?.attributes?.friendly_name || id), prefix = deviceName(id);
-      return prefix && full.startsWith(prefix + ' ') && full.length > prefix.length + 1 ? full.slice(prefix.length + 1) : full;
-    };
+    // 5.4.6: labels follow the user's language, not the server's; a name the user set is kept.
+    const name = id => smonEntityLabel(hass, id, ['used_percent', 'full_in_days'].find(key => ids[key].includes(id)) ||
+      ['database_size', 'last_backup', 'problem'].find(key => ids[key] === id), this._lang === 'pl');
     const number = id => { const state = _smonLive(states[id]), value = state ? Number(state.state) : NaN; return Number.isFinite(value) ? value : null; };
     const rows = [];
     const row = (id, value, level, bar = null, why = '') => rows.push('<li><button type="button" data-smon-entity="' + _esc(id) + '" data-level="' + level + '">' +
@@ -5512,7 +5537,8 @@ ${STORAGE_PRESENTATION_CSS}
           <div class="gi-row"><span>${this._label('Used', 'Zajęte')}</span><span class="gi-val">${d.diskUsed == null ? 'N/A' : d.diskUsed.toFixed(1) + ' ' + (d.unit || 'GB')}</span></div>
           <div class="gi-row"><span>${d.freeComputed ? this._label('Free (calculated)', 'Wolne (obliczone)') : this._label('Free', 'Wolne')}</span><span class="gi-val">${d.diskFree == null ? 'N/A' : d.diskFree.toFixed(1) + ' ' + (d.unit || 'GB')}</span></div>
           <div class="gi-row"><span>${d.source === 'ha_entities' ? this._label('Filesystem', 'Filesystem') : this._label('Host', 'Host')}</span><span class="gi-val">${_esc(d.hostname)}</span></div>
-          <div class="gi-row"><span>${this._label('OS', 'System')}</span><span class="gi-val">${_esc(d.osVersion)}</span></div>
+          <div class="gi-row"><span>${this._label('OS', 'System')}</span><span class="gi-val">${d.osVersion && d.osVersion !== 'N/A' ? `${_esc(d.osVersion)}` : this._label('Not read', 'Nie odczytano')}</span></div>
+          ${d.osVersion && d.osVersion !== 'N/A' ? '' : `<div class="gi-why" data-smon-os-why style="font-size:12px;line-height:1.35;color:var(--secondary-text-color,var(--bento-text-secondary))">${this._osWhy(d.source)}</div>`}
         </div>
       </div>
 

@@ -57,7 +57,8 @@ test('a household member reads why the used share and the forecast have no value
     assert.equal(f.value(IDS.days), 'Collecting data');
     assert.match(f.why(IDS.days), /collected since \S/);
     assert.match(f.why(IDS.days), /needs 24 hours of regular readings, about \S/);
-    for (const id of [IDS.used, IDS.days]) assert.doesNotMatch(f.row(id).textContent, /—/);
+    // The value and its explanation are never a bare dash (5.4.6 names use "/config — used").
+    for (const id of [IDS.used, IDS.days]) assert.doesNotMatch(f.value(id) + f.why(id), /—/);
     assert.deepEqual(f.calls, [], 'household view makes no request');
   } finally { f.dom.window.close(); }
 });
@@ -162,5 +163,60 @@ test('a double tap on Refresh sends one read, the next tap after it finished rea
     release(); await settle();
     button.click(); await settle();
     assert.equal(host(), 2, 'a later tap reads again');
+  } finally { f.dom.window.close(); }
+});
+
+test('5.4.6: household entity names follow the user language, not the server, and keep names the user set', () => {
+  const name = (f, id) => f.row(id).querySelector('.smon-h-name').firstChild.textContent;
+  // Polish user, English server: friendly_name and the registry name are English.
+  const f = setup({ language: 'pl', states: {
+    [IDS.used]: { state: '40', attributes: { friendly_name: 'Storage Monitor /config used', unit_of_measurement: '%' } },
+    [IDS.days]: { state: '120', attributes: { friendly_name: 'Storage Monitor /config days until full' } },
+  } });
+  try {
+    f.hass.entities[IDS.db].name = 'Database size';
+    f.hass.entities[IDS.problem].name = 'Storage problem';
+    f.card.hass = { ...f.hass };
+    assert.equal(name(f, IDS.used), '/config — zajęte');
+    assert.equal(name(f, IDS.days), '/config — dni do zapełnienia');
+    assert.equal(name(f, IDS.db), 'Rozmiar bazy danych');
+    assert.equal(name(f, IDS.backup), 'Ostatnia automatyczna kopia');
+    assert.equal(name(f, IDS.problem), 'Problem z miejscem');
+    // A name the user set in the entity registry is kept as written.
+    f.hass.entities[IDS.db].name = 'Baza Recordera';
+    f.hass.entities[IDS.used].name = 'Dysk główny';
+    f.card.hass = { ...f.hass, entities: { ...f.hass.entities } };
+    assert.equal(name(f, IDS.db), 'Baza Recordera');
+    assert.equal(name(f, IDS.used), 'Dysk główny');
+  } finally { f.dom.window.close(); }
+  // English user, Polish server.
+  const g = setup({ language: 'en', states: {
+    [IDS.used]: { state: '40', attributes: { friendly_name: '/config zajęte', unit_of_measurement: '%' } },
+    [IDS.db]: { state: '512', attributes: { friendly_name: 'Rozmiar bazy danych', unit_of_measurement: 'MiB', device_class: 'data_size' } },
+  } });
+  try {
+    assert.equal(name(g, IDS.used), '/config — used');
+    assert.equal(name(g, IDS.db), 'Database size');
+  } finally { g.dom.window.close(); }
+});
+
+test('5.4.6: the overview says why the system version is unknown instead of N/A', () => {
+  const f = setup({ admin: true });
+  try {
+    const base = { diskTotal: 100, diskUsed: 50, diskFree: 50, usedPercent: 50, hostname: '/config', categories: [] };
+    const system = html => { const doc = new JSDOM(html).window.document; const row = [...doc.querySelectorAll('.gi-row')].find(r => /^(OS|System)$/.test(r.firstElementChild.textContent));
+      return { value: row.lastElementChild.textContent, why: doc.querySelector('[data-smon-os-why]')?.textContent || '' }; };
+    for (const language of ['en', 'pl']) {
+      f.card._lang = language;
+      for (const [source, reason] of [['local_fs_samples', language === 'pl' ? /nie odczytuje systemu/ : /does not read the operating system/],
+        ['ha_entities', language === 'pl' ? /encji czujników/ : /sensor entities/], ['supervisor', /\/os\/info/]]) {
+        const shown = system(f.card._renderOverview({ ...base, source, osVersion: source === 'supervisor' ? null : 'N/A' }));
+        assert.equal(shown.value, language === 'pl' ? 'Nie odczytano' : 'Not read', source);
+        assert.match(shown.why, reason, source);
+        assert.match(shown.why, language === 'pl' ? /Ustawienia → Informacje/ : /Settings → About/);
+      }
+    }
+    const known = system(f.card._renderOverview({ ...base, source: 'supervisor', osVersion: '17.0' }));
+    assert.equal(known.value, '17.0'); assert.equal(known.why, '');
   } finally { f.dom.window.close(); }
 });

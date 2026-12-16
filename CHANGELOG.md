@@ -13,11 +13,14 @@
 **Fixed**
 
 - Since 5.4.0 the integration did not start on older Home Assistant versions, including 2025.2 (the refresh action used an option that Home Assistant added later). It starts again on every supported version; the refresh and test actions still accept only administrators, automations and scripts.
+- The size picker next to *Add to my dashboard* showed the sizes in English (for example *Compact*) on a Polish card. They now use the same names as the card editor: Przycisk, Kafelek, Kompaktowa, Pełna.
 
 **Changed**
 
 - Household members read a short note that values are read automatically and which views are for administrators.
 - Tapping Refresh twice while a read is running sends one read instead of two.
+- Household members see the Storage Monitor values named in their own language, also when the Home Assistant server uses another one (for example *Rozmiar bazy danych* instead of *Database size*). Filesystems keep their mount name, such as */config — zajęte*, and a name you gave an entity yourself is kept.
+- The overview no longer shows *System: N/A*. When the system version is not known, it says why (the integration and sensor entities do not read the operating system, or the Supervisor did not return it) and where to find it. A Supervised install shows its host system.
 
 **Unchanged**
 

@@ -16,6 +16,13 @@ async function setup(config={}){
 test('admin Full exposes local placement configuration without reads or another backend',async()=>{
  const f=await setup();try{const footer=f.card.shadowRoot.querySelector('[data-storage-dashboard-footer]');assert.ok(footer);assert.equal(f.calls.length,0);const config=f.card._placementConfigV53();assert.equal(config.type,'custom:ha-storage-monitor');assert.equal(config.variant,'compact');assert.equal(config.measured_history.scope,'QA disk');config.future.keep=false;assert.equal(f.card._config.future.keep,true);f.card.hass={...f.hass,language:'pl',locale:{...f.hass.locale,language:'pl'}};assert.match(f.card.shadowRoot.querySelector('[data-storage-dashboard-add]').textContent,/dashboardu/);assert.equal(f.calls.length,0);}finally{f.close();}
 });
+test('5.4.6: the size picker under Add to my dashboard names every size in the user language',async()=>{
+ const f=await setup();try{const names=()=>[...f.card.shadowRoot.querySelectorAll('[data-storage-dashboard-variant] option')].map(o=>o.value+':'+o.textContent);
+  assert.deepEqual(names(),['button:Button','tile:Tile','compact:Compact','full:Full']);
+  f.card.hass={...f.hass,language:'pl',locale:{...f.hass.locale,language:'pl'}};
+  assert.deepEqual(names(),['button:Przycisk','tile:Kafelek','compact:Kompaktowa','full:Pełna']);
+  assert.equal(f.card.shadowRoot.querySelector('[data-storage-dashboard-variant]').value,'compact');}finally{f.close();}
+});
 test('native placement has Storage-only inert preview and exact Add/Undo preserving foreign fields',async()=>{
  const f=await setup();try{const before=clone(f.stored);await f.open();const preview=f.q('[data-preview] ha-storage-monitor');assert.ok(preview);assert.equal(preview.preview,true);assert.equal(preview.inert,true);assert.equal(preview._config.variant,'compact');assert.equal(preview._config.measured_history.scope,'QA disk');assert.equal(preview.shadowRoot.querySelector('[data-storage-dashboard-footer]'),null);f.q('[data-add]').click();await f.flush();assert.equal(f.saves().length,1);assert.equal(f.stored.views[0].sections[0].cards[0].type,'custom:ha-storage-monitor');f.q('[data-undo]').click();await f.flush();assert.equal(f.saves().length,2);assert.deepEqual(f.stored,before);}finally{f.close();}
 });
