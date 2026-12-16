@@ -51,16 +51,16 @@ console.log(JSON.stringify(result));d.window.close();
         source = CARD_PATH.read_text(encoding="utf-8")
 
         for expression in (
-            "${_esc(d.hostname)}",
+            "_esc(d.hostname) : this._na()}",
             "${_esc(d.osVersion)}",
             'title="${_esc(c.name)}: ${this._categorySize(c.size)}"',
             "_esc(String(c.name ?? '').split(' ')[0])",
             "${_esc(c.name)}",
             "${_esc(i.title || i.domain)}",
             "${_esc(i.domain)}",
-            "${_esc(i.state || 'unknown')}",
+            "${_esc(this._rawState(i.state))}",
             "${_esc(i.source || 'N/A')}",
-            "${_esc(b.type || 'N/A')}",
+            "${_esc(b.type || this._na('short'))}",
             "${_esc(s.desc)}",
             'title="' + "' + _esc(item.name) + '" + '">' + "' + _esc(item.name) + '" + "</div>'",
         ):

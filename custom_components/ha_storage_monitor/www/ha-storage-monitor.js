@@ -827,6 +827,8 @@ const STORAGE_HISTORY_CSS = `
 
 const FAMILY_NAV='.tabs',FAMILY_ATTR='data-tab',FAMILY_ACTIVE='active';
 // Add-on details (disk usage) change slowly; the list is still read on every refresh.
+// The box of the card's inline notes (padding, tint, radius, space below).
+const SMON_NOTE_STYLE = 'padding:8px 12px;background:rgba(59,130,246,0.06);border-radius:8px;margin:0 0 12px;line-height:1.45;color:var(--bento-text-secondary,#64748b);';
 // The Integration's sample interval (runtime.SAMPLE_SECONDS).
 const SMON_SAMPLE_MS = 30 * 60 * 1000;
 const STORAGE_ADDON_INFO_TTL_MS = 15 * 60 * 1000;
@@ -5569,15 +5571,15 @@ ${STORAGE_PRESENTATION_CSS}
             <circle class="gauge-fill" cx="50" cy="50" r="40" style="stroke:${fillColor};stroke-dasharray:${(usedPct/100)*circ} ${circ}" />
           </svg>
           <div class="gauge-text">
-            <div class="gauge-pct">${d.usedPercent == null ? 'N/A' : usedPct + '%'}</div>
+            <div class="gauge-pct">${d.usedPercent == null ? this._na('short') : usedPct + '%'}</div>
             <div class="gauge-label">${this._label('used', 'zajęte')}</div>
           </div>
         </div>
         <div class="gauge-info">
-          <div class="gi-row"><span>${this._label('Total', 'Łącznie')}</span><span class="gi-val">${d.diskTotal == null ? 'N/A' : d.diskTotal.toFixed(1) + ' ' + (d.unit || 'GB')}</span></div>
-          <div class="gi-row"><span>${this._label('Used', 'Zajęte')}</span><span class="gi-val">${d.diskUsed == null ? 'N/A' : d.diskUsed.toFixed(1) + ' ' + (d.unit || 'GB')}</span></div>
-          <div class="gi-row"><span>${d.freeComputed ? this._label('Free (calculated)', 'Wolne (obliczone)') : this._label('Free', 'Wolne')}</span><span class="gi-val">${d.diskFree == null ? 'N/A' : d.diskFree.toFixed(1) + ' ' + (d.unit || 'GB')}</span></div>
-          <div class="gi-row"><span>${d.source === 'ha_entities' ? this._label('Filesystem', 'System plików') : this._label('Host', 'Host')}</span><span class="gi-val">${_esc(d.hostname)}</span></div>
+          <div class="gi-row"><span>${this._label('Total', 'Łącznie')}</span><span class="gi-val">${d.diskTotal == null ? this._na() : d.diskTotal.toFixed(1) + ' ' + (d.unit || 'GB')}</span></div>
+          <div class="gi-row"><span>${this._label('Used', 'Zajęte')}</span><span class="gi-val">${d.diskUsed == null ? this._na() : d.diskUsed.toFixed(1) + ' ' + (d.unit || 'GB')}</span></div>
+          <div class="gi-row"><span>${d.freeComputed ? this._label('Free (calculated)', 'Wolne (obliczone)') : this._label('Free', 'Wolne')}</span><span class="gi-val">${d.diskFree == null ? this._na() : d.diskFree.toFixed(1) + ' ' + (d.unit || 'GB')}</span></div>
+          <div class="gi-row"><span>${d.source === 'ha_entities' ? this._label('Filesystem', 'System plików') : this._label('Host', 'Host')}</span><span class="gi-val">${d.hostname && d.hostname !== 'N/A' ? _esc(d.hostname) : this._na()}</span></div>
           <div class="gi-row"><span>${this._label('OS', 'System')}</span><span class="gi-val">${d.osVersion && d.osVersion !== 'N/A' ? `${_esc(d.osVersion)}` : this._label('Not read', 'Nie odczytano')}</span></div>
           ${d.osVersion && d.osVersion !== 'N/A' ? '' : `<div class="gi-why" data-smon-os-why style="font-size:12px;line-height:1.35;color:var(--secondary-text-color,var(--bento-text-secondary))">${this._osWhy(d.source)}</div>`}
         </div>
@@ -5605,7 +5607,7 @@ ${STORAGE_PRESENTATION_CSS}
             <div class="cat-dot" style="background:${c.color}"></div>
             <span class="cat-icon">${c.icon}</span>
             <div class="cat-info">
-              <div class="cat-name">${_esc(c.name)}${c.items ? ` (${(c.name === this._categoryLabel('Backups') && d.backupsAvailable === false) || (c.name === this._categoryLabel('Add-ons') && d.addonsAvailable === false) ? 'N/A' : c.items.length})` : ''}</div>
+              <div class="cat-name">${_esc(c.name)}${c.items ? ` (${(c.name === this._categoryLabel('Backups') && d.backupsAvailable === false) || (c.name === this._categoryLabel('Add-ons') && d.addonsAvailable === false) ? this._na() : c.items.length})` : ''}</div>
               <div class="cat-size">${c.measured === false ? this._label('Not measured', 'Nie zmierzono') : this._categorySize(c.size)}${c.partial ? this._label(' (partial — some unavailable)', ' (częściowo — brak części pomiarów)') : (c.estimated ? this._label(' (estimated)', ' (szacunek)') : '')}</div>
               ${this._categoryWhy(c) ? `<div class="cat-why" data-smon-why style="font-size:11px;line-height:1.35;color:var(--secondary-text-color,var(--bento-text-secondary))">${_esc(this._categoryWhy(c))}</div>` : ''}
             </div>
@@ -5628,9 +5630,11 @@ ${STORAGE_PRESENTATION_CSS}
     const sortedAddons = [...d.addons].sort((a, b) => this._sortAsc ? a.size - b.size : b.size - a.size);
     const sortedInts = [...(d.integrations || [])].sort((a, b) => String(a.source || '').localeCompare(String(b.source || '')));
 
-    return `
-      ${d.addonsAvailable === false ? this._inventoryNote('addons', d) : sizeNote}
-      <h3 style="margin:0 0 12px;font-size:15px;color:var(--bento-text,#1e293b);">\u{1F9E9} ${this._t.addons} (${d.addonsAvailable === false ? 'N/A' : d.addons.length})</h3>
+    // 5.4.6: a list the card cannot read is explained once, without empty
+    // headings or a second generic message; real data is shown as before.
+    const addonSection = d.addonsAvailable === false ? this._inventoryNote('addons', d) : `
+      ${sizeNote}
+      <h3 style="margin:0 0 12px;font-size:15px;color:var(--bento-text,#1e293b);">\u{1F9E9} ${this._t.addons} (${d.addons.length})</h3>
       <div class="table-container">
         <table class="entity-table">
           <thead><tr>
@@ -5644,20 +5648,24 @@ ${STORAGE_PRESENTATION_CSS}
             ${sortedAddons.map(a => `
               <tr>
                 <td title="${_esc(a.slug)}">${_esc(a.name)}</td>
-                <td>${a.measured ? this._fmtSize(a.size) : 'N/A'}</td>
-                <td><span style="color:${a.state === 'started' ? '#4caf50' : '#9e9e9e'}">\u25CF ${_esc(a.state || 'N/A')}</span></td>
+                <td>${a.measured ? this._fmtSize(a.size) : this._na('size')}</td>
+                <td><span style="color:${a.state === 'started' ? '#4caf50' : '#9e9e9e'}">\u25CF ${_esc(this._rawState(a.state))}</span></td>
                 <td>${_esc(a.version || '-')}</td>
                 <td>${a.measured && a.size > 0 ? `<span class="size-bar" style="width:${Math.max(4, (a.size / maxAddonSize) * 100)}px;background:#4caf50"></span>` : ''}</td>
               </tr>
             `).join('')}
           </tbody>
         </table>
-      </div>
-
-      <h3 style="margin:24px 0 12px;font-size:15px;color:var(--bento-text,#1e293b);">\u{1F50C} ${this._t.integrations} (${d.integrationsAvailable === false ? 'N/A' : (d.integrations || []).length})</h3>
+      </div>`;
+    // Only the Supervisor read asks for the integration list. Elsewhere it is
+    // never read, so nothing is said; a failed read is said once.
+    if (d.integrationsAvailable === false && !(d.integrations || []).length)
+      return addonSection + (d.source === 'supervisor' ? `<div class="note-box" data-smon-inventory="integrations" style="${SMON_NOTE_STYLE}margin-top:12px;">${_esc(this._t.integrationListUnavailable)}</div>` : '');
+    return addonSection + `
+      <h3 style="margin:24px 0 12px;font-size:15px;color:var(--bento-text,#1e293b);">\u{1F50C} ${this._t.integrations} (${(d.integrations || []).length})</h3>
       <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
-        <div style="padding:6px 12px;background:rgba(33,150,243,0.08);border-radius:8px;font-size:12px;color:var(--bento-text-secondary,#64748b);">${this._label('Config entries:', 'Wpisy integracji:')} ${d.integrationsAvailable === false ? 'N/A' : (d.integrations || []).length}</div>
-        <div style="padding:6px 12px;background:rgba(76,175,80,0.08);border-radius:8px;font-size:12px;color:var(--bento-text-secondary,#64748b);">\u{1F4CA} ${this._t.estStorage}: N/A</div>
+        <div style="padding:6px 12px;background:rgba(33,150,243,0.08);border-radius:8px;font-size:12px;color:var(--bento-text-secondary,#64748b);">${this._label('Config entries:', 'Wpisy integracji:')} ${(d.integrations || []).length}</div>
+        <div style="padding:6px 12px;background:rgba(76,175,80,0.08);border-radius:8px;font-size:12px;color:var(--bento-text-secondary,#64748b);">\u{1F4CA} ${this._t.estStorage}: ${this._label('N/A (Home Assistant does not report it)', 'nie mierzony (Home Assistant go nie podaje)')}</div>
       </div>
       <div class="table-container">
         <table class="entity-table">
@@ -5668,14 +5676,13 @@ ${STORAGE_PRESENTATION_CSS}
             <th>Status</th>
           </tr></thead>
           <tbody>
-            ${d.integrationsAvailable === false ? `<tr><td colspan="4">${this._t.integrationListUnavailable}</td></tr>` : ''}
             ${sortedInts.slice(0, 60).map(i => {
               return `
               <tr>
                 <td>${_esc(i.title || i.domain)}</td>
                 <td><code style="font-size:11px;background:rgba(0,0,0,0.05);padding:2px 6px;border-radius:4px;">${_esc(i.domain)}</code></td>
-                <td>${_esc(i.source || 'N/A')}</td>
-                <td><span style="color:${i.state === 'loaded' ? '#4caf50' : i.state === 'setup_error' ? '#f44336' : '#9e9e9e'}">\u25CF ${_esc(i.state || 'unknown')}</span></td>
+                <td>${_esc(i.source || this._na('short'))}</td>
+                <td><span style="color:${i.state === 'loaded' ? '#4caf50' : i.state === 'setup_error' ? '#f44336' : '#9e9e9e'}">\u25CF ${_esc(this._rawState(i.state))}</span></td>
               </tr>`;
             }).join('')}
             ${(d.integrations || []).length > 60 ? `<tr><td colspan="4" style="text-align:center;color:var(--bento-text-secondary,#64748b);font-size:12px;">... ${this._t.and} ${(d.integrations || []).length - 60} ${this._t.more}</td></tr>` : ''}
@@ -5684,6 +5691,13 @@ ${STORAGE_PRESENTATION_CSS}
       </div>
     `;
   }
+
+  // 5.4.6: a value the card did not read or measure. English keeps N/A; Polish
+  // says it in words (the convention of Nie odczytano / Nie zmierzono).
+  _na(kind = 'read') {
+    return this._lang === 'pl' ? (kind === 'size' ? 'Nie zmierzono' : kind === 'short' ? '—' : 'Nie odczytano') : 'N/A';
+  }
+  _rawState(state) { return state || this._label('unknown', 'nieznany'); }
 
   // 5.4.6: why the add-on or backup list is missing and what can be done.
   // Only the Supervisor read lists them. The Integration and a sensor pair
@@ -5713,7 +5727,7 @@ ${STORAGE_PRESENTATION_CSS}
           'Ta karta wylicza kopie zapasowe tylko z Supervisora (Home Assistant OS lub Supervised), a ta instalacja go nie ma.')) +
         this._label(' Your backups are in ', ' Kopie zapasowe są w: ') + backups + '.';
     }
-    return '<div class="note-box" data-smon-inventory="' + kind + '">' + _esc(text) + (retry
+    return '<div class="note-box" data-smon-inventory="' + kind + '" style="' + SMON_NOTE_STYLE + '">' + _esc(text) + (retry
       ? ' <button type="button" data-smon-retry>' + _esc(this._label('Try again', 'Spróbuj ponownie')) + '</button>' : '') + '</div>';
   }
 
@@ -5735,9 +5749,9 @@ ${STORAGE_PRESENTATION_CSS}
             ${d.backups.map(b => `
               <tr>
                 <td title="${_esc(b.slug)}">${_esc(b.name)}</td>
-                <td>${b.measured === false ? 'N/A' : this._fmtSize(b.size)}</td>
+                <td>${b.measured === false ? this._na('size') : this._fmtSize(b.size)}</td>
                 <td>${b.date ? this._timeMarkup(Date.parse(b.date)) : '-'}</td>
-                <td>${_esc(b.type || 'N/A')}</td>
+                <td>${_esc(b.type || this._na('short'))}</td>
                 <td>${b.measured === false ? '' : `<span class="size-bar" style="width:${Math.max(4, (b.size / maxSize) * 100)}px;background:#9c27b0"></span>`}</td>
               </tr>
             `).join('')}
@@ -5819,10 +5833,10 @@ ${STORAGE_PRESENTATION_CSS}
       </div>
       <div style="padding:8px 12px;background:rgba(59,130,246,0.06);border-radius:8px;margin-bottom:12px;font-size:12px;color:var(--bento-text-secondary,#64748b);">
         \u{1F4CA} ${this._t.dataLimited} &mdash;
-        ${L ? 'To lista ścieżek, nie pomiar katalogów. Rozmiary: N/A; kopie mogą znajdować się także poza lokalnym dyskiem.' : 'This is a path inventory, not a directory measurement. Sizes are N/A; backups may also be stored off the local disk.'}
-        ${this._t.disk} <strong>${d.diskUsed == null ? 'N/A' : d.diskUsed.toFixed(1)} / ${d.diskTotal == null ? 'N/A' : d.diskTotal.toFixed(1)} ${_esc(d.unit || 'GB')} (${d.usedPercent == null ? 'N/A' : d.usedPercent + '%'})</strong>
-        &bull; ${d.integrationsAvailable === false ? 'N/A' : (d.integrations || []).length} ${this._t.integrationsDetected}
-        &bull; ${d.addonsAvailable === false ? 'N/A' : (d.addons || []).length} ${this._t.addonsText}
+        ${L ? 'To lista ścieżek, nie pomiar katalogów. Rozmiary nie są mierzone; kopie mogą znajdować się także poza lokalnym dyskiem.' : 'This is a path inventory, not a directory measurement. Sizes are N/A; backups may also be stored off the local disk.'}
+        ${this._t.disk} <strong>${d.diskUsed == null ? this._na('short') : d.diskUsed.toFixed(1)} / ${d.diskTotal == null ? this._na('short') : d.diskTotal.toFixed(1)} ${_esc(d.unit || 'GB')} (${d.usedPercent == null ? this._na() : d.usedPercent + '%'})</strong>
+        &bull; ${d.integrationsAvailable === false ? this._na() : (d.integrations || []).length} ${this._t.integrationsDetected}
+        &bull; ${d.addonsAvailable === false ? this._na() : (d.addons || []).length} ${this._t.addonsText}
       </div>
       <div class="table-container">
         <table class="entity-table">
@@ -5836,7 +5850,7 @@ ${STORAGE_PRESENTATION_CSS}
             ${sorted.map(e => `
               <tr>
                 <td>${e.icon} <code style="font-size:12px;">${_esc(e.path)}</code></td>
-                <td style="white-space:nowrap;">${e.size == null ? 'N/A' : this._fmtSize(e.size)}</td>
+                <td style="white-space:nowrap;">${e.size == null ? this._na('size') : this._fmtSize(e.size)}</td>
                 <td style="font-size:12px;color:var(--bento-text-secondary,#64748b);">${_esc(e.desc)}</td>
                 <td>${e.size == null ? '' : `<span class="size-bar" style="width:${Math.max(4, (e.size / maxSize) * 100)}px;background:${e.type === 'file' ? '#ff9800' : '#3b82f6'}"></span>`}</td>
               </tr>

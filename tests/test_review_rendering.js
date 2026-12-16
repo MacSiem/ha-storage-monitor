@@ -174,7 +174,8 @@ async function verifyMeasuredStorageOnly() {
   await card._loadStorageData();
   assert.equal(card._storageData.intCount, null);
   assert.equal(card._storageData.integrationsAvailable, false);
-  assert.match(card._renderAddonsAndIntegrations(card._storageData), /Config entries: N\/A/);
+  assert.match(card._renderAddonsAndIntegrations(card._storageData), /data-smon-inventory="integrations"[^>]*>Integration list unavailable/);
+  assert.doesNotMatch(card._renderAddonsAndIntegrations(card._storageData), /Config entries: N\/A|Integrations \(N\/A\)/);
   assert.match(card._renderIntegrations(card._storageData), /Integration list unavailable/);
   // Match the production failure: every installed add-on lacks disk_usage.
   card._hass.callWS = message => message.endpoint === '/addons/sample/info'

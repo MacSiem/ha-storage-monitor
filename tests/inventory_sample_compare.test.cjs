@@ -99,3 +99,65 @@ for (const language of ['en', 'pl']) test(`the overview explains the numbers of 
     assert.match(el._renderOverview({ ...native, hostname: '/config', usedPercent: 29, categories: [], osVersion: 'N/A' }), /data-smon-ha-compare/);
   } finally { dom.window.close(); }
 });
+
+// Round 3: the Add-ons and Backups tabs in the three variants, and no N/A in Polish.
+const text = (dom, html) => dom.window.document.createRange().createContextualFragment(html).textContent.replace(/\s+/g, ' ').trim();
+const unread = { addons: [], backups: [], integrations: [], addonsAvailable: false, backupsAvailable: false, integrationsAvailable: false };
+const supervisorData = { ...supervisor, addonsAvailable: true, backupsAvailable: true, integrationsAvailable: true,
+  addons: [{ slug: 'core_ssh', name: 'SSH', state: 'started', version: '9.0', size: 0, measured: false }, { slug: 'x', name: 'X', state: '', version: '', size: 0, measured: false }],
+  integrations: [{ domain: 'hue', title: 'Hue', source: 'user', state: 'loaded' }, { domain: 'met', title: 'Met', source: '', state: '' }],
+  backups: [{ slug: 'b1', name: 'Nightly', size: 0, measured: false, date: '2026-12-16T03:00:00Z', type: '' }] };
+
+for (const language of ['en', 'pl']) test(`Add-ons and Backups tabs show one explanation and no empty headings in ${language}`, () => {
+  for (const [components, source] of [[['hassio'], 'local_fs_samples'], [[], 'local_fs_samples'], [['hassio'], 'ha_entities']]) {
+    const { dom, el } = card(language, components);
+    try {
+      const d = { ...native, ...unread, source };
+      const addons = el._renderAddonsAndIntegrations(d), backups = el._renderBackups(d);
+      for (const html of [addons, backups]) {
+        assert.equal((html.match(/class="note-box"/g) || []).length, 1, 'one note');
+        assert.doesNotMatch(html, /<h3|N\/A|\(permissions or API\)|\(uprawnienia lub API\)|data-smon-retry/);
+        assert.match(html, /style="padding:8px 12px;background:rgba\(59,130,246,0\.06\);border-radius:8px;margin:0 0 12px;/, 'spaced like the other notes');
+      }
+    } finally { dom.window.close(); }
+  }
+  // An integration list that was read is shown even when add-ons are not.
+  const { dom, el } = card(language, ['hassio']);
+  try {
+    const html = el._renderAddonsAndIntegrations({ ...native, ...unread, integrationsAvailable: true, integrations: supervisorData.integrations });
+    assert.match(html, /data-smon-inventory="addons"/);
+    assert.match(text(dom, html), language === 'pl' ? /Integracje \(2\)/ : /Integrations \(2\)/);
+  } finally { dom.window.close(); }
+});
+
+for (const language of ['en', 'pl']) test(`Supervisor mode shows real lists, and one retry note per failed list in ${language}`, () => {
+  const { dom, el } = card(language, ['hassio']);
+  try {
+    const pl = language === 'pl';
+    const shown = text(dom, el._renderAddonsAndIntegrations(supervisorData));
+    assert.match(shown, pl ? /Dodatki \(2\)/ : /Add-ons \(2\)/);
+    assert.match(shown, pl ? /Wpisy integracji: 2/ : /Config entries: 2/);
+    assert.match(shown, pl ? /Szacowany rozmiar: nie mierzony \(Home Assistant go nie podaje\)/ : /Est\. storage: N\/A \(Home Assistant does not report it\)/);
+    assert.match(text(dom, el._renderBackups(supervisorData)), /Nightly/);
+    const failed = el._renderAddonsAndIntegrations({ ...supervisor, ...unread });
+    assert.equal((failed.match(/data-smon-retry/g) || []).length, 1);
+    assert.match(failed, /data-smon-inventory="integrations"/);
+    assert.doesNotMatch(failed, /<h3|N\/A/);
+    assert.equal((el._renderBackups({ ...supervisor, ...unread }).match(/data-smon-retry/g) || []).length, 1);
+  } finally { dom.window.close(); }
+});
+
+test('the Polish card shows no N/A or unknown in its tabs', () => {
+  const { dom, el } = card('pl', ['hassio']);
+  try {
+    const empty = { source: 'supervisor', unit: 'GiB', diskTotal: null, diskUsed: null, diskFree: null, usedPercent: null, hostname: 'N/A', osVersion: 'N/A',
+      categories: [{ name: 'Backups', size: 0, measured: false, items: [] }, { name: 'Add-ons', size: 0, measured: false, items: [] }], ...unread };
+    for (const html of [el._renderOverview(empty), el._renderFiles(empty), el._renderAddonsAndIntegrations(supervisorData), el._renderBackups(supervisorData),
+      el._renderAddonsAndIntegrations({ ...native, ...unread }), el._renderBackups({ ...native, ...unread })]) {
+      const shown = text(dom, html);
+      assert.doesNotMatch(shown, /N\/A|\bunknown\b/, shown.slice(0, 200));
+    }
+    assert.match(text(dom, el._renderAddonsAndIntegrations(supervisorData)), /Nie zmierzono .*nieznany/);
+    assert.match(text(dom, el._renderOverview(empty)), /Łącznie\s*Nie odczytano/);
+  } finally { dom.window.close(); }
+});
