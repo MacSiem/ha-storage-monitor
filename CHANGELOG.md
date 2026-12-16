@@ -12,7 +12,7 @@
 
 **Fixed**
 
-- On Home Assistant 2025.2 to 2025.x the integration did not start since 5.4.0 (the refresh action used an option that Home Assistant added later). It starts again on every supported version; the refresh and test actions still accept only administrators, automations and scripts.
+- Since 5.4.0 the integration did not start on older Home Assistant versions, including 2025.2 (the refresh action used an option that Home Assistant added later). It starts again on every supported version; the refresh and test actions still accept only administrators, automations and scripts.
 
 **Changed**
 
