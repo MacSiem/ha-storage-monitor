@@ -134,7 +134,7 @@ async def async_setup_entry(hass, entry):
         if receipt:
             await frontend.async_unregister(hass, receipt)
         if isinstance(err, (RuntimeUnavailable, PersistenceError)):
-            # Cause and what to do in Settings -> Repairs; the file stays untouched.
+            # Cause and what to do in Settings -> System -> Repairs; the file stays untouched.
             report_history_unavailable(hass, entry.entry_id)
             raise ConfigEntryError("Stored history is unavailable; preserve it and restore a verified backup") from err
         raise

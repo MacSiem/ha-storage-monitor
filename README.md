@@ -282,7 +282,7 @@ administrator can:
 The action `ha_storage_monitor.send_test_notification` (administrators only)
 sends the same test from a script.
 
-Settings → Repairs is used only when you have to act and the problem does not
+Settings → System → Repairs is used only when you have to act and the problem does not
 go away by itself: the saved history cannot be read or saved (the file is kept
 unchanged; restore it from a backup or move it aside), or the Recorder database
 size cannot be measured (an unsupported database, or the size query fails
@@ -342,7 +342,7 @@ The disk sensors Home Assistant already provides work as well:
   sensors for a chosen mount point, for example `/`.
 
 The entity IDs below are examples; copy the real ones from **Settings →
-Entities**, because they depend on your language and installation.
+Devices & services → Entities**, because they depend on your language and installation.
 
 ```yaml
 # configuration.yaml: used space in percent from the Supervisor host sensors
@@ -579,9 +579,9 @@ dodatnich zmierzonych kategoriach widoczna jest lista danych. Zero i nieznane
 kategorie pozostają widoczne. Inwentarz obliczony z bajtów używa MiB lub GiB.
 Pomiary encji są pokazywane w dziesiętnych GB, a pomiar Supervisor w GiB.
 
-Edytor integracji może zaproponować jednoznaczną aktywną parę zajęte / wolne z System Monitor dla danego filesystemu. Zastosowanie wymaga jawnego potwierdzenia; istniejące ręczne mapowanie ma pierwszeństwo. Para pokazuje oba pomiary, bez wyliczania pojemności, procentu ani historii. Brak, wyłączenie lub kolizja pozostają nieznane.
+Edytor integracji może zaproponować jednoznaczną aktywną parę zajęte / wolne z System Monitor dla danego systemu plików. Zastosowanie wymaga jawnego potwierdzenia; istniejące ręczne mapowanie ma pierwszeństwo. Para pokazuje oba pomiary, bez wyliczania pojemności, procentu ani historii. Brak, wyłączenie lub kolizja pozostają nieznane.
 
-Stary YAML bez `variant` zachowuje Full. Nowy picker daje Compact. Rozmiary
+Stary YAML bez `variant` zachowuje wariant `full`. Karta dodana z listy kart dostaje `compact`. Rozmiary
 `button`, `tile` i `compact` (z `appearance: card | flat | pill`) pokazują jedno
 podsumowanie, np. „Dysk · 72% · Kopie OK, ostatnia 05:12”; dotknięcie otwiera
 pełną kartę w oknie. Okno zaczyna od Przeglądu z zajętością, którą pokazuje
@@ -592,18 +592,19 @@ teraz”; ich dotknięcie otwiera szczegóły encji, a administratorzy dostają 
 kartę. W pełnej karcie domownicy widzą tytuł i listę tych encji zamiast zakładek
 administratora, Odśwież i przeglądu porządkowania. Wolne obliczone
 z pary encji nie jest trzecim pomiarem. Kategorie Supervisor mają inny zakres
-i nie tworzą pełnego bilansu tego filesystemu. Błędna para nie przełącza dysku.
+i nie tworzą pełnego bilansu tego systemu plików. Błędna para nie przełącza dysku.
 
 Zakładki to Przegląd, Dodatki i integracje, Kopie zapasowe, Zasoby i katalogi
 oraz Zmierzona historia. Zapisane `top` rozwija ranking zasobów. Zapisane `cleanup`
 pokazuje Przegląd i informację o jawnej akcji porządkowania. Odczyt zakładki nie
-uruchamia tej akcji. Select zastępuje zakładki wyłącznie przy zmierzonej dostępnej
-szerokości poniżej 280 px.
+uruchamia tej akcji. Lista wyboru zastępuje zakładki wyłącznie przy zmierzonej dostępnej
+szerokości poniżej 400 px. Przy szerszej karcie zakładki przechodzą do drugiego rzędu
+zamiast się przewijać, więc wszystkie są widoczne w całości.
 
 Zmiana w zakresie 7 lub 30 dni wymaga co najmniej trzech porównywalnych par użycia
 i pojemności o dokładnie zgodnych czasach. Obowiązują ten sam potwierdzony
-filesystem, zakres, źródła, metadane, jednostki, pojemność i kolejność czasu.
-Starej pojemności nie przypisujemy nowemu użyciu. Unknown, unavailable i zmiany
+system plików, zakres, źródła, metadane, jednostki, pojemność i kolejność czasu.
+Starej pojemności nie przypisujemy nowemu użyciu. Stany `unknown`, `unavailable` i zmiany
 źródeł dzielą sekwencję. Widoczne są faktyczne daty, liczba par i surowe bajty.
 Dostępny fragment nie jest pełnym pomiarem 7 lub 30 dni; brak danych nie jest zerem.
 

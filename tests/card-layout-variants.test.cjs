@@ -153,6 +153,12 @@ test('tap opens the full card in the shared dialog with the owner\'s data and fu
 
 // 229ebcc is the 5.3.0 release source (origin/main before 5.4.0). A shallow
 // checkout without it skips this comparison instead of failing.
+const TAB_BAR_546=[
+ ['.tabs {flex-wrap:nowrap!important;overflow-x:auto!important;overflow-y:hidden!important;scrollbar-width:thin;padding:0 8px!important;',
+  '.tabs {flex-wrap:wrap!important;overflow:visible!important;padding:0 8px!important;'],
+ [':host .tabs button {flex:0 0 auto!important;white-space:nowrap!important;overflow-wrap:normal;',
+  ':host .tabs button {flex:0 1 auto!important;max-width:100%;white-space:normal!important;overflow-wrap:normal;'],
+];
 let OLD=null;try{OLD=execFileSync('git',['show','229ebcc:ha-storage-monitor.js'],{cwd:ROOT,encoding:'utf8',stdio:['ignore','pipe','ignore']});}catch(_){}
 test('YAML without variant renders the 5.3 full card byte for byte',{skip:OLD?false:'5.3.0 source not in this checkout'},async()=>{
  const old=OLD;
@@ -167,6 +173,14 @@ test('YAML without variant renders the 5.3 full card byte for byte',{skip:OLD?fa
  };
  const [before,after]=await Promise.all([render(old),render(SOURCE)]);
  assert.ok(before.shell.length>1000);
+ // 5.4.6: the one deliberate change to this stylesheet. The tab bar wraps to a
+ // second row instead of scrolling sideways, so every tab is fully visible.
+ // Every other rule is still compared as before.
+ for(const [was,now] of TAB_BAR_546){
+  assert.equal(before.shell.split(was).length,2,'5.3 tab bar rule present once');
+  assert.equal(after.shell.split(now).length,2,'5.4.6 tab bar rule present once');
+  before.shell=before.shell.replace(was,now);
+ }
  // 5.4.6 (V8): the markup stays byte for byte. The stylesheet may only lose
  // rules whose selectors match no element the card renders (dead CSS of the
  // shared design system); no rule is added or changed.

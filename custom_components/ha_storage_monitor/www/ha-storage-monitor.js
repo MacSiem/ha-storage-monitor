@@ -745,7 +745,7 @@ const STORAGE_PRESENTATION_TEXT = {
     "comparisonSource": "Źródła lub potwierdzony zakres systemu plików są inne. Odśwież historię wybranej pary.",
     "comparisonOrder": "Błędne rekordy lub nieprawidłowa kolejność czasu uniemożliwiają uczciwe porównanie.",
     "comparisonPartial": "Tylko dostępny fragment; to nie jest pełny pomiar wybranych 7 lub 30 dni.",
-    "comparisonRule": "Porównanie wykorzystuje ostatnią porównywalną sekwencję zwróconych rekordów co najmniej trzech par rekordów z dokładnie zgodnymi czasami, niezmiennymi metadanymi źródeł, jednostkami i pojemnością. Stanów asynchronicznych nie łączymy przez przeniesienie starej pojemności. Unknown, unavailable i zmiana źródła dzielą sekwencję. Delta porównuje punkty końcowe i nie opisuje przebiegu między nimi. Aktualizacje z jawnym starszym czasem last_changed nie liczą się jako nowe pomiary. Powiązanie filesystemu jest potwierdzeniem administratora; Recorder nie wykryje ponownego użycia sensora bez zmiany jego metadanych tożsamości.",
+    "comparisonRule": "Porównanie wykorzystuje ostatnią porównywalną sekwencję zwróconych rekordów co najmniej trzech par rekordów z dokładnie zgodnymi czasami, niezmiennymi metadanymi źródeł, jednostkami i pojemnością. Stanów asynchronicznych nie łączymy przez przeniesienie starej pojemności. Stany unknown i unavailable oraz zmiana źródła dzielą sekwencję. Różnica porównuje punkty końcowe i nie opisuje przebiegu między nimi. Aktualizacje z jawnym starszym czasem last_changed nie liczą się jako nowe pomiary. Powiązanie systemu plików jest potwierdzeniem administratora; Recorder nie wykryje ponownego użycia sensora bez zmiany jego metadanych tożsamości.",
     "comparisonPoints": "Porównywalne pary",
     "from": "Od",
     "to": "Do",
@@ -753,7 +753,7 @@ const STORAGE_PRESENTATION_TEXT = {
     "details": "Szczegóły",
     "variant": "Wariant",
     "defaultTab": "Domyślna zakładka pełnego widoku",
-    "defaultTabHelp": "Jawna wartość domyślna zastępuje zapisaną zakładkę przy tworzeniu karty. Dotychczasowy YAML bez variant zachowuje Full. Picker tworzy Compact.",
+    "defaultTabHelp": "Jawna wartość domyślna zastępuje zapisaną zakładkę przy tworzeniu karty. Dotychczasowy YAML bez variant zachowuje wariant full. Karta dodana z listy kart dostaje wariant compact.",
     "variantUnknown": "Zachowano nieobsługiwaną wartość",
     "legacyFull": "Full (dotychczasowa wartość domyślna)",
     "savedDefault": "Zapisana zakładka lub Przegląd",
@@ -960,8 +960,8 @@ ha-icon {--mdc-icon-size:22px;color:var(--hat-s4,var(--primary-color,#2563eb));}
 :host button,:host select,:host input {font:inherit!important;}
 :host select,:host option,:host input {background:var(--ha-card-background,var(--card-background-color,var(--_hat-card)))!important;
   color:var(--primary-text-color,var(--_hat-text))!important;}
-.tabs {flex-wrap:nowrap!important;overflow-x:auto!important;overflow-y:hidden!important;scrollbar-width:thin;padding:0 8px!important;border-radius:0!important;background:transparent!important;margin-bottom:0!important;gap:0!important;}
-:host .tabs button {flex:0 0 auto!important;white-space:nowrap!important;overflow-wrap:normal;padding:10px 14px!important;font-size:14px!important;font-family:inherit!important;border-radius:0!important;box-shadow:none!important;}
+.tabs {flex-wrap:wrap!important;overflow:visible!important;padding:0 8px!important;border-radius:0!important;background:transparent!important;margin-bottom:0!important;gap:0!important;}
+:host .tabs button {flex:0 1 auto!important;max-width:100%;white-space:normal!important;overflow-wrap:normal;padding:10px 14px!important;font-size:14px!important;font-family:inherit!important;border-radius:0!important;box-shadow:none!important;}
 :host .tabs button[aria-selected=true] {color:var(--primary-color,var(--_hat-primary))!important;border-bottom:3px solid currentColor!important;}
 #content {padding:16px;}
 .storage-help {border-top:1px solid var(--divider-color,var(--_hat-border));margin-top:12px;padding-top:4px;}
@@ -2745,11 +2745,11 @@ function smonExplainUnknown(hass, key, state, now = Date.now()) {
     const value = t('Not measured', 'Nie zmierzono');
     if (reason === 'recorder_not_loaded') return {value, why: t('The Recorder is not running, so there is no database to measure. Turn the Recorder on if you want the size.',
       'Recorder nie działa, więc nie ma bazy do zmierzenia. Włącz Recorder, jeśli rozmiar jest potrzebny.')};
-    if (reason === 'engine_unsupported') return {value, why: t('The Recorder uses a database Storage Monitor cannot measure. Supported: SQLite, MariaDB/MySQL and PostgreSQL. See Settings → Repairs.',
+    if (reason === 'engine_unsupported') return {value, why: t('The Recorder uses a database Storage Monitor cannot measure. Supported: SQLite, MariaDB/MySQL and PostgreSQL. See Settings → System → Repairs.',
       'Recorder używa bazy, której Storage Monitor nie umie zmierzyć. Obsługiwane: SQLite, MariaDB/MySQL i PostgreSQL. Zobacz Ustawienia → System → Problemy.')};
     if (reason === 'recorder_starting') return {value, why: t('The Recorder is still starting. The size is measured as soon as it is ready.',
       'Recorder jeszcze się uruchamia. Rozmiar zostanie zmierzony, gdy będzie gotowy.')};
-    if (reason === 'query_failed') return {value, why: t('The database did not answer the size query. If this stays, see Settings → Repairs.',
+    if (reason === 'query_failed') return {value, why: t('The database did not answer the size query. If this stays, see Settings → System → Repairs.',
       'Baza danych nie odpowiedziała na pytanie o rozmiar. Jeśli to się utrzymuje, zobacz Ustawienia → System → Problemy.')};
     return {value, why: t('Not measured yet. The size is read every 30 minutes.', 'Jeszcze nie zmierzono. Rozmiar jest odczytywany co 30 minut.')};
   }
@@ -2971,7 +2971,7 @@ class HAStorageMonitor extends HTMLElement {
         save: 'Zapisz',
         cancel: 'Anuluj',
         locale: 'pl-PL',
-        addonSizeNote: 'Rozmiary addon\u00F3w mog\u0105 nie by\u0107 dost\u0119pne na wszystkich instalacjach HA.',
+        addonSizeNote: 'Rozmiary dodatk\u00F3w mog\u0105 nie by\u0107 dost\u0119pne na wszystkich instalacjach HA.',
         sort: 'Sortuj:',
         size: 'Rozmiar',
         haConfig: 'Konfiguracja HA',
@@ -2979,7 +2979,7 @@ class HAStorageMonitor extends HTMLElement {
         hacsComponents: 'Komponenty HACS',
         haInternal: 'Wewn\u0119trzna baza HA',
         backups: 'Kopie zapasowe',
-        addonData: 'Dane addon\u00F3w',
+        addonData: 'Dane dodatk\u00F3w',
         sslCerts: 'Certyfikaty SSL',
         mediaFiles: 'Pliki multimedialne',
         sharedFolder: 'Wsp\u00F3\u0142dzielone',
@@ -3004,7 +3004,7 @@ class HAStorageMonitor extends HTMLElement {
         estBreakdown: 'Szacowany rozk\u0142ad. Rzeczywiste rozmiary mog\u0105 si\u0119 r\u00F3\u017Cni\u0107 od warto\u015Bci supervisor API.',
         disk: 'Dysk:',
         integrationsDetected: 'integracji wykrytych',
-        addonsText: 'addon\u00F3w',
+        addonsText: 'dodatk\u00F3w',
         description: 'Opis',
       },
       en: {
@@ -3751,7 +3751,7 @@ class HAStorageMonitor extends HTMLElement {
       access_denied: ['Home Assistant denied access to the selected Recorder history. Check permissions, then refresh explicitly.', 'Home Assistant odmówił dostępu do wybranej historii Recorder. Sprawdź uprawnienia, potem odśwież ręcznie.'],
       denied: ['Storage history requires a Home Assistant administrator.', 'Historia dysku wymaga administratora Home Assistant.'],
       unsupported: ['History requires Recorder/History and Core 2024.1 or newer. Check the configuration; retry explicitly.', 'Historia wymaga Recorder/History oraz Core 2024.1 lub nowszego. Sprawdź konfigurację; ponów ręcznie.'],
-      setup: ['In the card editor, select existing used/capacity data-size sensors, name their filesystem and confirm the same scope. Sensors must already be recorded by Recorder.', 'W edytorze karty wybierz istniejące sensory rozmiaru: użycie/pojemność, nazwij filesystem i potwierdź wspólny zakres. Sensory muszą być już zapisywane przez Recorder.'],
+      setup: ['In the card editor, select existing used/capacity data-size sensors, name their filesystem and confirm the same scope. Sensors must already be recorded by Recorder.', 'W edytorze karty wybierz istniejące sensory rozmiaru: użycie/pojemność, nazwij system plików i potwierdź wspólny zakres. Sensory muszą być już zapisywane przez Recorder.'],
       offline: ['Connection unavailable. Reconnect, then refresh explicitly.', 'Połączenie niedostępne. Połącz ponownie, a potem odśwież ręcznie.'],
       timeout: ['History deadline reached. Wait for the pending request to settle, then refresh.', 'Przekroczono czas pobierania. Poczekaj na zakończenie zapytania, potem odśwież.'],
       error: ['History request failed. Refresh to retry.', 'Pobieranie historii nie powiodło się. Odśwież, aby ponowić.'],
@@ -3789,7 +3789,7 @@ class HAStorageMonitor extends HTMLElement {
     const help = '<details class="storage-help" data-storage-details="history-help"><summary>' + this._copy('helpTitle') +
       '</summary>' + source + (this._usesNativeStorage() ? '<p>' + this._label(
         'Storage Monitor stores atomic filesystem samples every 30 minutes, for up to 30 days and 4096 samples per source. This chart displays at most the newest 1200 available samples. Restart, source changes and failed observations can break the history. Recorded-state steps do not prove physical continuity. Comparisons cover the available matching fragment, not necessarily the full selected period.',
-        'Storage Monitor zapisuje atomowe próbki filesystemu co 30 minut, do 30 dni i 4096 próbek na źródło. Wykres pokazuje najwyżej ostatnie 1200 dostępnych próbek. Restart, zmiana źródła i błędy obserwacji mogą przerwać historię. Schodki zapisanych stanów nie dowodzą ciągłości fizycznej. Porównanie obejmuje dostępny zgodny fragment, niekoniecznie cały wybrany okres.') + '</p>' :
+        'Storage Monitor zapisuje atomowe próbki systemu plików co 30 minut, do 30 dni i 4096 próbek na źródło. Wykres pokazuje najwyżej ostatnie 1200 dostępnych próbek. Restart, zmiana źródła i błędy obserwacji mogą przerwać historię. Schodki zapisanych stanów nie dowodzą ciągłości fizycznej. Porównanie obejmuje dostępny zgodny fragment, niekoniecznie cały wybrany okres.') + '</p>' :
         ['historyHelp', 'retention', 'continuity', 'staircase', 'comparisonRule', 'limits', 'noForecast']
           .map(key => '<p>' + this._copy(key) + '</p>').join('')) + limits + '</details>';
     if (!r) return '<section class="storage-history">' + header + controls + status + help + '</section>';
@@ -4006,7 +4006,7 @@ class HAStorageMonitor extends HTMLElement {
     const why = this._categoryWhy(category);
     if (why) return why;
     if (category.recorderSize) return this._label('Storage Monitor integration · Recorder database size', 'Integracja Storage Monitor · rozmiar bazy Recorder') + (category.engine ? ' (' + category.engine + ')' : '');
-    if (category.sourceUnavailable) return this._label('Unavailable for the selected filesystem', 'Niedostępne dla wybranego filesystemu');
+    if (category.sourceUnavailable) return this._label('Unavailable for the selected filesystem', 'Niedostępne dla wybranego systemu plików');
     if (category.name === 'Backups' || category.name === this._categoryLabel('Backups')) return this._label('Supervisor /backups · size_bytes · local backup folder', 'Supervisor /backups · size_bytes · lokalny folder kopii');
     if (category.name === 'Add-ons' || category.name === this._categoryLabel('Add-ons')) return 'Supervisor /addons/<slug>/info · disk_usage';
     return this._label('No measured size source', 'Brak źródła zmierzonego rozmiaru');
@@ -5536,7 +5536,7 @@ ${STORAGE_PRESENTATION_CSS}
           <div class="gi-row"><span>${this._label('Total', 'Łącznie')}</span><span class="gi-val">${d.diskTotal == null ? 'N/A' : d.diskTotal.toFixed(1) + ' ' + (d.unit || 'GB')}</span></div>
           <div class="gi-row"><span>${this._label('Used', 'Zajęte')}</span><span class="gi-val">${d.diskUsed == null ? 'N/A' : d.diskUsed.toFixed(1) + ' ' + (d.unit || 'GB')}</span></div>
           <div class="gi-row"><span>${d.freeComputed ? this._label('Free (calculated)', 'Wolne (obliczone)') : this._label('Free', 'Wolne')}</span><span class="gi-val">${d.diskFree == null ? 'N/A' : d.diskFree.toFixed(1) + ' ' + (d.unit || 'GB')}</span></div>
-          <div class="gi-row"><span>${d.source === 'ha_entities' ? this._label('Filesystem', 'Filesystem') : this._label('Host', 'Host')}</span><span class="gi-val">${_esc(d.hostname)}</span></div>
+          <div class="gi-row"><span>${d.source === 'ha_entities' ? this._label('Filesystem', 'System plików') : this._label('Host', 'Host')}</span><span class="gi-val">${_esc(d.hostname)}</span></div>
           <div class="gi-row"><span>${this._label('OS', 'System')}</span><span class="gi-val">${d.osVersion && d.osVersion !== 'N/A' ? `${_esc(d.osVersion)}` : this._label('Not read', 'Nie odczytano')}</span></div>
           ${d.osVersion && d.osVersion !== 'N/A' ? '' : `<div class="gi-why" data-smon-os-why style="font-size:12px;line-height:1.35;color:var(--secondary-text-color,var(--bento-text-secondary))">${this._osWhy(d.source)}</div>`}
         </div>
@@ -5853,8 +5853,8 @@ ${STORAGE_PRESENTATION_CSS}
 
   _renderCleanup(d) {
     const suggestions = [];
-    const source = d.source === 'ha_entities' ? this._label('Selected filesystem', 'Wybrany filesystem') :
-      d.source === 'local_fs_samples' ? this._label('HA process filesystem', 'Filesystem procesu HA') + ' (' + d.hostname + ')' :
+    const source = d.source === 'ha_entities' ? this._label('Selected filesystem', 'Wybrany system plików') :
+      d.source === 'local_fs_samples' ? this._label('HA process filesystem', 'System plików procesu HA') + ' (' + d.hostname + ')' :
       d.source === 'supervisor' ? 'Supervisor' : this._label('Selected source', 'Wybrane źródło');
     if (d.usedPercent >= 80) suggestions.push({title: this._label('Disk usage 80% or more', 'Zajętość dysku co najmniej 80%'), desc: this._label(`${source}: ${d.usedPercent}% used. Review storage before freeing space.`, `${source}: ${d.usedPercent}% zajętego miejsca. Sprawdź zasoby przed zwalnianiem miejsca.`)});
     if (d.backupsAvailable !== false && d.backups.length > 5) suggestions.push({title: this._label('Review backup retention', 'Sprawdź retencję kopii zapasowych'), desc: this._label(`${d.backups.length} backups are listed. Review dates, locations, protection and recovery needs in Home Assistant before changing retention.`, `Liczba kopii: ${d.backups.length}. Przed zmianą retencji sprawdź daty, lokalizacje, ochronę oraz potrzeby przywracania w Home Assistant.`)});
@@ -6138,7 +6138,7 @@ class HaStorageMonitorEditor extends HTMLElement {
       const selected = c[key] || '';
       return `<label>${title}<select id="cf_${key}"><option value="">${label('Select existing sensor', 'Wybierz istniejący sensor')}</option>${selected && !sources.some(([id]) => id === selected) ? `<option value="${_esc(selected)}" selected>${_esc(selected)} · ${label('unavailable', 'niedostępny')}</option>` : ''}${sources.map(([id, state]) => `<option value="${_esc(id)}" ${id === selected ? 'selected' : ''}>${_esc(id)} · ${_esc(state.attributes.unit_of_measurement)}</option>`).join('')}</select></label>`;
     };
-    return `<fieldset class="history-editor"><legend>${label('Measured Recorder history (administrator)', 'Zmierzona historia Recorder (administrator)')}</legend><p>${label('Use two existing recorded data-size sensors for the same filesystem. This card reads them; it does not create sensors.', 'Użyj dwóch istniejących, zapisywanych sensorów rozmiaru tego samego filesystemu. Karta je odczytuje; nie tworzy sensorów.')}</p>${field('used_entity',label('Used sensor', 'Sensor użycia'))}${field('total_entity',label('Capacity sensor', 'Sensor pojemności'))}${field('free_entity',label('Free sensor (alternative to capacity)', 'Sensor wolnego miejsca (zamiast pojemności)'))}<label>${label('Filesystem / scope', 'Filesystem / zakres')}<input id="cf_scope" type="text" value="${_esc(c.scope ?? '')}"></label><label class="history-confirm"><input id="cf_same_filesystem" type="checkbox" ${c.same_filesystem === true ? 'checked' : ''}>${label('I confirm both sources measure the same filesystem', 'Potwierdzam, że oba źródła mierzą ten sam filesystem')}</label><p>${label('Loading history does not prove Recorder retention or completeness. Source pairing is your explicit confirmation.', 'Pobranie historii nie dowodzi retencji ani kompletności Recorder. Powiązanie źródeł wymaga Twojego jawnego potwierdzenia.')}</p></fieldset>`;
+    return `<fieldset class="history-editor"><legend>${label('Measured Recorder history (administrator)', 'Zmierzona historia Recorder (administrator)')}</legend><p>${label('Use two existing recorded data-size sensors for the same filesystem. This card reads them; it does not create sensors.', 'Użyj dwóch istniejących, zapisywanych sensorów rozmiaru tego samego systemu plików. Karta je odczytuje; nie tworzy sensorów.')}</p>${field('used_entity',label('Used sensor', 'Sensor użycia'))}${field('total_entity',label('Capacity sensor', 'Sensor pojemności'))}${field('free_entity',label('Free sensor (alternative to capacity)', 'Sensor wolnego miejsca (zamiast pojemności)'))}<label>${label('Filesystem / scope', 'System plików / zakres')}<input id="cf_scope" type="text" value="${_esc(c.scope ?? '')}"></label><label class="history-confirm"><input id="cf_same_filesystem" type="checkbox" ${c.same_filesystem === true ? 'checked' : ''}>${label('I confirm both sources measure the same filesystem', 'Potwierdzam, że oba źródła mierzą ten sam system plików')}</label><p>${label('Loading history does not prove Recorder retention or completeness. Source pairing is your explicit confirmation.', 'Pobranie historii nie dowodzi retencji ani kompletności Recorder. Powiązanie źródeł wymaga Twojego jawnego potwierdzenia.')}</p></fieldset>`;
   }
   // Card size, appearance, interactions, tabs and title: Home Assistant's own
   // form with the shared layout schema. Defaults are shown as values so toggles

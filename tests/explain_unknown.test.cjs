@@ -84,8 +84,8 @@ for (const [reason, pattern, plPattern] of [
   ['recorder_not_loaded', /Recorder is not running/, /Recorder nie działa/],
   ['engine_unsupported', /SQLite, MariaDB\/MySQL and PostgreSQL/, /SQLite, MariaDB\/MySQL i PostgreSQL/],
   ['recorder_starting', /still starting/, /uruchamia/],
-  ['query_failed', /Settings → Repairs/, /Ustawienia → System → Problemy\./],
-  ['engine_unsupported', /Settings → Repairs/, /Ustawienia → System → Problemy\./],
+  ['query_failed', /Settings → System → Repairs\./, /Ustawienia → System → Problemy\./],
+  ['engine_unsupported', /Settings → System → Repairs\./, /Ustawienia → System → Problemy\./],
   ['no_data', /every 30 minutes/, /co 30 minut/],
 ]) {
   test(`database size without a value explains ${reason} in English and Polish`, () => {

@@ -113,7 +113,7 @@ for(const language of ['en','pl'])test(`selected current capacity is independent
   assert.match(content.textContent,language==='pl'?/Mało wolnego miejsca/:/Low free space/);
   assert.match(card._renderOverview(d),/stroke:#f44336/);assert.doesNotMatch(card._renderCleanup(d),/Supervisor (reports|podaje)|retention|retencj/);
   assert.doesNotMatch(card._renderBackups(d),/No backups found/);
-  card._categoryView='data';assert.match(card._renderOverview(d),language==='pl'?/Niedostępne dla wybranego filesystemu/:/Unavailable for the selected filesystem/);
+  card._categoryView='data';assert.match(card._renderOverview(d),language==='pl'?/Niedostępne dla wybranego systemu plików/:/Unavailable for the selected filesystem/);
   // Spec 5.3: >=90 critical, >=80 warning. Each boundary uses real selected entities.
   for(const [used,color] of [[79,'var(--bento-primary)'],[80,'#ff9800'],[89,'#ff9800'],[90,'#f44336']]) {
    card._hass.states['sensor.qa_used']=capacityState(used);card.hass=card._hass;card._doUpdateContent();
@@ -342,8 +342,8 @@ test('cleanup identifies the actual capacity source at ordinary and warning leve
   for(const lang of ['en','pl']) for(const usedPercent of [67,85]) {
    card._lang=lang;
    for(const [source,hostname,expected] of [
-    ['local_fs_samples','/config',/\/config/], ['local_fs_samples','/',/filesystem.*\(\/\)/i],
-    ['ha_entities','QA data',lang==='pl'?/Wybrany filesystem/:/Selected filesystem/],
+    ['local_fs_samples','/config',/\/config/], ['local_fs_samples','/',lang==='pl'?/System plików procesu HA \(\/\)/:/filesystem.*\(\/\)/i],
+    ['ha_entities','QA data',lang==='pl'?/Wybrany system plików/:/Selected filesystem/],
     ['supervisor','QA host',/Supervisor/], ['other','QA host',lang==='pl'?/Wybrane źródło/:/Selected source/]
    ]) {
     const d={source,hostname,usedPercent,diskFree:12,unit:'GB',backups:[],addons:[],backupsAvailable:false};

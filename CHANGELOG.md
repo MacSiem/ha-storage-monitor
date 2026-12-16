@@ -14,6 +14,8 @@
 
 - Since 5.4.0 the integration did not start on older Home Assistant versions, including 2025.2 (the refresh action used an option that Home Assistant added later). It starts again on every supported version; the refresh and test actions still accept only administrators, automations and scripts.
 - The size picker next to *Add to my dashboard* showed the sizes in English (for example *Compact*) on a Polish card. They now use the same names as the card editor: Przycisk, Kafelek, Kompaktowa, Pełna.
+- On a wide full card the tab bar no longer scrolls sideways or cuts a label (for example *Zasoby i katal…*): the tabs move to a second row, so all of them, including *Measured history*, are visible in full in English and Polish. Below 400 px the tab select is used as before.
+- Polish texts no longer use English words: *system plików* instead of *filesystem* (for example *Niedostępne dla wybranego systemu plików*) and *dodatki* instead of *addony*. English texts name the full menu path *Settings → System → Repairs*.
 
 **Changed**
 
