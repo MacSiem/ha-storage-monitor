@@ -7,6 +7,7 @@ const {readFileSync}=require('node:fs');
 const {execFileSync}=require('node:child_process');
 const path=require('node:path');
 const {JSDOM}=require('jsdom');
+const {assertOnlyUnusedCssRemoved,splitStyles,selectorMatches}=require('./helpers/css-diff.cjs');
 const ROOT=path.join(__dirname,'..');
 const SOURCE=readFileSync(path.join(ROOT,'ha-storage-monitor.js'),'utf8');
 
@@ -169,25 +170,39 @@ test('YAML without variant renders the 5.3 full card byte for byte',{skip:OLD?fa
  // 5.4.6 (V8): the markup stays byte for byte. The stylesheet may only lose
  // rules whose selectors match no element the card renders (dead CSS of the
  // shared design system); no rule is added or changed.
- const split=shell=>{const parts=shell.split(/<\/?style>/);assert.equal(parts.length%2,1);return {markup:parts.filter((_,i)=>i%2===0).join('<style/>'),css:parts.filter((_,i)=>i%2===1).join('\n')};};
- const rules=css=>[...css.replace(/\/\*[\s\S]*?\*\//g,'').matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(m=>({parts:m[1].trim().split(',').map(p=>p.trim()),body:m[2].trim()}));
- const a=split(before.shell),b=split(after.shell);
- assert.equal(b.markup,a.markup);
- const oldRules=rules(a.css),newRules=rules(b.css);
- const dom=new JSDOM('<!doctype html><body>'+a.markup+'</body>');
- const matches=selector=>{const plain=selector.replace(/:host\(([^)]*)\)/g,'$1').replace(/:host/g,'').replace(/::?[a-z-]+(\([^)]*\))?/gi,'').trim();
-  if(!plain||/^(from|to|[\d.]+%)$/.test(plain))return false;try{return dom.window.document.querySelectorAll(plain).length>0;}catch(_){return false;}};
- let cursor=0;
- for(const rule of newRules){
-  const index=oldRules.findIndex((old,i)=>i>=cursor&&old.body===rule.body&&rule.parts.every(p=>old.parts.includes(p)));
-  assert.ok(index>=0,'unchanged rule order and content: '+rule.parts.join(', '));
-  for(const old of oldRules.slice(cursor,index))for(const part of old.parts)assert.equal(matches(part),false,'removed rule is used: '+part);
-  for(const part of oldRules[index].parts.filter(p=>!rule.parts.includes(p)))assert.equal(matches(part),false,'removed selector is used: '+part);
-  cursor=index+1;
- }
- for(const old of oldRules.slice(cursor))for(const part of old.parts)assert.equal(matches(part),false,'removed rule is used: '+part);
- dom.window.close();
+ const {removedBytes}=assertOnlyUnusedCssRemoved(before.shell,after.shell,'5.3 full card');
+ assert.ok(removedBytes>0,'the dead shared CSS is gone');
  assert.equal(after.grid,before.grid);assert.equal(after.size,before.size);
+});
+
+test('the CSS check fails when a rule used by the 5.3 full card is removed',{skip:OLD?false:'5.3.0 source not in this checkout'},async()=>{
+ const dom=new JSDOM('',{runScripts:'dangerously',pretendToBeVisual:true,url:'http://localhost/'});
+ dom.window.console.info=()=>{};dom.window.console.warn=()=>{};dom.window.console.debug=()=>{};dom.window.eval(OLD);
+ const card=dom.window.document.createElement('ha-storage-monitor');card.setConfig({title:'QA',default_tab:'overview'});dom.window.document.body.append(card);
+ card.hass={language:'en',user:{id:'qa',is_admin:true},states:{},themes:{darkMode:false},connection:{connected:true},
+  callWS:async m=>({'/host/info':{disk_total:100,disk_used:40,disk_free:60,hostname:'qa'},'/os/info':{version:'QA'},'/addons':{addons:[]},'/backups':{backups:[]},'config_entries/get':[]}[m.endpoint||m.type]||{})};
+ for(let i=0;i<12;i++)await new Promise(r=>setImmediate(r));
+ const shell=card._lastHtml;dom.window.close();
+ // The markup parses to the whole card: a placeholder must not hide elements.
+ const page=new JSDOM('<!doctype html><body>'+splitStyles(shell).markup+'</body>');
+ assert.ok(selectorMatches(page.window.document,'.card-header'),'the header is visible to the check');
+ assert.ok(selectorMatches(page.window.document,'.tab-button'),'the tabs are visible to the check');
+ page.window.close();
+ // Removing a used rule or one used selector of a list must fail.
+ const check=new JSDOM('<!doctype html><body>'+splitStyles(shell).markup+'</body>');
+ const raw=[...splitStyles(shell).css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(m=>!/\/\*|@/.test(m[1]));
+ const used=part=>selectorMatches(check.window.document,part);
+ const single=raw.find(m=>!m[1].includes(',')&&/^\.[\w-]+$/.test(m[1].trim())&&used(m[1].trim()));
+ const list=raw.find(m=>{const parts=m[1].split(',').map(p=>p.trim());return parts.length>1&&parts.some(used)&&!parts.every(used);});
+ check.window.close();
+ assert.ok(single&&list);
+ assert.throws(()=>assertOnlyUnusedCssRemoved(shell,shell.replace(single[0],single[0].match(/^\s*/)[0]),'negative'),
+   new RegExp('removed rule is used: '+single[1].trim().replace(/[.*+?^${}()|[\]\\]/g,'\\$&')));
+ const parts=list[1].split(',').map(p=>p.trim()),dropped=parts.find(p=>selectorMatches(new JSDOM('<!doctype html><body>'+splitStyles(shell).markup+'</body>').window.document,p));
+ const lead=list[1].match(/^\s*/)[0];
+ assert.throws(()=>assertOnlyUnusedCssRemoved(shell,shell.replace(list[0],lead+parts.filter(p=>p!==dropped).join(', ')+' {'+list[2]+'}'),'negative'),
+   /removed selector is used/);
+ assert.equal(assertOnlyUnusedCssRemoved(shell,shell,'same').removedBytes,0);
 });
 
 test('editor keeps YAML minimal and clearing the size restores the full card',()=>{
