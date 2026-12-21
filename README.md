@@ -2,6 +2,16 @@
 
 ![Storage Monitor — disk, database and backup usage](banner.png)
 
+
+<!-- marketing-gallery -->
+<p align="center">
+  <a href="docs/screenshots/marketing/showcase-01.jpg"><img src="docs/screenshots/marketing/showcase-01-800.jpg" alt="Where your disk space goes" width="400"></a>
+  <a href="docs/screenshots/marketing/showcase-02.jpg"><img src="docs/screenshots/marketing/showcase-02-800.jpg" alt="Growth over time" width="400"></a><br>
+  <a href="docs/screenshots/marketing/showcase-03.jpg"><img src="docs/screenshots/marketing/showcase-03-800.jpg" alt="Add-ons by size" width="400"></a>
+  <a href="docs/screenshots/marketing/showcase-04.jpg"><img src="docs/screenshots/marketing/showcase-04-800.jpg" alt="Backups under control" width="400"></a>
+</p>
+<!-- /marketing-gallery -->
+
 Inspect Home Assistant host disk usage and the storage sizes the Supervisor
 actually exposes, including backups. Add the card to read Supervisor data directly. Optionally select existing
 Recorder sensors to explore measured storage history for the last 7 or 30 days.
