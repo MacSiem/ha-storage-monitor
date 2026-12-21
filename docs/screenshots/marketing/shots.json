@@ -1,0 +1,8 @@
+{"root":"/private/tmp/claude-501/s/313991504018/scratchpad/shots/render/ha-storage-monitor-v5.4.6","out":"/Volumes/Samsung_SSD/dev/repos/ha-storage-monitor-shots-20261221/docs/screenshots/marketing","dpr":2,
+ "forbid":["QA ","QA_","qa_","Synthetic","synthetic","Demo","Lorem","Test ","Przegląd"],
+ "shots":[
+ {"file":"01-overview-light.png","url":"/docs/screenshots/marketing/harness.html?theme=light","width":480,"selector":"ha-storage-monitor","wait":2500,"maxHeight":1100},
+ {"file":"02-measured-history-light.png","url":"/docs/screenshots/marketing/harness.html?theme=light&mode=native","width":480,"selector":"ha-storage-monitor","wait":2500,"maxHeight":1356,"actions":[{"click":"ha-storage-monitor >>> [data-tab=\"trend\"]","after":1500},{"click":"ha-storage-monitor >>> .trend-load","after":3000},{"eval":"(()=>{const c=window.__card;c._trendSelected=c._trendResult.rows.findLastIndex(r=>r.kind==='used');c._paintTrend();})()","after":800}]},
+ {"file":"03-addons-dark.png","url":"/docs/screenshots/marketing/harness.html?theme=dark","width":480,"selector":"ha-storage-monitor","wait":2500,"maxHeight":1054,"actions":[{"click":"ha-storage-monitor >>> [data-tab=\"addons\"]","after":1500}]},
+ {"file":"04-backups-light.png","url":"/docs/screenshots/marketing/harness.html?theme=light","width":480,"selector":"ha-storage-monitor","wait":2500,"maxHeight":1012,"actions":[{"click":"ha-storage-monitor >>> [data-tab=\"backups\"]","after":1500}]}
+ ]}
