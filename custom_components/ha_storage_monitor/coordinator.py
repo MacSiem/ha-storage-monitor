@@ -36,6 +36,7 @@ class StorageCoordinator(DataUpdateCoordinator):
         self._cancel_stop = None
         self._cancel_backup = None
         self._cancel_listener = None
+        self._database_task = None
         self.active = False
         # 5.4.6: problem notifications (own small Store) and the database Repair.
         self.notifier = ProblemNotifier(
@@ -74,7 +75,7 @@ class StorageCoordinator(DataUpdateCoordinator):
         self._cancel_listener = self.async_add_listener(self._async_on_update)
         self._async_on_update()
         if self.database["reason"] == "recorder_starting":
-            self.entry.async_create_background_task(
+            self._database_task = self.entry.async_create_background_task(
                 self.hass, self._async_measure_when_recorder_ready(), f"{DOMAIN} database size")
 
     @callback
@@ -167,5 +168,11 @@ class StorageCoordinator(DataUpdateCoordinator):
         if self._cancel_listener:
             self._cancel_listener()
             self._cancel_listener = None
+        # Home Assistant does not release these after a setup that raised (2025.2),
+        # so this does it itself: the pending database task and the coordinator.
+        if self._database_task:
+            self._database_task.cancel()
+            self._database_task = None
+        await self.async_shutdown()
         await self.notifier.async_stop()
         await self.engine.stop()

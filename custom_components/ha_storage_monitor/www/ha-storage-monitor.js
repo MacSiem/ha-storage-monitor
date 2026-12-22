@@ -3074,7 +3074,6 @@ class HAStorageMonitor extends HTMLElement {
         addon: 'Dodatek',
         version: 'Wersja',
         integrations: 'Integracje',
-        integrationListUnavailable: 'Lista integracji niedostępna (uprawnienia lub API).',
         estStorage: 'Szacowany rozmiar',
         integration: 'Integracja',
         source: '\u0179r\u00F3d\u0142o',
@@ -3119,7 +3118,6 @@ class HAStorageMonitor extends HTMLElement {
         addon: 'Addon',
         version: 'Version',
         integrations: 'Integrations',
-        integrationListUnavailable: 'Integration list unavailable (permissions or API).',
         estStorage: 'Est. storage',
         integration: 'Integration',
         source: 'Source',
@@ -5740,7 +5738,7 @@ ${STORAGE_PRESENTATION_CSS}
     // Only the Supervisor read asks for the integration list. Elsewhere it is
     // never read, so nothing is said; a failed read is said once.
     if (d.integrationsAvailable === false && !(d.integrations || []).length)
-      return addonSection + (d.source === 'supervisor' ? `<div class="note-box" data-smon-inventory="integrations" style="${SMON_NOTE_STYLE}margin-top:12px;">${_esc(this._t.integrationListUnavailable)}</div>` : '');
+      return addonSection + (d.source === 'supervisor' ? `<div class="note-box" data-smon-inventory="integrations" style="${SMON_NOTE_STYLE}margin-top:12px;">${_esc(this._integrationsUnread(d.source) + '.')}</div>` : '');
     return addonSection + `
       <h3 style="margin:24px 0 12px;font-size:15px;color:var(--bento-text,#1e293b);">\u{1F50C} ${this._t.integrations} (${(d.integrations || []).length})</h3>
       <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
@@ -5853,7 +5851,7 @@ ${STORAGE_PRESENTATION_CSS}
   }
 
   _renderIntegrations(d) {
-    if (d.integrationsAvailable === false) return `<div class="loading" role="status">${this._t.integrationListUnavailable}</div>`;
+    if (d.integrationsAvailable === false) return `<div class="loading" role="status">${_esc(this._integrationsUnread(d.source) + '.')}</div>`;
     if (!d.integrations || !d.integrations.length) return '<div class="loading">No integrations found</div>';
     const intCount = d.integrations.length;
     return `
@@ -5888,6 +5886,15 @@ ${STORAGE_PRESENTATION_CSS}
         'Nie udało się pobrać listy integracji. Użyj Odśwież albo zobacz Ustawienia → Urządzenia oraz usługi')
       : this._label('This card does not load the integration list here. See Settings → Devices & services',
         'Karta nie pobiera tu listy integracji. Zobacz Ustawienia → Urządzenia oraz usługi');
+  }
+
+  _addonsUnread(source) {
+    const apps = this._label('Settings → Apps (Add-ons in older Home Assistant)', 'Ustawienia → Aplikacje (w starszych wersjach: Dodatki)');
+    if (source === 'supervisor') return this._label('The add-on list could not be loaded. Use Refresh, or see ',
+      'Nie udało się pobrać listy dodatków. Użyj Odśwież albo zobacz ') + apps;
+    if (!(this._hass?.config?.components || []).includes('hassio')) return this._label('This installation has no Supervisor, so there are no add-ons',
+      'Ta instalacja nie ma Supervisora, więc nie ma dodatków');
+    return this._label('This card does not load the add-on list here. See ', 'Karta nie pobiera tu listy dodatków. Zobacz ') + apps;
   }
 
   _renderFiles(d) {
@@ -5936,7 +5943,7 @@ ${STORAGE_PRESENTATION_CSS}
         ${L ? 'to lista ścieżek, nie pomiar katalogów. Rozmiary nie są mierzone; kopie mogą znajdować się także poza lokalnym dyskiem.' : 'This is a path inventory, not a directory measurement. Sizes are N/A; backups may also be stored off the local disk.'}
         ${this._t.disk} <strong>${d.diskUsed == null ? this._na('short') : d.diskUsed.toFixed(1)} / ${d.diskTotal == null ? this._na('short') : d.diskTotal.toFixed(1)} ${_esc(d.unit || 'GB')} (${d.usedPercent == null ? this._na() : d.usedPercent + '%'})</strong>
         &bull; ${d.integrationsAvailable === false ? this._integrationsUnread(d.source) : (d.integrations || []).length + ' ' + this._plural((d.integrations || []).length, SMON_PLURAL.integrationsDetected)}
-        &bull; ${d.addonsAvailable === false ? this._label('N/A addons', 'Nie odczytano dodatków') : (d.addons || []).length + ' ' + this._plural((d.addons || []).length, SMON_PLURAL.addons)}
+        &bull; ${d.addonsAvailable === false ? this._addonsUnread(d.source) : (d.addons || []).length + ' ' + this._plural((d.addons || []).length, SMON_PLURAL.addons)}
       </div>
       <div class="table-container">
         <table class="entity-table">

@@ -144,8 +144,8 @@ const createPanelToolbar = () => {
         }
         if (!current()) return;
         if (customElements.get('ha-storage-monitor').storageBackendSchemaVersion !== 1) {
-          this._message('Update the Storage Monitor dashboard card and reload this page.',
-            'Zaktualizuj kartę Storage Monitor w HACS i odśwież tę stronę.');
+          this._message('Update the Storage Monitor card in HACS (Marketplace since Home Assistant 2026.11) and reload this page.',
+            'Zaktualizuj kartę Storage Monitor w HACS (od Home Assistant 2026.11: Marketplace) i odśwież tę stronę.');
           return;
         }
         const card = document.createElement('ha-storage-monitor');
@@ -158,8 +158,8 @@ const createPanelToolbar = () => {
         this._cardIdentity = identity;
         this._connection = hass.connection;
       } catch (_) {
-        if (current()) this._message('Storage Monitor could not be loaded. Check its HACS installation and reload.',
-          'Nie udało się wczytać Storage Monitor. Sprawdź instalację w HACS i odśwież stronę.');
+        if (current()) this._message('Storage Monitor could not be loaded. Check its installation in HACS (Marketplace since Home Assistant 2026.11) and reload.',
+          'Nie udało się wczytać Storage Monitor. Sprawdź instalację w HACS (od Home Assistant 2026.11: Marketplace) i odśwież stronę.');
       }
     }
   }

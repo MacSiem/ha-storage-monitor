@@ -213,7 +213,7 @@ test('Polish counts agree with the number (1, 2, 5, 12, 22, 25)', () => {
     assert.equal('1,5 ' + el._days(1.5), '1,5 dnia');
     const unreadFiles = text(dom, el._renderFiles({ ...supervisor, usedPercent: 29, ...unread }));
     assert.match(unreadFiles, /Nie udało się pobrać listy integracji/);
-    assert.match(unreadFiles, /Nie odczytano dodatków/);
+    assert.match(unreadFiles, /Nie udało się pobrać listy dodatków/);
     // Range options and the comparison heading use the same forms.
     assert.equal(el._days(7), 'dni'); assert.equal(el._days(30), 'dni');
   } finally { dom.window.close(); }
@@ -253,4 +253,32 @@ for (const language of ['en', 'pl']) test(`the custom_components folder is named
     assert.match(shown, language === 'pl' ? /Niestandardowe integracje/ : /Custom integrations/);
     assert.doesNotMatch(shown, /HACS/);
   } finally { dom.window.close(); }
+});
+
+for (const language of ['en', 'pl']) test(`missing add-on and integration lists say what happened and what to do in ${language}`, () => {
+  const pl = language === 'pl';
+  for (const [components, source, addons] of [
+    [['hassio'], 'supervisor', pl ? /Nie udało się pobrać listy dodatków\. Użyj Odśwież albo zobacz Ustawienia → Aplikacje/ : /The add-on list could not be loaded\. Use Refresh, or see Settings → Apps/],
+    [['hassio'], 'local_fs_samples', pl ? /Karta nie pobiera tu listy dodatków\. Zobacz Ustawienia → Aplikacje/ : /This card does not load the add-on list here\. See Settings → Apps/],
+    [[], 'local_fs_samples', pl ? /Ta instalacja nie ma Supervisora, więc nie ma dodatków/ : /This installation has no Supervisor, so there are no add-ons/],
+  ]) {
+    const { dom, el } = card(language, components);
+    try {
+      el._lang = language;
+      const d = { ...supervisor, source, usedPercent: 29, ...unread };
+      const files = text(dom, el._renderFiles(d));
+      assert.match(files, addons);
+      assert.doesNotMatch(files, /Nie odczytano dodatków|N\/A addons/);
+      const list = text(dom, el._renderIntegrations(d));
+      assert.match(list, source === 'supervisor' ? (pl ? /^Nie udało się pobrać listy integracji\./ : /^The integration list could not be loaded\./)
+        : (pl ? /^Karta nie pobiera tu listy integracji\./ : /^This card does not load the integration list here\./));
+    } finally { dom.window.close(); }
+  }
+});
+
+test('panel messages that name HACS also name Marketplace', () => {
+  const panel = readFileSync(join(__dirname, '../custom_components/ha_storage_monitor/www/storage-panel.js'), 'utf8');
+  const messages = [...panel.matchAll(/'([^'\n]*HACS[^'\n]*)'/g)].map(match => match[1]);
+  assert.equal(messages.length, 4, 'both languages of both messages');
+  for (const message of messages) assert.match(message, /HACS \((?:od Home Assistant 2026\.11: Marketplace|Marketplace since Home Assistant 2026\.11)\)/);
 });

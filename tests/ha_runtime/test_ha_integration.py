@@ -809,3 +809,59 @@ async def test_a_half_done_platform_setup_is_unloaded(hass, disk):
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.LOADED
     assert hass.states.get("sensor.storage_monitor_config_used_percent").state == "40.0"
+
+
+async def test_a_failed_setup_releases_its_listeners_and_tasks(hass, disk):
+    """2025.2 runs no async_on_unload callbacks after a setup exception."""
+    import asyncio
+
+    from homeassistant.components import panel_custom
+    from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+
+    assert await async_setup_component(hass, "lovelace", {})
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+    attempts, cancelled = [], []
+    start = coordinator_module.StorageCoordinator.async_start
+
+    async def remember(self):
+        attempts.append(self)
+        await start(self)
+
+    async def starting(_hass):
+        return {"bytes": None, "engine": "sqlite", "reason": "recorder_starting", "measured_at": None}
+
+    async def wait_for_recorder(self):
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.append(self)
+            raise
+
+    async def fail(*args, **kwargs):
+        await asyncio.sleep(0)  # the background task is waiting by now
+        raise RuntimeError("boom")
+
+    def stop_listeners():
+        return hass.bus.async_listeners().get(EVENT_HOMEASSISTANT_STOP, 0)
+
+    cls = coordinator_module.StorageCoordinator
+    with patch.object(cls, "async_start", remember), \
+         patch.object(cls, "_async_measure_when_recorder_ready", wait_for_recorder), \
+         patch.object(coordinator_module, "async_measure_database", starting), \
+         patch.object(panel_custom, "async_register_panel", fail):
+        entry = await _create_entry(hass, mountpoints=["/config"])
+        # The first attempt also loads platforms, which keep their own listeners.
+        settled = stop_listeners()
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        await asyncio.sleep(0)
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert len(attempts) == 2
+    assert cancelled == attempts, "each database task is cancelled"
+    for coordinator in attempts:
+        assert coordinator._shutdown_requested, "the coordinator is shut down"
+        assert not coordinator._listeners
+        assert coordinator._cancel_timer is None and coordinator._cancel_backup is None
+    assert stop_listeners() == settled, "a failed attempt leaves no stop listener"
+    assert not entry.update_listeners
