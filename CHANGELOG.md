@@ -10,6 +10,7 @@
 - Messages that mention HACS also name *Marketplace*, as Home Assistant 2026.11 and newer call it.
 - After the integration is unloaded, the card's requests answer that Storage Monitor is not loaded and what to do, also in Polish. The two actions give the same advice.
 - A setup that fails no longer leaves parts of the integration running or the card resource changed.
+- Add-on and integration states, ranking numbers, category labels, notes and the active tab have stronger contrast in the light and dark theme, so they are easy to read.
 
 **Changed**
 

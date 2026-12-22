@@ -42,6 +42,12 @@ const HA_STORAGE_MONITOR_BENTO_CSS = `
   --bento-info: #06b6d4;
   --bento-info-light: rgba(6, 182, 212, 0.10);
   --bento-info-border: rgba(6, 182, 212, 0.25);
+  /* Text needs 4.5:1 on the light tints; the fills and borders keep the bright colours. */
+  --primary-text: color-mix(in srgb, var(--primary-color, #2563eb) 60%, var(--primary-text-color, #0c0a09));
+  --success-text: #047857;
+  --warning-text: #92400e;
+  --error-text: #b91c1c;
+  --note-text: color-mix(in srgb, var(--bento-text-secondary) 80%, var(--bento-text));
 
   /* Theme */
   --bento-bg:     var(--primary-background-color, #fafaf9);
@@ -117,6 +123,10 @@ const HA_STORAGE_MONITOR_BENTO_CSS = `
     --bento-info:    #22d3ee;
     --bento-info-light:     rgba(34, 211, 238, 0.12);
     --bento-info-border:    rgba(34, 211, 238, 0.30);
+    --primary-text: color-mix(in srgb, var(--primary-color, #818cf8) 60%, var(--primary-text-color, #fafaf9));
+    --success-text: var(--bento-success);
+    --warning-text: var(--bento-warning);
+    --error-text: var(--bento-error);
     --bento-shadow-sm: 0 1px 2px rgba(0,0,0,0.4);
     --bento-shadow-md: 0 4px 12px rgba(0,0,0,0.4), 0 2px 6px rgba(0,0,0,0.2);
     --bento-shadow-lg: 0 24px 48px -12px rgba(0,0,0,0.6), 0 12px 24px -8px rgba(0,0,0,0.3);
@@ -835,7 +845,7 @@ const SMON_PLURAL = Object.freeze({
   addons: {en: ['addon', 'addons'], pl: {one: 'dodatek', few: 'dodatki', many: 'dodatków', other: 'dodatku'}},
 });
 // The box of the card's inline notes (padding, tint, radius, space below).
-const SMON_NOTE_STYLE = 'padding:8px 12px;background:rgba(59,130,246,0.06);border-radius:8px;margin:0 0 12px;line-height:1.45;color:var(--bento-text-secondary,#64748b);';
+const SMON_NOTE_STYLE = 'padding:8px 12px;background:rgba(59,130,246,0.06);border-radius:8px;margin:0 0 12px;line-height:1.45;color:var(--note-text);';
 // The Integration's sample interval (runtime.SAMPLE_SECONDS).
 const SMON_SAMPLE_MS = 30 * 60 * 1000;
 const STORAGE_ADDON_INFO_TTL_MS = 15 * 60 * 1000;
@@ -973,7 +983,7 @@ ha-icon {--mdc-icon-size:22px;color:var(--hat-s4,var(--primary-color,#2563eb));}
   color:var(--primary-text-color,var(--_hat-text))!important;}
 .tabs {flex-wrap:wrap!important;overflow:visible!important;padding:0 8px!important;border-radius:0!important;background:transparent!important;margin-bottom:0!important;gap:0!important;}
 :host .tabs button {flex:0 1 auto!important;max-width:100%;white-space:normal!important;overflow-wrap:normal;padding:10px 14px!important;font-size:14px!important;font-family:inherit!important;border-radius:0!important;box-shadow:none!important;}
-:host .tabs button[aria-selected=true] {color:var(--primary-color,var(--_hat-primary))!important;border-bottom:3px solid currentColor!important;}
+:host .tabs button[aria-selected=true] {color:var(--primary-text)!important;border-bottom:3px solid var(--primary-color,var(--_hat-primary))!important;}
 #content {padding:16px;}
 .storage-help {border-top:1px solid var(--divider-color,var(--_hat-border));margin-top:12px;padding-top:4px;}
 .storage-help summary,[data-resources] summary {cursor:pointer;padding:12px 0;overflow-wrap:anywhere;}
@@ -1016,7 +1026,7 @@ ha-icon {--mdc-icon-size:22px;color:var(--hat-s4,var(--primary-color,#2563eb));}
   .entity-table td {padding:2px 0!important;border:0!important;overflow-wrap:anywhere;white-space:normal!important;}
   .entity-table td:empty {display:none;}
   .entity-table td:first-child {font-weight:600;}
-  .entity-table td[data-label]:not(:first-child)::before {content:attr(data-label) ": ";font-size:12px;color:var(--secondary-text-color,var(--_hat-text-2));}
+  .entity-table td[data-label]:not(:first-child)::before {content:attr(data-label) ": ";font-size:12px;color:var(--note-text);}
 }
 .storage-compact {padding:12px 16px;max-height:248px;overflow:auto;}
 .storage-compact header {display:flex;align-items:center;gap:8px;min-width:0;}
@@ -5161,7 +5171,7 @@ canvas {
 .tab:hover { color: var(--bento-primary); background: rgba(59, 130, 246, 0.04); }
 
 button, .btn { padding: 9px 16px; border: 1.5px solid var(--bento-border); background: var(--bento-card); color: var(--bento-text); border-radius: var(--bento-radius-sm); cursor: pointer; font-size: 13px; font-weight: 500; font-family: 'Inter', sans-serif; transition: var(--bento-transition); }
-button:hover, .btn:hover { background: var(--bento-bg); border-color: var(--bento-primary); color: var(--bento-primary); }
+button:hover, .btn:hover { background: var(--bento-bg); border-color: var(--bento-primary); color: var(--primary-text); }
 button.active, .btn.active { background: var(--bento-primary); color: white; border-color: var(--bento-primary); box-shadow: 0 2px 8px rgba(59, 130, 246, 0.25); }
 
 input[type="text"], input[type="number"], input[type="date"], input[type="time"], input[type="email"], input[type="search"], select, textarea { padding: 9px 14px; border: 1.5px solid var(--bento-border); border-radius: var(--bento-radius-sm); font-size: 13px; background: var(--bento-card); color: var(--bento-text); font-family: 'Inter', sans-serif; transition: var(--bento-transition); outline: none; }
@@ -5179,7 +5189,7 @@ textarea { min-height: 80px; resize: vertical; }
 .entity-table th, .table th, table th { text-align: left; padding: 12px 16px; border-bottom: 2px solid var(--bento-border); font-weight: 600; color: var(--bento-text-secondary); background: var(--bento-bg); cursor: pointer; user-select: none; white-space: nowrap; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; transition: var(--bento-transition); font-family: 'Inter', sans-serif; }
 .entity-table th:first-child, .table th:first-child, table th:first-child { border-radius: var(--bento-radius-xs) 0 0 0; }
 .entity-table th:last-child, .table th:last-child, table th:last-child { border-radius: 0 var(--bento-radius-xs) 0 0; }
-.entity-table th:hover, .table th:hover, table th:hover { background: rgba(59, 130, 246, 0.06); color: var(--bento-primary); }
+.entity-table th:hover, .table th:hover, table th:hover { background: rgba(59, 130, 246, 0.06); color: var(--primary-text); }
 .entity-table th.sorted, .table th.sorted, table th.sorted { background: rgba(59, 130, 246, 0.08); color: var(--bento-primary); }
 .entity-table td, .table td, table td { padding: 12px 16px; border-bottom: 1px solid var(--bento-border); color: var(--bento-text); font-size: 13px; font-family: 'Inter', sans-serif; }
 .entity-table tr:hover, .table tbody tr:hover, table tr:hover { background: rgba(59, 130, 246, 0.03); }
@@ -5285,7 +5295,7 @@ canvas { width: 100%; height: 200px; border: 1px solid var(--bento-border); bord
 .suggestion.warn { border-left: 3px solid var(--bento-warning); background: var(--bento-warning-light); }
 .suggestion-title { font-weight: 600; font-size: 14px; color: var(--bento-text); margin-bottom: 4px; }
 .suggestion-desc { font-size: 13px; color: var(--bento-text-secondary); }
-.suggestion-savings { font-size: 12px; color: var(--bento-primary); font-weight: 500; margin-top: 6px; }
+.suggestion-savings { font-size: 12px; color: var(--primary-text); font-weight: 500; margin-top: 6px; }
 
 :host(.bento-dark) {
     --bento-bg: var(--primary-background-color, #1a1a2e);
@@ -5675,7 +5685,7 @@ ${STORAGE_PRESENTATION_CSS}
       <div class="treemap">
         ${d.categories.filter(c => c.size > 0 && c.measured !== false).map(c => {
           const pct = Math.max(2, (c.size / percentageBase) * 100);
-          return `<div class="treemap-cell" style="flex:${pct};background:${c.color}" title="${_esc(c.name)}: ${this._categorySize(c.size)}">${c.icon} ${pct > 10 ? _esc(String(c.name ?? '').split(' ')[0]) : ''}</div>`;
+          return `<div class="treemap-cell" style="flex:${pct};background:${c.color};${c.color === '#9c27b0' ? '' : 'color:#000;text-shadow:none'}" title="${_esc(c.name)}: ${this._categorySize(c.size)}">${c.icon} ${pct > 10 ? _esc(String(c.name ?? '').split(' ')[0]) : ''}</div>`;
         }).join('')}
       </div>
 
@@ -5702,7 +5712,7 @@ ${STORAGE_PRESENTATION_CSS}
   _renderAddonsAndIntegrations(d) {
     const L = this._lang === 'pl';
     const hasAnySizes = d.addons.some(a => a.measured);
-    const sizeNote = hasAnySizes ? '' : `<div style="padding:8px 12px;background:rgba(59,130,246,0.06);border-radius:8px;margin-bottom:12px;font-size:12px;color:var(--bento-text-secondary,#64748b);">\u{1F4A1} ${this._t.addonSizeNote}</div>`;
+    const sizeNote = hasAnySizes ? '' : `<div style="padding:8px 12px;background:rgba(59,130,246,0.06);border-radius:8px;margin-bottom:12px;font-size:12px;color:var(--note-text);">\u{1F4A1} ${this._t.addonSizeNote}</div>`;
     const maxAddonSize = Math.max(...d.addons.map(a => a.size), 1);
 
     const sortedAddons = [...d.addons].sort((a, b) => this._sortAsc ? a.size - b.size : b.size - a.size);
@@ -5727,7 +5737,7 @@ ${STORAGE_PRESENTATION_CSS}
               <tr>
                 <td title="${_esc(a.slug)}">${_esc(a.name)}</td>
                 <td>${a.measured ? this._fmtSize(a.size) : this._na('size')}</td>
-                <td><span style="color:${a.state === 'started' ? '#4caf50' : '#9e9e9e'}">\u25CF ${_esc(this._rawState(a.state))}</span></td>
+                <td><span style="color:${a.state === 'started' ? 'var(--success-text)' : 'var(--note-text)'}">\u25CF ${_esc(this._rawState(a.state))}</span></td>
                 <td>${_esc(a.version || '-')}</td>
                 <td>${a.measured && a.size > 0 ? `<span class="size-bar" style="width:${Math.max(4, (a.size / maxAddonSize) * 100)}px;background:#4caf50"></span>` : ''}</td>
               </tr>
@@ -5742,8 +5752,8 @@ ${STORAGE_PRESENTATION_CSS}
     return addonSection + `
       <h3 style="margin:24px 0 12px;font-size:15px;color:var(--bento-text,#1e293b);">\u{1F50C} ${this._t.integrations} (${(d.integrations || []).length})</h3>
       <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
-        <div style="padding:6px 12px;background:rgba(33,150,243,0.08);border-radius:8px;font-size:12px;color:var(--bento-text-secondary,#64748b);">${this._label('Config entries:', 'Wpisy integracji:')} ${(d.integrations || []).length}</div>
-        <div style="padding:6px 12px;background:rgba(76,175,80,0.08);border-radius:8px;font-size:12px;color:var(--bento-text-secondary,#64748b);">\u{1F4CA} ${this._t.estStorage}: ${this._label('N/A (Home Assistant does not report it)', 'nie mierzony (Home Assistant go nie podaje)')}</div>
+        <div style="padding:6px 12px;background:rgba(33,150,243,0.08);border-radius:8px;font-size:12px;color:var(--note-text);">${this._label('Config entries:', 'Wpisy integracji:')} ${(d.integrations || []).length}</div>
+        <div style="padding:6px 12px;background:rgba(76,175,80,0.08);border-radius:8px;font-size:12px;color:var(--note-text);">\u{1F4CA} ${this._t.estStorage}: ${this._label('N/A (Home Assistant does not report it)', 'nie mierzony (Home Assistant go nie podaje)')}</div>
       </div>
       <div class="table-container">
         <table class="entity-table">
@@ -5760,7 +5770,7 @@ ${STORAGE_PRESENTATION_CSS}
                 <td>${_esc(i.title || i.domain)}</td>
                 <td><code style="font-size:11px;background:rgba(0,0,0,0.05);padding:2px 6px;border-radius:4px;">${_esc(i.domain)}</code></td>
                 <td>${_esc(i.source || this._na('short'))}</td>
-                <td><span style="color:${i.state === 'loaded' ? '#4caf50' : i.state === 'setup_error' ? '#f44336' : '#9e9e9e'}">\u25CF ${_esc(this._rawState(i.state))}</span></td>
+                <td><span style="color:${i.state === 'loaded' ? 'var(--success-text)' : i.state === 'setup_error' ? 'var(--error-text)' : 'var(--note-text)'}">\u25CF ${_esc(this._rawState(i.state))}</span></td>
               </tr>`;
             }).join('')}
             ${(d.integrations || []).length > 60 ? `<tr><td colspan="4" style="text-align:center;color:var(--bento-text-secondary,#64748b);font-size:12px;">... ${this._t.and} ${(d.integrations || []).length - 60} ${this._t.more}</td></tr>` : ''}
@@ -5856,7 +5866,7 @@ ${STORAGE_PRESENTATION_CSS}
     const intCount = d.integrations.length;
     return `
       <div class="table-container">
-        <div style="padding:12px;background:rgba(33,150,243,0.06);border-radius:8px;margin-bottom:12px;font-size:12px;color:var(--bento-text-secondary,#64748b);">
+        <div style="padding:12px;background:rgba(33,150,243,0.06);border-radius:8px;margin-bottom:12px;font-size:12px;color:var(--note-text);">
           📊 ${intCount} integrations detected. Their disk usage is N/A because the registry does not expose file sizes.
         </div>
         <table class="entity-table">
@@ -5935,10 +5945,10 @@ ${STORAGE_PRESENTATION_CSS}
     return `
       <div style="margin-bottom:12px;display:flex;gap:8px;align-items:center;">
         <span style="font-size:12px;color:var(--bento-text-secondary,#64748b);">${this._t.sort}</span>
-        <button class="sort-btn" data-sort="size" style="padding:4px 10px;font-size:11px;border:1px solid var(--bento-border,#e2e8f0);border-radius:6px;background:${sortKey === 'size' ? 'var(--bento-primary-light,rgba(59,130,246,0.08))' : 'transparent'};color:var(--bento-text-secondary,#64748b);cursor:pointer;">${this._t.size} ${sortKey === 'size' ? (sortAsc ? '\u2191' : '\u2193') : ''}</button>
-        <button class="sort-btn" data-sort="name" style="padding:4px 10px;font-size:11px;border:1px solid var(--bento-border,#e2e8f0);border-radius:6px;background:${sortKey === 'name' ? 'var(--bento-primary-light,rgba(59,130,246,0.08))' : 'transparent'};color:var(--bento-text-secondary,#64748b);cursor:pointer;">${this._t.name} ${sortKey === 'name' ? (sortAsc ? '\u2191' : '\u2193') : ''}</button>
+        <button class="sort-btn" data-sort="size" style="padding:4px 10px;font-size:11px;border:1px solid var(--bento-border,#e2e8f0);border-radius:6px;background:${sortKey === 'size' ? 'var(--bento-primary-light,rgba(59,130,246,0.08))' : 'transparent'};color:var(--note-text);cursor:pointer;">${this._t.size} ${sortKey === 'size' ? (sortAsc ? '\u2191' : '\u2193') : ''}</button>
+        <button class="sort-btn" data-sort="name" style="padding:4px 10px;font-size:11px;border:1px solid var(--bento-border,#e2e8f0);border-radius:6px;background:${sortKey === 'name' ? 'var(--bento-primary-light,rgba(59,130,246,0.08))' : 'transparent'};color:var(--note-text);cursor:pointer;">${this._t.name} ${sortKey === 'name' ? (sortAsc ? '\u2191' : '\u2193') : ''}</button>
       </div>
-      <div style="padding:8px 12px;background:rgba(59,130,246,0.06);border-radius:8px;margin-bottom:12px;font-size:12px;color:var(--bento-text-secondary,#64748b);">
+      <div style="padding:8px 12px;background:rgba(59,130,246,0.06);border-radius:8px;margin-bottom:12px;font-size:12px;color:var(--note-text);">
         \u{1F4CA} ${this._t.dataLimited} &mdash;
         ${L ? 'to lista ścieżek, nie pomiar katalogów. Rozmiary nie są mierzone; kopie mogą znajdować się także poza lokalnym dyskiem.' : 'This is a path inventory, not a directory measurement. Sizes are N/A; backups may also be stored off the local disk.'}
         ${this._t.disk} <strong>${d.diskUsed == null ? this._na('short') : d.diskUsed.toFixed(1)} / ${d.diskTotal == null ? this._na('short') : d.diskTotal.toFixed(1)} ${_esc(d.unit || 'GB')} (${d.usedPercent == null ? this._na() : d.usedPercent + '%'})</strong>
@@ -5958,7 +5968,7 @@ ${STORAGE_PRESENTATION_CSS}
               <tr>
                 <td>${e.icon} <code style="font-size:12px;">${_esc(e.path)}</code></td>
                 <td style="white-space:nowrap;">${e.size == null ? this._na('size') : this._fmtSize(e.size)}</td>
-                <td style="font-size:12px;color:var(--bento-text-secondary,#64748b);">${_esc(e.desc)}</td>
+                <td style="font-size:12px;color:var(--note-text);">${_esc(e.desc)}</td>
                 <td>${e.size == null ? '' : `<span class="size-bar" style="width:${Math.max(4, (e.size / maxSize) * 100)}px;background:${e.type === 'file' ? '#ff9800' : '#3b82f6'}"></span>`}</td>
               </tr>
             `).join('')}
@@ -6007,12 +6017,12 @@ ${STORAGE_PRESENTATION_CSS}
     var self = this;
     var rows = top.map(function(item, idx) {
       var barPct = Math.max(2, Math.round((item.size / maxSize) * 100));
-      var rankColor = idx === 0 ? 'var(--bento-error,#ef4444)' : idx < 3 ? 'var(--bento-warning,#f59e0b)' : 'var(--bento-primary,#3b82f6)';
+      var rankColor = idx === 0 ? 'var(--error-text)' : idx < 3 ? 'var(--warning-text)' : 'var(--primary-text)';
       var categoryBg = item.category === 'Backup' ? 'rgba(156,39,176,0.10)' :
                        item.category === 'Add-on' ? 'rgba(76,175,80,0.10)' :
                        'rgba(255,152,0,0.10)';
-      var categoryColor = item.category === 'Backup' ? '#9c27b0' :
-                          item.category === 'Add-on' ? '#4caf50' : '#ff9800';
+      var categoryColor = item.category === 'Backup' ? 'color-mix(in srgb,#9c27b0 55%,var(--bento-text))' :
+                          item.category === 'Add-on' ? 'var(--success-text)' : 'var(--warning-text)';
       return (
         '<div style="display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--bento-border,#e2e8f0);">' +
           '<span style="font-size:13px;font-weight:700;color:' + rankColor + ';min-width:22px;text-align:right;font-feature-settings:\"tnum\" 1;">' + (idx + 1) + '</span>' +
@@ -6031,7 +6041,7 @@ ${STORAGE_PRESENTATION_CSS}
 
     var addonsHaveNoMeasurements = (d.addons || []).every(function(a) { return !a.measured; });
     var note = addonsHaveNoMeasurements
-      ? '<div style="margin-top:12px;padding:10px 14px;background:rgba(59,130,246,0.06);border-radius:8px;font-size:12px;color:var(--bento-text-secondary,#64748b);border-left:3px solid var(--bento-primary,#3b82f6);">\u{1F4A1} Add-on sizes are not available on this installation — only backups are shown.</div>'
+      ? '<div style="margin-top:12px;padding:10px 14px;background:rgba(59,130,246,0.06);border-radius:8px;font-size:12px;color:var(--note-text);border-left:3px solid var(--bento-primary,#3b82f6);">\u{1F4A1} Add-on sizes are not available on this installation — only backups are shown.</div>'
       : '';
 
     var dbLabel = d.dbSizeMB > 0 ? ' + database' : '';

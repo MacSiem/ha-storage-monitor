@@ -159,6 +159,17 @@ const TAB_BAR_546=[
  [':host .tabs button {flex:0 0 auto!important;white-space:nowrap!important;overflow-wrap:normal;',
   ':host .tabs button {flex:0 1 auto!important;max-width:100%;white-space:normal!important;overflow-wrap:normal;'],
 ];
+// 5.4.7: readable text colours, see contrast_547.test.cjs. New colour tokens are
+// taken out; each changed rule must be present once before it is compared.
+const CONTRAST_TOKENS_547=/\n {2,4}(?:\/\* Text needs 4\.5:1 [^\n]*|--(?:primary|success|warning|error|note)-text: [^\n]*;)(?=\n)/g;
+const CONTRAST_547=[
+ [':host .tabs button[aria-selected=true] {color:var(--primary-color,var(--_hat-primary))!important;border-bottom:3px solid currentColor!important;}',
+  ':host .tabs button[aria-selected=true] {color:var(--primary-text)!important;border-bottom:3px solid var(--primary-color,var(--_hat-primary))!important;}'],
+ ['border-color: var(--bento-primary); color: var(--bento-primary); }','border-color: var(--bento-primary); color: var(--primary-text); }'],
+ ['table th:hover { background: rgba(59, 130, 246, 0.06); color: var(--bento-primary); }','table th:hover { background: rgba(59, 130, 246, 0.06); color: var(--primary-text); }'],
+ ['.suggestion-savings { font-size: 12px; color: var(--bento-primary);','.suggestion-savings { font-size: 12px; color: var(--primary-text);'],
+ ['{content:attr(data-label) ": ";font-size:12px;color:var(--secondary-text-color,var(--_hat-text-2));}','{content:attr(data-label) ": ";font-size:12px;color:var(--note-text);}'],
+];
 let OLD=null;try{OLD=execFileSync('git',['show','229ebcc:ha-storage-monitor.js'],{cwd:ROOT,encoding:'utf8',stdio:['ignore','pipe','ignore']});}catch(_){}
 test('YAML without variant renders the 5.3 full card byte for byte',{skip:OLD?false:'5.3.0 source not in this checkout'},async()=>{
  const old=OLD;
@@ -179,6 +190,13 @@ test('YAML without variant renders the 5.3 full card byte for byte',{skip:OLD?fa
  for(const [was,now] of TAB_BAR_546){
   assert.equal(before.shell.split(was).length,2,'5.3 tab bar rule present once');
   assert.equal(after.shell.split(now).length,2,'5.4.6 tab bar rule present once');
+  before.shell=before.shell.replace(was,now);
+ }
+ assert.equal((after.shell.match(CONTRAST_TOKENS_547)||[]).length,10,'one light and one dark set of text colours');
+ after.shell=after.shell.replace(CONTRAST_TOKENS_547,'');
+ for(const [was,now] of CONTRAST_547){
+  assert.equal(before.shell.split(was).length,2,`5.3 rule present once: ${was}`);
+  assert.equal(after.shell.split(now).length,2,`5.4.7 rule present once: ${now}`);
   before.shell=before.shell.replace(was,now);
  }
  // 5.4.6 (V8): the markup stays byte for byte. The stylesheet may only lose
