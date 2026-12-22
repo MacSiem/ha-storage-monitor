@@ -14,6 +14,10 @@ from .discovery import associate_system_monitor
 from .filesystem import SourceUnavailable, enumerate_sources
 from .runtime import RuntimeUnavailable
 
+# Same text as the ``not_loaded`` exception translation of the actions.
+NOT_LOADED = ("Storage Monitor is not loaded. Add it or enable it in Settings → Devices & services, "
+              "or reload it there, and try again.")
+
 
 def _integer(value):
     if type(value) is not int:
@@ -36,7 +40,8 @@ async def _serve(hass, connection, msg, kind):
         return
     coordinator = _coordinator(hass, msg.get("entry_id"))
     if coordinator is None or not coordinator.active:
-        connection.send_error(msg["id"], "unavailable", "Storage Monitor is not loaded")
+        connection.send_error(msg["id"], "unavailable", NOT_LOADED,
+                              translation_key="not_loaded", translation_domain=DOMAIN)
         return
     try:
         if kind == "status":

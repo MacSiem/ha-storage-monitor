@@ -1,6 +1,7 @@
 """Storage Monitor: local measured history and conservative disk forecasts."""
 from __future__ import annotations
 
+from contextlib import suppress
 import logging
 
 from homeassistant.const import Platform
@@ -52,6 +53,9 @@ async def _require_admin(hass, call):
 
 async def async_setup(hass, config):
     _delete_retired_issues(hass)
+    # Like the actions, the API exists with or without a loaded entry and says
+    # itself that Storage Monitor is not loaded.
+    websocket_api.async_register(hass)
 
     async def refresh(call):
         await _require_admin(hass, call)
@@ -116,21 +120,18 @@ async def async_setup_entry(hass, entry):
     coordinator = StorageCoordinator(hass, entry)
     entry.runtime_data = coordinator
     receipt = None
-    forwarded = False
     try:
         await coordinator.async_start()
-        if not hass.data.get(f"{DOMAIN}_ws_registered"):
-            websocket_api.async_register(hass)
-            hass.data[f"{DOMAIN}_ws_registered"] = True
         hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-        forwarded = True
         receipt = await frontend.async_register(hass, entry)
     except BaseException as err:
         hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
         await coordinator.async_stop()
-        if forwarded:
-            await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+        # Also after a half-done forward; ValueError: that platform never got this entry.
+        for platform in PLATFORMS:
+            with suppress(ValueError):
+                await hass.config_entries.async_forward_entry_unload(entry, platform)
         if receipt:
             await frontend.async_unregister(hass, receipt)
         if isinstance(err, (RuntimeUnavailable, PersistenceError)):

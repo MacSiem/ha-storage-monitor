@@ -93,6 +93,12 @@ for (const language of ['en', 'pl']) test(`the overview explains the numbers of 
       : /^Settings → System → Storage in Home Assistant counts the 20\.0 GB reserved for the system as used, so it shows 33% used\. It also gives sizes in binary units: 329\.0 GB free here is 306\.4 GB there\.$/);
     const s = text(el._haStorageComparison(supervisor));
     assert.match(s, language === 'pl' ? /liczy 18,7 GiB zarezerwowane .* 33% zajętości\.$/ : /counts the 18\.7 GiB reserved .* 33% used\.$/);
+    // The numbers are from one reading; the note says which.
+    const measuredAt = Date.UTC(2026, 11, 22, 14, 5);
+    for (const d of [native, supervisor])
+      assert.match(text(el._haStorageComparison({ ...d, measuredAt })), language === 'pl'
+        ? / Liczby pochodzą z odczytu z godziny \d\d:05; Home Assistant może już pokazywać nowsze\.$/
+        : / These numbers come from the reading taken at \d\d:05; Home Assistant may show newer ones\.$/);
     assert.doesNotMatch(s, /binary|binarnych/, 'the Supervisor read already uses GiB');
     assert.equal(el._haStorageComparison({ ...native, diskReserved: 0 }), '');
     assert.equal(el._haStorageComparison({ source: 'ha_entities', unit: 'GB', diskTotal: 100, diskUsed: 50, diskFree: 40 }), '');
@@ -168,7 +174,7 @@ test('the Polish Files tab reads naturally', () => {
   try {
     const files = text(dom, el._renderFiles({ ...supervisor, usedPercent: 29, ...unread }));
     assert.match(files, /Dane ograniczone do dostępnego API — to lista ścieżek, nie pomiar katalogów\./);
-    assert.match(files, /Nie odczytano wykrytych integracji/);
+    assert.match(files, /Nie udało się pobrać listy integracji\. Użyj Odśwież albo zobacz Ustawienia → Urządzenia oraz usługi/);
     assert.doesNotMatch(files, /integracji wykrytych|— [A-ZĄĆĘŁŃÓŚŹŻ]/);
     const counted = text(dom, el._renderFiles({ ...supervisorData, usedPercent: 29 }));
     assert.match(counted, /2 wykryte integracje/);
@@ -206,7 +212,7 @@ test('Polish counts agree with the number (1, 2, 5, 12, 22, 25)', () => {
     }
     assert.equal('1,5 ' + el._days(1.5), '1,5 dnia');
     const unreadFiles = text(dom, el._renderFiles({ ...supervisor, usedPercent: 29, ...unread }));
-    assert.match(unreadFiles, /Nie odczytano wykrytych integracji/);
+    assert.match(unreadFiles, /Nie udało się pobrać listy integracji/);
     assert.match(unreadFiles, /Nie odczytano dodatków/);
     // Range options and the comparison heading use the same forms.
     assert.equal(el._days(7), 'dni'); assert.equal(el._days(30), 'dni');
@@ -222,4 +228,29 @@ test('the household view and the forecast use the day forms', () => {
   assert.match(SOURCE, /format\.number\(Math\.round\(days\)\) \+ ' ' \+ this\._days\(Math\.round\(days\)\)/);
   assert.match(SOURCE, /_esc\(value\) \+ ' ' \+ this\._days\(/);
   assert.doesNotMatch(SOURCE, /this\._label\('days', 'dni'\)|this\._label\(' days', ' dni'\)/, 'no fixed "dni" after a count');
+});
+
+for (const language of ['en', 'pl']) test(`the Files tab says why it has no integration list in ${language}`, () => {
+  const { dom, el } = card(language);
+  try {
+    const pl = language === 'pl';
+    for (const source of ['local_fs_samples', 'ha_entities']) {
+      const shown = text(dom, el._renderFiles({ ...native, source, usedPercent: 29, ...unread }));
+      assert.match(shown, pl ? /Karta nie pobiera tu listy integracji\. Zobacz Ustawienia → Urządzenia oraz usługi/
+        : /This card does not load the integration list here\. See Settings → Devices & services/);
+      assert.doesNotMatch(shown, /wykrytych integracji|integrations detected|Użyj Odśwież|Use Refresh/);
+    }
+    assert.match(text(dom, el._renderFiles({ ...supervisor, usedPercent: 29, ...unread })), pl
+      ? /Nie udało się pobrać listy integracji/ : /The integration list could not be loaded\. Use Refresh, or see Settings → Devices & services/);
+  } finally { dom.window.close(); }
+});
+
+for (const language of ['en', 'pl']) test(`the custom_components folder is named for every Home Assistant in ${language}`, () => {
+  const { dom, el } = card(language);
+  try {
+    el._lang = language;
+    const shown = text(dom, el._renderFiles({ ...supervisor, usedPercent: 29, ...unread }));
+    assert.match(shown, language === 'pl' ? /Niestandardowe integracje/ : /Custom integrations/);
+    assert.doesNotMatch(shown, /HACS/);
+  } finally { dom.window.close(); }
 });

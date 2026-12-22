@@ -219,6 +219,7 @@ async def _async_reconcile_storage(hass, receipt, resources):
         # The administrator's own copy loads the card; adding one would load it twice.
         receipt["card_url"] = CARD_URL
         return "foreign_resource"
+    receipt["card_url"] = target  # known before writing, for the rollback of a failed setup
     if keep is None:
         await resources.async_create_item({"res_type": "module", "url": target})
     elif keep["url"] != target:
@@ -227,7 +228,6 @@ async def _async_reconcile_storage(hass, receipt, resources):
     for item in managed:
         if keep is None or item["id"] != keep["id"]:
             await resources.async_delete_item(item["id"])
-    receipt["card_url"] = target
     return winner
 
 
@@ -303,6 +303,33 @@ async def async_remove_card_resources(hass):
     return result
 
 
+async def _async_card_resources(hass):
+    """(resources, {id: url} of the managed card resources), or None when not editable."""
+    resources, mode = _lovelace_resources(hass)
+    if resources is None or mode == "yaml" or not hasattr(resources, "async_delete_item"):
+        return None
+    await _async_ensure_loaded(resources)
+    return resources, {item["id"]: item["url"] for item in resources.async_items()
+                       if _path(item.get("url", "")) in MANAGED_PATHS}
+
+
+async def _async_restore_resources(hass, before, written_url):
+    """Take back a failed attempt's resource changes; other resources stay untouched."""
+    current = await _async_card_resources(hass)
+    if before is None or current is None:
+        return
+    resources, items = current
+    previous = before[1]
+    for item_id, url in items.items():
+        if url == written_url and item_id not in previous:
+            await resources.async_delete_item(item_id)
+        elif url == written_url and previous[item_id] != url:
+            await resources.async_update_item(item_id, {"url": previous[item_id]})
+    for item_id, url in previous.items():
+        if item_id not in items:
+            await resources.async_create_item({"res_type": "module", "url": url})
+
+
 async def async_register(hass, entry):
     """Serve the assets, settle the card source and follow later resource changes."""
     static_key = f"{DOMAIN}_static_registered"
@@ -312,7 +339,9 @@ async def async_register(hass, entry):
         hass.data[static_key] = True
     receipt = {"extra_url": None, "card_url": CARD_URL, "panel": None, "panel_snapshot": None,
                "lock": asyncio.Lock(), "closed": False, "pending": None, "unsubscribe": []}
+    before = None
     try:
+        before = await _async_card_resources(hass)
         receipt["result"] = await async_reconcile_card(hass, receipt)
         _watch(hass, receipt)
         if entry.options.get(CONF_SHOW_PANEL, entry.data.get(CONF_SHOW_PANEL, True)):
@@ -326,6 +355,10 @@ async def async_register(hass, entry):
                 receipt["panel_snapshot"] = deepcopy(receipt["panel"].to_response())
     except BaseException:
         await async_unregister(hass, receipt)
+        try:
+            await _async_restore_resources(hass, before, receipt["card_url"])
+        except Exception:  # noqa: BLE001 - must not hide the setup error
+            _LOGGER.warning("Storage Monitor card resource could not be restored", exc_info=True)
         raise
     return receipt
 

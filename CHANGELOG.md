@@ -1,5 +1,20 @@
 # Changelog — Storage Monitor
 
+## 5.4.7 (2026-12-22)
+
+**Fixed**
+
+- The time-to-full forecast no longer starts from zero after a short Home Assistant restart (up to 90 minutes between two samples, same disk size).
+- The note that compares the card with *Settings → System → Storage* now says at what time its numbers were read.
+- When the *Files* tab has no integration list, it says so plainly and where to find the list.
+- After the integration is unloaded, the card's requests answer that Storage Monitor is not loaded and what to do, also in Polish. The two actions give the same advice.
+- A setup that fails no longer leaves parts of the integration running or the card resource changed.
+
+**Changed**
+
+- The *custom_components* folder is now described as *Custom integrations* (before: *HACS Components*).
+- Updated the card sizes: warning and error states tint the card background, the compact size keeps its height, and a cut-off name shows in full on hover.
+
 ## 5.4.6 (Unreleased)
 
 **Added**

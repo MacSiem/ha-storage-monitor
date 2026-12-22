@@ -78,7 +78,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.gather(e.refresh(), e.refresh(), e.refresh())
         self.assertEqual((self.calls, len(self.saved)), (1, 1))
 
-    async def test_restart_retains_history_but_starts_new_segment(self):
+    async def test_short_restart_keeps_the_segment(self):
         e = self.engine()
         await e.start(None, file_exists=False)
         await e.refresh()
@@ -91,7 +91,71 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         rows = other.history("disk-a", "1", 7)["rows"]
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows[0], first)
-        self.assertNotEqual(rows[0]["segment_id"], rows[1]["segment_id"])
+        self.assertEqual(rows[0]["segment_id"], rows[1]["segment_id"])
+
+    async def _day_then_restart(self, *, pause=1800, total=1000, revision="1", payload_change=None):
+        """A day of 30-minute samples, a restart, one sample; returns the forecast and writes made."""
+        def grown(save_total):
+            async def sampler(binding):
+                raw = await self.sampler(binding)
+                raw.update(total_bytes=save_total, free_bytes=save_total - 50 - self.used)
+                return raw
+            return sampler
+        e = self.engine()
+        await e.start(None, file_exists=False)
+        for step in range(49):
+            self.now, self.used = BASE + step * 1800, 600 + step
+            await e.refresh()
+        await e.stop()
+        payload = copy.deepcopy(self.saved[-1])
+        if payload_change:
+            payload_change(payload)
+        self.now += pause
+        self.used += 1
+        writes = len(self.saved)
+        other = self.m.StorageRuntime([dict(BINDING, binding_revision=revision)], grown(total), self.save,
+                                      clock=lambda: self.now)
+        await other.start(payload, file_exists=True)
+        await other.refresh()
+        await other.refresh()
+        return other.status()["sources"][0]["forecast"], len(self.saved) - writes
+
+    async def test_forecast_survives_a_short_restart_without_extra_writes(self):
+        result, writes = await self._day_then_restart()
+        self.assertIsNone(result["reason"])
+        self.assertEqual(result["sample_count"], 50)
+        self.assertAlmostEqual(result["growth_bytes_per_day"], 48)
+        self.assertEqual(writes, 1)
+
+    async def test_forecast_survives_a_second_restart(self):
+        await self._day_then_restart()
+        self.now += 1800
+        self.used += 1
+        e = self.engine()
+        await e.start(self.saved[-1], file_exists=True)
+        await e.refresh()
+        self.assertEqual(e.status()["sources"][0]["forecast"]["sample_count"], 51)
+
+    async def test_forecast_starts_again_after_a_long_break_or_a_changed_disk(self):
+        for change in ({"pause": 5401}, {"pause": 3 * 86400}, {"total": 2000}, {"revision": "2"}):
+            with self.subTest(change=change):
+                self.saved, self.now = [], BASE
+                result, _ = await self._day_then_restart(**change)
+                self.assertEqual((result["reason"], result["sample_count"]), ("insufficient_samples", 1))
+        self.saved, self.now = [], BASE
+        result, _ = await self._day_then_restart(pause=5400)
+        self.assertEqual(result["sample_count"], 50)
+
+    async def test_a_failed_read_before_the_restart_keeps_the_segments_apart(self):
+        def failed_after_last_sample(payload):
+            payload["failures"]["disk-a"].append({"timestamp": self.now, "reason": "source_unavailable"})
+        result, _ = await self._day_then_restart(payload_change=failed_after_last_sample)
+        self.assertEqual(result["sample_count"], 1)
+
+    async def test_a_history_older_than_retention_starts_empty(self):
+        result, _ = await self._day_then_restart(pause=31 * 86400)
+        self.assertEqual(result["sample_count"], 1)
+        self.assertEqual(len(self.saved[-1]["history"]["sources"]["disk-a"]["samples"]), 1)
 
     async def test_source_error_clears_current_and_splits_recovery_segment(self):
         e = self.engine()

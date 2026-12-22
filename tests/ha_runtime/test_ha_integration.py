@@ -721,3 +721,91 @@ async def test_unreadable_history_gets_a_repair_with_cause_and_the_file_is_kept(
     issue = ir.async_get(hass).async_get_issue(DOMAIN, "stored_history_unavailable")
     assert issue is not None and issue.translation_placeholders == {"file": f".storage/{DOMAIN}.{entry.entry_id}"}
     assert path.read_text(encoding="utf-8") == "{not json"
+
+
+NOT_LOADED_EN = ("Storage Monitor is not loaded. Add it or enable it in Settings → Devices & services, "
+                 "or reload it there, and try again.")
+
+
+async def _assert_not_loaded(hass, client, first_id):
+    from homeassistant.exceptions import ServiceValidationError
+    for action in ("refresh", "send_test_notification"):
+        assert hass.services.has_service(DOMAIN, action)
+        with pytest.raises(ServiceValidationError) as error:
+            await hass.services.async_call(DOMAIN, action, {}, blocking=True)
+        assert error.value.translation_key == "not_loaded"
+    commands = [{"type": f"{DOMAIN}/status"}, {"type": f"{DOMAIN}/sources"},
+                {"type": f"{DOMAIN}/history", "source_uuid": "x", "binding_revision": "1", "days": 7}]
+    for offset, command in enumerate(commands):
+        await client.send_json({"id": first_id + offset, **command})
+        reply = await client.receive_json()
+        assert reply["success"] is False
+        error = reply["error"]
+        assert (error["code"], error["message"], error["translation_key"], error["translation_domain"]) == (
+            "unavailable", NOT_LOADED_EN, "not_loaded", DOMAIN), reply
+
+
+def test_not_loaded_text_is_one_text_in_every_place():
+    from custom_components.ha_storage_monitor import websocket_api as api
+    component = Path(api.__file__).parent
+    assert api.NOT_LOADED == NOT_LOADED_EN
+    for name in ("strings.json", "translations/en.json", "translations/pl.json"):
+        message = json.loads((component / name).read_text(encoding="utf-8"))["exceptions"]["not_loaded"]["message"]
+        assert message == NOT_LOADED_EN or name.endswith("pl.json") and "Urządzenia oraz usługi" in message
+
+
+async def test_actions_and_api_answer_without_a_loaded_entry(hass, disk, hass_ws_client):
+    assert await async_setup_component(hass, "lovelace", {})
+    assert await async_setup_component(hass, DOMAIN, {})
+    client = await hass_ws_client(hass)
+    await _assert_not_loaded(hass, client, 1)
+    entry = await _create_entry(hass, mountpoints=["/config"])
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await _assert_not_loaded(hass, client, 10)
+
+
+@pytest.mark.parametrize("before", [(), (("hacs", HACS_RESOURCE),)], ids=["no_resource", "dashboard_resource"])
+async def test_a_failed_setup_takes_back_only_what_it_created(hass, disk, hass_storage, before):
+    from homeassistant.components import panel_custom
+    _plugin(hass, VERSION)
+    _storage(hass_storage, ("other", "/hacsfiles/other/other.js"), *before)
+    assert await async_setup_component(hass, "lovelace", {})
+    await hass.data["lovelace"].resources.async_get_info()
+    existing = _resource_items(hass)
+    with patch.object(panel_custom, "async_register_panel", side_effect=RuntimeError("boom")):
+        entry = await _create_entry(hass, mountpoints=["/config"])
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert _resource_items(hass) == existing
+    assert hass.data.get(DOMAIN) == {} and _extra_modules(hass) == []
+    assert PANEL_PATH not in hass.data[frontend.DATA_PANELS]
+    states = [state for state in hass.states.async_all() if "storage_monitor" in state.entity_id]
+    assert all(state.state == "unavailable" for state in states), states
+    history = Path(hass.config.path(".storage", f"{DOMAIN}.{entry.entry_id}"))
+    assert history.is_file(), "measured history is user data and stays"
+    # The next attempt starts clean.
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    assert [url for _, url in _resource_items(hass)] == ["/hacsfiles/other/other.js", CARD_URL]
+
+
+async def test_a_half_done_platform_setup_is_unloaded(hass, disk):
+    from homeassistant.config_entries import ConfigEntries
+    assert await async_setup_component(hass, "lovelace", {})
+    forward = ConfigEntries.async_forward_entry_setups
+
+    async def fail_after_one(self, entry, platforms):
+        await forward(self, entry, list(platforms)[:2])
+        raise RuntimeError("boom")
+
+    with patch.object(ConfigEntries, "async_forward_entry_setups", fail_after_one):
+        entry = await _create_entry(hass, mountpoints=["/config"])
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    components = hass.data["entity_components"]
+    held = [name for name in ("binary_sensor", "button", "sensor")
+            if name in components and entry.entry_id in components[name]._platforms]
+    assert held == [], "a failed setup leaves no platform holding the entry"
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    assert hass.states.get("sensor.storage_monitor_config_used_percent").state == "40.0"

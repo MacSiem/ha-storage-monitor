@@ -12,7 +12,7 @@ import math
 import time
 from uuid import uuid4
 
-from .model import History, Sample, ValidationError, dump_store, forecast, history_window, load_store
+from .model import MAX_GAP_SECONDS, History, Sample, ValidationError, dump_store, forecast, history_window, load_store
 
 MAX_SOURCES = 32
 MAX_STORED_SOURCES = 64
@@ -47,6 +47,8 @@ class StorageRuntime:
         self._failures = {}
         self._current, self._errors, self._identities, self._attempts = {}, {}, {}, {}
         self._segments = {source: uuid4().hex for source in identifiers}
+        # Last stored sample per source whose segment the first new sample may continue.
+        self._resume = {}
 
     def _require_active(self):
         if self._storage_error:
@@ -91,6 +93,10 @@ class StorageRuntime:
                 self._histories.setdefault(source, History(source))
                 self._failures.setdefault(source, [])
                 self._errors[source] = "awaiting_sample"
+                rows = self._histories[source].samples
+                # A failed read after the last sample already ended its segment.
+                if rows and not any(f["timestamp"] >= rows[-1].measured_at for f in self._failures[source]):
+                    self._resume[source] = rows[-1]
             if len(self._histories) > MAX_STORED_SOURCES:
                 raise ValidationError("stored_source_limit")
             self._active = True
@@ -100,6 +106,7 @@ class StorageRuntime:
 
     def _split(self, source, reason, current=None, errors=None):
         self._segments[source] = uuid4().hex
+        self._resume.pop(source, None)
         self._identities.pop(source, None)
         # Observed negative evidence invalidates the public snapshot at once.
         # A later cancellation of another source must not restore old health.
@@ -109,6 +116,18 @@ class StorageRuntime:
             current.pop(source, None)
         if errors is not None:
             errors[source] = reason
+
+    def _continue_segment(self, source, binding, raw):
+        """A restart is not a new disk: keep the stored segment, so the forecast goes on.
+
+        Only for the first sample of this run, with the same binding and sizes and a
+        gap no longer than one forecast may span. Writes nothing by itself.
+        """
+        last = self._resume.pop(source, None)
+        if (last is not None and last.binding_revision == binding["binding_revision"]
+                and last.total_bytes == raw["total_bytes"] and last.reserved_bytes == raw["reserved_bytes"]
+                and 0 < raw["timestamp"] - last.measured_at <= MAX_GAP_SECONDS):
+            self._segments[source] = last.segment_id
 
     def _clock_rollback(self):
         for binding in self.bindings:
@@ -166,6 +185,7 @@ class StorageRuntime:
                         raise ValidationError("invalid_identity")
                     if self._identities.get(source, identity) != identity:
                         self._split(source, "source_identity_changed", current, errors)
+                    self._continue_segment(source, binding, raw)
                     sample = Sample(
                         source, binding["binding_revision"], self._segments[source], uuid4().hex,
                         raw["timestamp"], raw["used_bytes"], raw["total_bytes"],

@@ -1,8 +1,9 @@
 """Pure, deterministic Storage sample/history/forecast model (stdlib only).
 
 All timestamps are finite Unix UTC seconds, sizes bytes. No I/O or HA dependency.
-The caller must supply a NEW segment_id after every process restart, remount,
-clock rollback, unavailable mount or binding change. A segment is observational;
+The caller must supply a NEW segment_id after every remount, clock rollback,
+unavailable mount or binding change. It may keep the stored one after a short
+process restart when binding and sizes are unchanged. A segment is observational;
 no interval of physical filesystem continuity is inferred from two samples.
 
 Persistence contract: load_store raises StoreError on ANY corrupt record; it never
@@ -15,6 +16,8 @@ from collections.abc import Mapping
 
 DAY = 86400
 SCHEDULE_SECONDS = 1800
+# The longest gap between two samples that one forecast may span.
+MAX_GAP_SECONDS = 5400
 RETENTION_SECONDS = 30 * DAY
 FORECAST_SECONDS = 7 * DAY
 MAX_RECORDS = 4096
@@ -265,7 +268,7 @@ def forecast(samples, *, now):
     coverage = result["coverage"]
     if coverage["ratio"] < 0.8:
         return unknown("low_coverage")
-    if coverage["longest_gap_seconds"] > 5400:
+    if coverage["longest_gap_seconds"] > MAX_GAP_SECONDS:
         return unknown("gap_too_long")
     x = [(p.measured_at-stable[0].measured_at)/DAY for p in stable]
     # Center against the first measured size before averaging to preserve low

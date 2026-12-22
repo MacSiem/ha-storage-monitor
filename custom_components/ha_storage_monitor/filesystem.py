@@ -91,9 +91,10 @@ def sample_source(binding: dict, *, read_mounts: Callable = read_mounts,
     """Sample one confirmed enumerated mount, fenced before/after the syscall.
 
     Binding equality deliberately excludes ephemeral mount ID. The sample's
-    runtime identity includes it (and namespace/st_dev), so a remount or restart
-    cannot silently extend a previous forecasting segment. This is *not* a
-    physical disk UUID and must not be presented as one.
+    runtime identity includes it (and namespace/st_dev), so a remount during one
+    run cannot silently extend a forecasting segment. It changes on every restart;
+    the runtime decides separately whether a stored segment goes on. This is *not*
+    a physical disk UUID and must not be presented as one.
     """
     try:
         path = binding.get("mountpoint")

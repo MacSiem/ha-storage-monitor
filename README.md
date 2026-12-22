@@ -126,7 +126,7 @@ copy the folder `custom_components/ha_storage_monitor` to
 - **YAML-managed resources** are never edited. The integration adds the card as
   a frontend module only when your resources do not list a copy that can load.
   To list the integration's copy yourself, use
-  `/ha-storage-monitor-assets/ha-storage-monitor.js?v=5.4.6` with `type: module`.
+  `/ha-storage-monitor-assets/ha-storage-monitor.js?v=5.4.7` with `type: module`.
 - Removing the integration hands the card back to the Dashboard entry, if it is
   still installed.
 
@@ -166,7 +166,7 @@ skopiuj folder `custom_components/ha_storage_monitor` do
 - **Zasoby zarządzane w YAML** nie są edytowane. Integracja dodaje kartę jako
   moduł frontendu tylko wtedy, gdy zasoby nie wskazują działającej kopii.
   Kopię integracji możesz wpisać sam:
-  `/ha-storage-monitor-assets/ha-storage-monitor.js?v=5.4.6` z `type: module`.
+  `/ha-storage-monitor-assets/ha-storage-monitor.js?v=5.4.7` z `type: module`.
 - Usunięcie integracji oddaje kartę wpisowi Dashboard, jeśli jest zainstalowany.
 
 HACS zostawia zainstalowany wpis w jego kategorii. Tylko jeśli świadomie chcesz
