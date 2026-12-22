@@ -65,3 +65,15 @@ test('category names inside the chart are readable on every category colour', ()
   assert.ok(colors.length >= 5);
   for (const color of colors) assert.ok(ratio(hex(color === '#9c27b0' ? '#ffffff' : '#000000'), hex(color)) >= 4.5, color);
 });
+
+test('the "Add to dashboard" dialog has a readable link and Add button', () => {
+  const blend = 'color-mix\\(in srgb,var\\(--primary-color,#1565c0\\) 60%,var\\(--primary-text-color,#202124\\)\\)';
+  assert.match(source, new RegExp(`\\[data-add\\]\\{background:${blend};color:var\\(--card-background-color,#fff\\)\\}`));
+  assert.match(source, new RegExp(`\\[data-ha-tools-placement\\] a\\{[^}]*color:${blend}\\}`));
+  for (const [text, card] of [['#141414', '#ffffff'], ['#212121', '#ffffff'], ['#e1e1e1', '#1c1c1c']]) {
+    for (const primary of ['#009ac7', '#03a9f4', '#1565c0']) {
+      const color = over(hex(primary), 0.6, hex(text));
+      assert.ok(ratio(color, hex(card)) >= 4.5, `${primary} on ${card}: ${ratio(color, hex(card)).toFixed(2)}`);
+    }
+  }
+});
