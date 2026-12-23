@@ -27,7 +27,7 @@ def confirm_bindings(inventory, selected, previous, unselected=(), config_dir=No
     A binding that is kept is returned as saved; the runtime notices a new device
     number itself, starts a new segment and saves the number. The disk that holds the
     configuration (``config_dir``) keeps its ID whatever it is now, see sample_source.
-    A selected disk whose empty mount folder is all that is seen now is not connected.
+    A selected disk whose mount folder is all that is seen now (not_mounted) is not connected.
     """
     if (not isinstance(selected, (list, tuple)) or not 1 <= len(selected) <= 32
             or any(not isinstance(path, str) for path in selected)
@@ -62,7 +62,7 @@ def confirm_bindings(inventory, selected, previous, unselected=(), config_dir=No
                             if same_system_folder(saved, item, system)), None)
                    or next((saved for saved in reversed(unselected) if same_unselected(saved, item)), None)
                    or _one(saved for saved in previous if saved.get("mountpoint") == path
-                           and not_mounted(saved, item, system)))
+                           and not_mounted(saved, item)))
         output.append({**old, "label": path} if old else {
             **{key: item[key] for key in _KEYS},
             **{key: item[key] for key in _FACTS if item.get(key) is not None},

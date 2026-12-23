@@ -279,10 +279,15 @@ events and labels the result partial. Data pages show 50 events at a time.
   the card says so: open Settings → Devices & services → Storage Monitor → Configure,
   leave the place selected and submit; the new disk gets a new ID and its own history.
   If the previous disk comes back, its measurements go on.
-- **A disk or network share that is only away**, while its empty folder on the system disk
-  shows in its place (for example a USB disk not mounted before a container started), counts as
-  *unavailable*, not as another disk. It keeps its ID, also when you submit the options, and
-  goes on when it is back. To measure that folder instead, unselect it, submit, and select it again.
+- **A disk or network share that is only away** counts as *unavailable*, not as another
+  disk, also when the folder it was mounted on shows in its place (a USB disk not mounted
+  before a container started, a network share that does not answer). It keeps its ID, also when
+  you submit the options, and goes on when it is back. A folder that you put in place of a
+  whole disk or share on purpose looks the same, and so Storage Monitor waits for the
+  old one and keeps its history. To measure the folder, unselect it, submit, and select it again.
+- **The whole system disk** (the root of the disk, for example `/mnt/data` given to a
+  container) or a folder under another path counts as another disk after a new installation:
+  submit the options. The old history is kept for 30 days.
 - **Disks that cannot be told apart.** ext2, ext3, ext4 and btrfs disks are recognised by
   the ID of their filesystem. Other types (exFAT, FAT, NTFS, XFS) have no such ID
   here. **If you swap two such disks of the same type and exactly the same size, Storage

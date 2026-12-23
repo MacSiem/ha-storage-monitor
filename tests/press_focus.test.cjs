@@ -196,16 +196,23 @@ test('the arrows start from the measurement with the focus, also on another page
   } finally { f.close(); }
 });
 
-test('another disk for good: one paragraph, no second one with other advice', async () => {
+test('another disk or no disk: one paragraph, no second one with other advice', async () => {
   const f = await setup({ backend_entry_id: 'entry-1', backend_source: 'auto', measured_history: undefined });
   try {
     f.card._usesNativeStorage = () => true;
-    f.card._nativeItem = () => ({ error: 'source_replaced', current: null, forecast: { reason: 'source_replaced' }, source: {} });
-    assert.equal(f.card._nativeForecastHtml(true), '');
-    f.card._nativeItem = () => ({ error: 'source_unavailable', current: null, forecast: { reason: 'source_unavailable' }, source: {} });
-    assert.match(f.card._nativeForecastHtml(true), /Fill forecast/);
+    for (const [error, html] of [['source_replaced', false], ['source_unavailable', false], [null, true]]) {
+      f.card._nativeItem = () => ({ error, current: null, forecast: { reason: error }, source: {} });
+      assert.equal(f.card._nativeForecastHtml(true) !== '', html, String(error));
+    }
   } finally { f.close(); }
 });
+
+for (const [language, text] of [
+  ['en', /^This disk or network share cannot be read now\. Connect or mount it again.*Configure, unselect it and choose Submit; .*select it once more/], ['pl', /^Tego dysku albo udziału sieciowego nie da się teraz odczytać\. Podłącz go lub zamontuj ponownie.*Konfiguruj, odznacz go i wybierz Zatwierdź; .*zaznacz je potem jeszcze raz/]])
+  test(`a disk that is away: the card says both ways out (${language})`, async () => {
+    const f = await setup({}, { language });
+    try { f.card._nativeError = 'source_unavailable'; assert.match(f.card._nativeReason(), text); } finally { f.close(); }
+  });
 
 for (const language of ['en', 'pl']) test(`one wording for a value that was not read, on every tab (${language})`, async () => {
   const f = await setup({ tabs: ['overview', 'trend', 'files', 'addons', 'backups'] }, { language });

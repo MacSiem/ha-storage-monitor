@@ -2807,6 +2807,8 @@ const SMON_BACKEND_ERRORS = {
     'Zapisanej historii dysku nie da się użyć. Przyczynę i co zrobić znajdziesz w menu Ustawienia → System → Problemy.'],
   source_replaced: ['Another disk is in this place now, so measuring has stopped and the two histories are not mixed. To measure the new disk, open Settings → Devices & services → Storage Monitor → Configure, leave this place selected and choose Submit; the new disk gets its own history. If you connect the previous disk again, its measurements go on by themselves.',
     'W tym miejscu jest teraz inny dysk, dlatego pomiary stanęły i dwie historie się nie mieszają. Aby mierzyć nowy dysk, otwórz Ustawienia → Urządzenia oraz usługi → Storage Monitor → Konfiguruj, zostaw to miejsce zaznaczone i wybierz Zatwierdź; nowy dysk dostanie własną historię. Po ponownym podłączeniu poprzedniego dysku jego pomiary ruszą same.'],
+  source_unavailable: ['This disk or network share cannot be read now. Connect or mount it again, and measuring goes on by itself; if Home Assistant runs in a container, restart it after that. If it will not come back, open Settings → Devices & services → Storage Monitor → Configure, unselect it and choose Submit; to measure what is in its place now, select it once more after that.',
+    'Tego dysku albo udziału sieciowego nie da się teraz odczytać. Podłącz go lub zamontuj ponownie, a pomiary ruszą same; jeśli Home Assistant działa w kontenerze, potem uruchom go ponownie. Jeśli dysk nie wróci, otwórz Ustawienia → Urządzenia oraz usługi → Storage Monitor → Konfiguruj, odznacz go i wybierz Zatwierdź; aby mierzyć to, co jest teraz w jego miejscu, zaznacz je potem jeszcze raz.'],
   read_failed: ['The disk or its history could not be read. Try again in a moment.', 'Nie udało się odczytać dysku albo jego historii. Spróbuj ponownie za chwilę.'],
   changed_during_read: ['Storage Monitor was reloaded during this read. Try again.', 'Storage Monitor został przeładowany w trakcie odczytu. Spróbuj ponownie.'],
 };
@@ -3622,8 +3624,8 @@ class HAStorageMonitor extends HTMLElement {
     try { if (item) result = _StorageBackend.forecastView(item, {nowMs: this._now()}); } catch (_) {}
     if (!result || result.fullInDays === null) {
       const reason = result?.reason;
-      // The status above already says that another disk is here and what to do.
-      if (item?.error === 'source_replaced') return '';
+      // The status above already says what is wrong with the disk and what to do.
+      if (['source_replaced', 'source_unavailable'].includes(item?.error)) return '';
       // 5.4.6: the same words as the household view: since when, when the first
       // estimate can come, and whether anything needs to be done.
       const start = result?.raw?.window?.start;

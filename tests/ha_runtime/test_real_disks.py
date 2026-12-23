@@ -252,7 +252,7 @@ async def test_a_disk_that_is_not_mounted_is_not_another_disk(hass, host, case):
         "usb in a container": ("/media/usb", ("/dev/sdb1", "8:17", "ext4"), "/mnt/usb"),
         "the same letter": ("/media/usb", ("/dev/sda1", "8:1", "ext4"), "/mnt/usb"),
         "supervisor emergency": ("/media/nas", ("//nas/foto", "0:50", "cifs"), "/supervisor/emergency/nas"),
-        "share elsewhere": ("/media/nas", ("nas:/foto", "0:50", "nfs4"), "/"),
+        "share elsewhere": ("/media/nas", ("nas:/foto", "0:50", "nfs4"), "/mnt/nas"),
     }[case]
     host.mount(path, *good, fsid=9, blocks=2_000_000)
     entry = await _create_entry(hass, mountpoints=[host.home, path])

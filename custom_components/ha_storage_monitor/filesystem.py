@@ -145,21 +145,27 @@ def same_system_folder(saved: dict, seen: dict, system: dict | None) -> bool:
                 and saved.get("fstype") not in _NETWORK)
 
 
-def not_mounted(saved: dict, seen: dict, system: dict | None) -> bool:
-    """The saved disk is away and its empty mount folder shows through, not another disk.
+def not_mounted(saved: dict, seen: dict) -> bool:
+    """The saved disk is away and the folder it was mounted on shows through, not another disk.
 
-    A container then sees the system disk under a folder meant for a USB disk, and the
-    Supervisor puts a local folder in the place of a network share that does not answer.
+    A container then sees that folder of another disk of the host, and the Supervisor puts
+    a local folder in the place of a network share that does not answer. So what is seen is
+    a folder (a root other than "/"), and what was saved had its own root. A saved folder
+    /photos of a USB disk mounted on /mnt/usb shows as /mnt/usb/photos. Where the data also
+    allow a deliberate change this says "away", because then the ID and the history stay.
+    tests/ha_runtime/test_disk_table.py lists every case.
     """
-    if saved.get("fstype") in _NETWORK:
-        return seen.get("fstype") not in _NETWORK
-    if not system or seen.get("major_minor") != system.get("major_minor"):
+    root, shown = saved.get("root"), seen.get("root")
+    if shown == "/" or seen.get("fstype") in _NETWORK:
         return False
-    # Another folder of the system disk, chosen by the user, is no disk that is away.
-    was_system = (saved.get("major_minor") == seen.get("major_minor") or saved.get("device") == seen.get("device")) and (
-        _same_filesystem(saved, seen) or not other_filesystem(saved, seen)
-        and saved.get("total_bytes") in (None, seen.get("total_bytes")))
-    return not was_system
+    if saved.get("fstype") in _NETWORK:
+        return True
+    same = _same_filesystem(saved, seen) or (
+        not other_filesystem(saved, seen) and saved.get("total_bytes") in (None, seen.get("total_bytes"))
+        and all(saved.get(key) == seen.get(key) for key in ("major_minor", "device")))
+    # The root of a btrfs disk may be a subvolume, for example /@data.
+    return not same and shown != root and (
+        root == "/" or saved.get("fstype") == "btrfs" or bool(root) and shown.endswith(root))
 
 
 def same_binding(saved: dict, seen: dict) -> bool:
@@ -259,7 +265,7 @@ def sample_source(binding: dict, *, read_mounts: Callable = read_mounts,
         seen = {**before, "total_bytes": total, "filesystem_id": own_id}
         # Another disk must not go on with this history, also when it got the same number.
         if not home and (other_filesystem(binding, seen) or not unchanged and not same_disk(binding, seen)):
-            if not_mounted(binding, seen, system):
+            if not_mounted(binding, seen):
                 raise SourceUnavailable("source_not_mounted")
             raise SourceReplaced("source_binding_changed")
         return {"timestamp": measured_at, "identity": identity,
