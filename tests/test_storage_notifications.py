@@ -740,7 +740,7 @@ class NotifierTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sum("not trying again" in line for line in logs.output), 4)
 
     async def test_a_write_that_ends_after_a_reload_does_not_bring_the_older_memory_back(self):
-        for removed in (False, True):
+        for removed in (False, True, "and added again"):
             hass, store, go = FakeHass(), FakeStore(), threading.Event()
             hung = HungStore(store)
             with (patch.dict(sys.modules, ha_modules(hass)), patch.object(n, "SAVE_TIMEOUT", 0.05),
@@ -754,6 +754,12 @@ class NotifierTest(unittest.IsolatedAsyncioTestCase):
                 if removed:
                     n.async_forget(hass)
                     await store.async_remove()
+                    if removed is not True:
+                        added = FakeStore()
+                        added.key = "ha_storage_monitor.y.notifications"
+                        added.path = str(Path(added.folder.name) / added.key)
+                        second = await self.started(hass, added)
+                        await second.async_evaluate(status(source(97)), None, {})
                 else:
                     second = await self.started(hass, store)
                     await second.async_evaluate(status(source(97)), None, {})
@@ -762,6 +768,9 @@ class NotifierTest(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0.2)
                 if removed:
                     self.assertFalse(Path(store.path).exists(), "removed stays removed")
+                    if removed is not True:
+                        saved = json.loads(Path(added.path).read_text())["data"]
+                        self.assertEqual(saved["active"]["disk_critical:a"]["details"]["percent"], 97)
                 else:
                     self.assertEqual(json.loads(Path(store.path).read_text())["data"], newest)
                     self.assertEqual(newest["active"]["disk_critical:a"]["details"]["percent"], 97)

@@ -461,7 +461,7 @@ class ProblemNotifier:
         self._reported = set()
 
     async def async_load(self):
-        data = self.hass.data.get(MEMORY)
+        data = self._newest()
         # The run before may have been stopped while saving, so save once more.
         self._unsaved = data is not None
         if data is None:
@@ -583,8 +583,11 @@ class ProblemNotifier:
         data = {"version": STORE_VERSION, "active": copy.deepcopy(self._records)}
         if self._legacy:
             data["legacy"] = dict(self._legacy)  # not matched to a disk yet
-        self.hass.data[MEMORY] = data
+        self.hass.data[MEMORY] = {self._store.key: data}  # only of this entry
         return data
+
+    def _newest(self):
+        return self.hass.data.get(MEMORY, {}).get(self._store.key)
 
     async def _save(self):
         """A full disk must not stop the notifications: kept in memory and saved again until it is on disk."""
@@ -616,8 +619,8 @@ class ProblemNotifier:
         await asyncio.wait([writing])
         try:
             writing.exception()
-            while (latest := self.hass.data.get(MEMORY)) is not data:
-                if latest is None:  # removed in the meantime
+            while (latest := self._newest()) is not data:
+                if latest is None:  # this entry was removed in the meantime
                     return await self._store.async_remove()
                 data = latest
                 await self._store.async_save(data)

@@ -2831,13 +2831,13 @@ function smonEntitySnapshot(hass, disk) {
   const used = values(ids.used_percent), days = values(ids.full_in_days);
   const fullest = used.reduce((best, item) => !best || item[1] > best[1] ? item : best, null);
   const problem = _smonLive(ids.problem && states[ids.problem]);
-  const reasons = Array.isArray(problem?.attributes?.reasons) ? problem.attributes.reasons : [];
+  const reasons = Array.isArray(problem?.attributes?.reasons) ? problem.attributes.reasons : [], named = problem?.attributes?.disk_critical_sources;
   // Live entities without any disk id: Home Assistant still runs the integration from before the update.
   const shown = smonEntityIds(hass).used_percent.map(id => _smonLive(states[id])).filter(Boolean);
   return {disks, missing: !!disk && !ids.used_percent.length, outdated: !!disk && shown.length > 0 && shown.every(state => !state.attributes?.source_uuid), integration: disks > 0 || !!ids.problem, notLoaded: smonNotLoaded(hass), pct: fullest ? smonRoundDown(fullest[1]) : null,
     forecastDays: days.length ? Math.min(...days.map(([, value]) => value)) : null,
     critical: problem?.state === 'on' && reasons.includes('disk_critical') &&
-      (!disk || disks === 1 || !!problem.attributes.disk_critical_sources?.includes?.(disk)), entityId: fullest?.[0] || ids.used_percent[0] || ids.problem || null};
+      (!disk || (Array.isArray(named) ? named.includes(disk) : disks === 1)), entityId: fullest?.[0] || ids.used_percent[0] || ids.problem || null};
 }
 // Automatic backups from the integration: null without the backup integration.
 function smonBackup(hass) {

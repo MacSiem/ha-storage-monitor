@@ -609,6 +609,7 @@ test('a disk that will soon be full is red for a household member on its own car
   assert.equal(await level('disk-config', undefined, critical(['disk-config'])), 'error');
   assert.equal(await level('disk-config', undefined, critical(['disk-media'])), 'ok', 'the other disk');
   assert.equal(await level('disk-config', undefined, critical()), 'ok', 'unknown which');
+  assert.equal(await level('disk-config', ['disk-config'], critical(['disk-media'])), 'ok', 'the other disk, whose entity is switched off');
 });
 
 for (const language of ['en', 'pl']) for (const variant of ['button', 'tile', 'compact']) test(`before the restart that ends an update the disk is not called unavailable (${variant}, ${language})`, async () => {
