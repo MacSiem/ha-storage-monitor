@@ -68,7 +68,8 @@ class StorageCoordinator(DataUpdateCoordinator):
         self.backup = {"available": False, "last_completed": None, "last_attempted": None, "last_attempt_failed": False}
 
     async def _async_sample(self, binding):
-        return await async_read(self.hass, binding["mountpoint"], sample_source, binding, stopped=self._stopped)
+        return await async_read(self.hass, binding["mountpoint"], sample_source,
+                                {**binding, "config_dir": self.hass.config.config_dir}, stopped=self._stopped)
 
     async def _async_save(self, payload):
         # Config entries also set up during boot, before HA reaches running.

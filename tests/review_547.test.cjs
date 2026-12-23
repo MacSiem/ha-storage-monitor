@@ -85,8 +85,27 @@ test('the first forecast of a household member is announced on the clock of Home
   } finally { f.close(); g.close(); }
 });
 
+for (const variant of ['full', 'compact']) test(`the phone slept for 3 hours: the age of the data is not shortened (${variant})`, async () => {
+  let answer = async () => status();
+  const f = await setup({ config: { variant }, ws: message => answer(message) }).push();
+  try {
+    await f.push();
+    const before = f.card._now(), reads = f.reads();
+    answer = () => new Promise(() => {}); // no answer yet after waking up
+    f.phone.offset = 3 * HOUR; // Date.now() went on, performance.now() did not
+    f.card.hass = { ...f.hass }; await f.settle(); f.card._doUpdateContent();
+    assert.ok(f.card._now() - before >= 3 * HOUR, 'the time passed');
+    assert.equal(f.reads(), reads + 1, 'and the card asks at once');
+    // The first change that arrives is one from before the sleep.
+    const old = f.hass.states[USED];
+    f.hass.states = { ...f.hass.states, [USED]: { ...old, last_updated: new Date(Date.parse(old.last_updated) + 1000).toISOString() } };
+    f.card.hass = { ...f.hass };
+    assert.ok(f.card._now() - before >= 3 * HOUR);
+  } finally { f.close(); }
+});
+
 test('there is one clock: no age is counted with Date.now()', () => {
-  const allowed = /_smonClocks|smonNow = hass|base = Date\.now\(\) - at|Date\.parse\(newest\)|_lastDataFetch|entry\.next|_backAt|cached\.at|at: Date\.now\(\) \}\)|const now = Date\.now\(\)(, skew = readAt|;)/;
+  const allowed = /_smonClocks|smonNow = hass|base = Date\.now\(\) - at|Date\.parse\(newest\)|_lastDataFetch|entry\.next|_backAt|const now = Date\.now\(\)(, skew = readAt|;)/;
   const lines = SOURCE.slice(SOURCE.indexOf('const SMON_CLOCK_SKEW_MS')).split('\n').filter(line => line.includes('Date.now()') && !line.trim().startsWith('//'));
   assert.deepEqual(lines.filter(line => !allowed.test(line)), []);
 });
@@ -128,8 +147,7 @@ const backup = (slug, location, sizes) => ({ slug, name: slug, date: '2026-12-20
 const supervisor = ({ os = '16.3' } = {}) => ({
   '/host/info': { chassis: 'embedded', disk_free: 60, disk_total: 100, disk_used: 40, disk_life_time: null, features: [], hostname: 'qa', operating_system: 'Debian GNU/Linux 12 (bookworm)' },
   '/os/info': { version: os, version_latest: '16.3', version_pending: null, update_available: false, board: os ? 'green' : null, boot: null, data_disk: null, boot_slots: {} },
-  '/addons': { addons: ADDONS }, '/backups': { backups: [backup('local', null, { '.local': 2 ** 30 }), backup('nas', 'nas', { nas: 2 ** 30 })] }, 'config_entries/get': [], 'recorder/info': {},
-  ...Object.fromEntries(ADDONS.map(addon => [`/addons/${addon.slug}/info`, { ...addon, apparmor: 'default', auto_update: false, hostname: addon.slug, ip_address: '172.30.33.1' }])) });
+  '/addons': { addons: ADDONS }, '/backups': { backups: [backup('local', null, { '.local': 2 ** 30 }), backup('nas', 'nas', { nas: 2 ** 30 })] }, 'config_entries/get': [], 'recorder/info': {} });
 async function fromSupervisor(answers, language = 'en') {
   const f = setup({ language, entities: false, components: ['hassio'], ws: async message => answers[message.endpoint || message.type] ?? Promise.reject(new Error('unknown_error')),
     config: { backend_entry_id: undefined, backend_source: undefined, data_source: 'supervisor' } });
@@ -145,26 +163,8 @@ for (const os of ['16.3', null]) test(`a full answer of the real Supervisor is a
     assert.equal(d.totalBackupsMB, 1024, 'only the local copy');
     const addons = d.categories.find(category => category.name === 'Add-ons');
     assert.deepEqual([addons.measured, addons.partial, d.addonCount], [false, false, 3]);
-    assert.match(f.card._categorySource(addons), /does not report add-on sizes/);
-    assert.match(f.card._renderAddonsAndIntegrations(d), /Home Assistant does not report how much space add-ons use\./);
-    assert.equal(f.calls.filter(call => /^\/addons\/.+\/info$/.test(call)).length, 1, 'the other add-ons are not asked for what the first does not have');
-  } finally { f.close(); }
-});
-
-test('one add-on whose info fails does not make the result partial', async () => {
-  const answers = supervisor(); delete answers['/addons/core_mosquitto/info'];
-  const f = await fromSupervisor(answers);
-  try { assert.equal(f.card._storageResult, 'success'); } finally { f.close(); }
-});
-
-test('add-on sizes are read from every add-on as soon as Supervisor reports them', async () => {
-  const answers = supervisor();
-  for (const addon of ADDONS) answers[`/addons/${addon.slug}/info`].disk_usage = 2 ** 20;
-  delete answers['/addons/core_ssh/info'];
-  const f = await fromSupervisor(answers);
-  try {
-    assert.deepEqual(f.card._storageData.addons.map(addon => addon.measured), [true, false, false]);
-    assert.equal(f.card._storageResult, 'partial');
+    assert.match(f.card._categorySource(addons), /Measured on request in the “Add-ons & integrations” tab/);
+    assert.equal(f.calls.filter(call => /^\/addons\/|\/usage$/.test(call)).length, 0, 'nothing more is asked before the list is opened');
   } finally { f.close(); }
 });
 

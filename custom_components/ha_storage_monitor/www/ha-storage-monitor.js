@@ -836,7 +836,6 @@ const STORAGE_HISTORY_CSS = `
 `;
 
 const FAMILY_NAV='.tabs',FAMILY_ATTR='data-tab',FAMILY_ACTIVE='active';
-// Add-on details (disk usage) change slowly; the list is still read on every refresh.
 // Noun forms for counts (see _plural).
 const SMON_PLURAL = Object.freeze({
   days: {en: ['day', 'days'], pl: {one: 'dzień', few: 'dni', many: 'dni', other: 'dnia'}},
@@ -848,7 +847,6 @@ const SMON_PLURAL = Object.freeze({
 const SMON_NOTE_STYLE = 'padding:8px 12px;background:rgba(59,130,246,0.06);border-radius:8px;margin:0 0 12px;line-height:1.45;color:var(--note-text);';
 // The Integration's sample interval (runtime.SAMPLE_SECONDS).
 const SMON_SAMPLE_MS = 30 * 60 * 1000;
-const STORAGE_ADDON_INFO_TTL_MS = 15 * 60 * 1000;
 const STORAGE_EDITOR_INPUT_DEBOUNCE_MS = 400;
 // Card content elements whose scroll position, open state or focus survive a repaint.
 const STORAGE_CONTENT_STATE_SELECTOR = '.table-container, .category-data, pre, details, summary, button, select, input, textarea, a[href], [tabindex]';
@@ -2289,7 +2287,8 @@ function createNativeDashboardPlacementV53(options) {
         this._unsubscribe = guard.subscribe(() => this.closeDialog());
         this._routeChanged = () => { if (!this._sourceCurrent()) this.closeDialog(); };
         for (const event of ['location-changed','popstate','hashchange']) win.addEventListener(event,this._routeChanged);
-        this._controller ||= createDashboardPlacementV53({host:this,nativeOwned:true,
+        this._findOpener = request.findOpener;
+        this._controller ||= createDashboardPlacementV53({host:this,nativeOwned:true,findOpener:() => this._findOpener?.(),
           getHass:() => this._sourceCurrent() && this._guard?.current(this._token,true) ? this._hass : null,
           getCardConfig:() => this._request?.card,
           getSourceKey:() => this._token?.epoch,
@@ -2341,7 +2340,7 @@ function createNativeDashboardPlacementV53(options) {
       const known = ['custom:ha-storage-monitor'];
       if (!known.includes(card?.type) || !options.cardTypes.includes(card.type)) return false;
       const source = JSON.stringify(getSourceKey()), signature = JSON.stringify(card);
-      const next = {card,route:route(),connection:hass.connection,user:hass.user.id,cancelled:false,transferred:false,owner:null,
+      const next = {card,route:route(),connection:hass.connection,user:hass.user.id,cancelled:false,transferred:false,owner:null,findOpener:options.findOpener,
         sourceCurrent:() => {
           const live = getHass();
           return host.isConnected && live?.connection === next.connection && live?.user?.id === next.user &&
@@ -2364,13 +2363,39 @@ function createNativeDashboardPlacementV53(options) {
     }
   };
 }
+// One press is one decision. A held Enter repeats its keydown, and the second tap of
+// a double tap comes up to about 600 ms later, often on what has just appeared or
+// closed under the finger. watch(root) ignores the repeats on controls inside root;
+// arm() ignores a second pointer click near the last one, wherever it lands.
+const HA_TOOLS_SECOND_TAP_MS = 700;
+const haToolsPressGuards = new WeakMap();
+function createPressGuardV1(win) {
+  if (haToolsPressGuards.has(win)) return haToolsPressGuards.get(win);
+  let last = null, armed = null;
+  win.addEventListener('click', event => {
+    if (!(event.detail > 0)) return; // the keyboard and scripts have no second tap
+    const at = win.performance.now(), x = event.clientX, y = event.clientY;
+    if (armed && at - armed.at < HA_TOOLS_SECOND_TAP_MS && Math.hypot(x - armed.x, y - armed.y) <= 32) {
+      event.preventDefault(); event.stopImmediatePropagation(); return;
+    }
+    last = {at, x, y}; armed = null;
+  }, true);
+  const repeated = event => {
+    if (!event.repeat || event.key !== 'Enter') return;
+    const target = event.composedPath()[0];
+    if (target?.closest?.('button,a,summary,[role=button]')) { event.preventDefault(); event.stopPropagation(); }
+  };
+  const guard = {arm() { armed = last; }, watch(root) { root.addEventListener('keydown', repeated, true); }};
+  haToolsPressGuards.set(win, guard);
+  return guard;
+}
 // Lovelace save has no CAS: compare-before-save reduces, but cannot eliminate,
 // the race with another editor between the final read and the native save.
 function createDashboardPlacementV53({host, getHass, getCardConfig,
   cardTypes = ['custom:ha-storage-monitor'],
-  getSourceKey = () => null, createGuard, nativeOwned = false, onClose = () => {}}) {
+  getSourceKey = () => null, createGuard, nativeOwned = false, onClose = () => {}, findOpener = () => null}) {
   if (!nativeOwned) {
-    const native = createNativeDashboardPlacementV53({host,getHass,getCardConfig,getSourceKey,cardTypes,createGuard});
+    const native = createNativeDashboardPlacementV53({host,getHass,getCardConfig,getSourceKey,cardTypes,createGuard,findOpener});
     if (native) return native;
   }
   const known = ['custom:ha-storage-monitor'];
@@ -2382,6 +2407,7 @@ function createDashboardPlacementV53({host, getHass, getCardConfig,
   const titleId = 'ha-tools-placement-' + Math.random().toString(36).slice(2);
   let session = null, dialog = null, destroyed = false, running = false, queued = null, returnFocus = null;
   let cancelledWrite = false;
+  const press = createPressGuardV1(host.ownerDocument.defaultView);
   const text = (en, pl) => String(getHass()?.locale?.language || getHass()?.language || 'en').startsWith('pl') ? pl : en;
   function identity() {
     const hass = getHass();
@@ -2580,6 +2606,7 @@ function createDashboardPlacementV53({host, getHass, getCardConfig,
     const s = session;
     if (!s || !dialog || !current(s)) return;
     const q = selector => dialog.querySelector(selector);
+    const focused = dialog.getRootNode().activeElement, pressed = focused?.localName === 'button' && dialog.contains(focused) ? focused : null;
     q('h2').textContent = text('Add to dashboard', 'Dodaj do pulpitu');
     q('[data-label-dashboard]').textContent = text('Dashboard', 'Pulpit');
     q('[data-label-view]').textContent = text('View', 'Widok'); q('[data-label-section]').textContent = text('Section', 'Sekcja');
@@ -2604,6 +2631,8 @@ function createDashboardPlacementV53({host, getHass, getCardConfig,
     const native = q('[data-native]'); native.textContent = text('Open dashboard in Home Assistant','Otwórz pulpit w Home Assistant');
     native.hidden = s.target === undefined;
     native.setAttribute('href', s.target === undefined ? '/lovelace' : `/${s.target || 'lovelace'}`);
+    // The pressed button is switched off while saving: stay in the window, on the result.
+    if (pressed && (pressed.disabled || pressed.hidden)) q('[role=status]').focus({preventScroll:true});
   }
   function mount() {
     dialog = host.ownerDocument.createElement('dialog');
@@ -2611,17 +2640,19 @@ function createDashboardPlacementV53({host, getHass, getCardConfig,
     dialog.setAttribute('aria-labelledby',titleId);
     dialog.setAttribute('aria-describedby',titleId+'-limit');
     dialog.innerHTML = `<style>
-dialog[data-ha-tools-placement]{box-sizing:border-box;width:min(640px,calc(100vw - 24px));max-height:calc(100dvh - 32px);overflow:auto;padding:20px;border:1px solid var(--divider-color,#888);border-radius:var(--ha-card-border-radius,12px);background:var(--card-background-color,#fff);color:var(--primary-text-color,#202124);font:14px/1.5 var(--paper-font-body1_-_font-family,system-ui)}dialog[data-ha-tools-placement]::backdrop{background:rgba(0,0,0,.45)}dialog[data-ha-tools-placement] h2{font-size:20px;margin:0 0 16px}dialog[data-ha-tools-placement] label{display:block;margin:12px 0}dialog[data-ha-tools-placement] select,dialog[data-ha-tools-placement] button,dialog[data-ha-tools-placement] a{box-sizing:border-box;min-height:44px;font:inherit}dialog[data-ha-tools-placement] select{width:100%;padding:8px;background:var(--secondary-background-color,#eee);color:inherit;border:1px solid var(--divider-color,#888);border-radius:8px}dialog[data-ha-tools-placement] button{padding:10px 16px;background:var(--secondary-background-color,#eee);color:inherit;border:1px solid var(--divider-color,#888);border-radius:8px;cursor:pointer}dialog[data-ha-tools-placement] button:disabled{opacity:.55;cursor:default}dialog[data-ha-tools-placement] [data-add]{background:color-mix(in srgb,var(--primary-color,#1565c0) 60%,var(--primary-text-color,#202124));color:var(--card-background-color,#fff)}dialog[data-ha-tools-placement] button:focus-visible,dialog[data-ha-tools-placement] select:focus-visible,dialog[data-ha-tools-placement] a:focus-visible{outline:3px solid var(--primary-color,#1565c0);outline-offset:2px}dialog[data-ha-tools-placement] [data-actions]{display:flex;gap:8px;flex-wrap:wrap}dialog[data-ha-tools-placement] [data-preview]{max-width:100%;overflow:hidden}dialog[data-ha-tools-placement] [data-meta]{font-size:12px;color:var(--secondary-text-color,#555)}dialog[data-ha-tools-placement] a{display:inline-flex;align-items:center;color:color-mix(in srgb,var(--primary-color,#1565c0) 60%,var(--primary-text-color,#202124))}dialog[data-ha-tools-placement] [hidden]{display:none!important}
+dialog[data-ha-tools-placement]{box-sizing:border-box;width:min(640px,calc(100vw - 24px));max-height:calc(100dvh - 32px);overflow:auto;padding:20px;border:1px solid var(--divider-color,#888);border-radius:var(--ha-card-border-radius,12px);background:var(--card-background-color,#fff);color:var(--primary-text-color,#202124);font:14px/1.5 var(--paper-font-body1_-_font-family,system-ui)}dialog[data-ha-tools-placement]::backdrop{background:rgba(0,0,0,.45)}dialog[data-ha-tools-placement] h2{font-size:20px;margin:0 0 16px}dialog[data-ha-tools-placement] label{display:block;margin:12px 0}dialog[data-ha-tools-placement] select,dialog[data-ha-tools-placement] button,dialog[data-ha-tools-placement] a{box-sizing:border-box;min-height:44px;font:inherit}dialog[data-ha-tools-placement] select{width:100%;padding:8px;background:var(--secondary-background-color,#eee);color:inherit;border:1px solid var(--divider-color,#888);border-radius:8px}dialog[data-ha-tools-placement] button{padding:10px 16px;background:var(--secondary-background-color,#eee);color:inherit;border:1px solid var(--divider-color,#888);border-radius:8px;cursor:pointer}dialog[data-ha-tools-placement] button:disabled{opacity:.55;cursor:default}dialog[data-ha-tools-placement] [data-add]{background:color-mix(in srgb,var(--primary-color,#1565c0) 60%,var(--primary-text-color,#202124));color:var(--card-background-color,#fff)}dialog[data-ha-tools-placement] button:focus-visible,dialog[data-ha-tools-placement] select:focus-visible,dialog[data-ha-tools-placement] a:focus-visible{outline:3px solid var(--primary-color,#1565c0);outline-offset:2px}dialog[data-ha-tools-placement] [data-actions]{display:flex;gap:8px;flex-wrap:wrap}dialog[data-ha-tools-placement] [data-preview]{max-width:100%;overflow:hidden}dialog[data-ha-tools-placement] [data-meta]{font-size:12px;color:var(--secondary-text-color,#555)}dialog[data-ha-tools-placement] a{display:inline-flex;align-items:center;color:color-mix(in srgb,var(--primary-color,#1565c0) 60%,var(--primary-text-color,#202124))}dialog[data-ha-tools-placement] [hidden]{display:none!important}dialog[data-ha-tools-placement] [role=status]:focus{outline:none}
       </style><h2 id="${titleId}"></h2>
       <label><span data-label-dashboard></span><select data-dashboard></select></label>
       <label><span data-label-view></span><select data-view></select></label>
       <label data-section-label hidden><span data-label-section></span><select data-section></select></label>
-      <p data-preview-label></p><div data-preview></div><p role="status" aria-live="polite"></p>
+      <p data-preview-label></p><div data-preview></div><p role="status" aria-live="polite" tabindex="-1"></p>
       <p data-meta data-limit id="${titleId}-limit"></p><a data-native hidden></a>
       <div data-actions><button type="button" data-add></button><button type="button" data-undo></button><button type="button" data-reconcile hidden></button><button type="button" data-cancel></button></div>`;
     dialog.querySelector('[data-dashboard]').addEventListener('change', e => selectDashboard(e.target.value));
     dialog.querySelector('[data-view]').addEventListener('change', e => chooseView(e.target.value));
     dialog.querySelector('[data-section]').addEventListener('change', e => chooseSection(e.target.value));
+    press.watch(dialog);
+    dialog.querySelector('[data-actions]').addEventListener('click', () => press.arm(), true);
     dialog.querySelector('[data-add]').addEventListener('click', () => write(false));
     dialog.querySelector('[data-undo]').addEventListener('click', () => write(true));
     dialog.querySelector('[data-reconcile]').addEventListener('click', reconcile);
@@ -2639,6 +2670,7 @@ dialog[data-ha-tools-placement]{box-sizing:border-box;width:min(640px,calc(100vw
     if (!token) return false;
     returnFocus = host.ownerDocument.activeElement;
     while (returnFocus?.shadowRoot?.activeElement) returnFocus = returnFocus.shadowRoot.activeElement;
+    press.arm();
     const s = {...token,intent:0,dashboards:[],target:undefined,baseline:null,tx:null,view:0,section:0,writing:false,blocked:false,previewReady:false,status:'loading'};
     session = s; mount(); paint();
     dialog.querySelector('[data-cancel]').focus();
@@ -2665,7 +2697,10 @@ dialog[data-ha-tools-placement]{box-sizing:border-box;width:min(640px,calc(100vw
     // until it settles; its continuation cannot render, read or write again.
     if (old) { if (old.writing && old.tx) cancelledWrite = true; old.intent++; old.baseline = null; old.tx = null; old.card = null; old.dashboards = []; }
     const node = dialog; dialog = null; node?.remove();
-    if (returnFocus?.isConnected) returnFocus.focus({preventScroll:true});
+    if (old) {
+      // Home Assistant builds the dashboard again after a save: then the button of the new card gets the focus.
+      (returnFocus?.isConnected ? returnFocus : findOpener())?.focus({preventScroll:true});
+    }
     returnFocus = null;
     if (old) onClose();
   }
@@ -2770,6 +2805,8 @@ const SMON_BACKEND_ERRORS = {
   admin_required: ['Only an administrator can read this data.', 'Te dane może odczytać tylko administrator.'],
   history_unavailable: ['The saved disk history cannot be used. Settings → System → Repairs says why and what to do.',
     'Zapisanej historii dysku nie da się użyć. Przyczynę i co zrobić znajdziesz w menu Ustawienia → System → Problemy.'],
+  source_replaced: ['Another disk is in this place now, so measuring has stopped and the two histories are not mixed. To measure the new disk, open Settings → Devices & services → Storage Monitor → Configure, leave this place selected and choose Submit; the new disk gets its own history. If you connect the previous disk again, its measurements go on by themselves.',
+    'W tym miejscu jest teraz inny dysk, dlatego pomiary stanęły i dwie historie się nie mieszają. Aby mierzyć nowy dysk, otwórz Ustawienia → Urządzenia oraz usługi → Storage Monitor → Konfiguruj, zostaw to miejsce zaznaczone i wybierz Zatwierdź; nowy dysk dostanie własną historię. Po ponownym podłączeniu poprzedniego dysku jego pomiary ruszą same.'],
   read_failed: ['The disk or its history could not be read. Try again in a moment.', 'Nie udało się odczytać dysku albo jego historii. Spróbuj ponownie za chwilę.'],
   changed_during_read: ['Storage Monitor was reloaded during this read. Try again.', 'Storage Monitor został przeładowany w trakcie odczytu. Spróbuj ponownie.'],
 };
@@ -2805,12 +2842,19 @@ const smonNow = hass => Date.now() + smonClock(hass).skew;
 function smonLearnClock(hass, readAt) {
   if (Number.isFinite(readAt)) Object.assign(smonClock(hass), {skew: smonClockSkew(hass, readAt), answered: true});
 }
-// With every `hass`. `jumps` grows when the phone's clock was set (or the phone
-// slept): Date.now() then moved and performance.now() did not.
+// With every `hass`. Date.now() and performance.now() go together, except when:
+// - the phone slept: iOS and Android stop performance.now(), the time really passed;
+// - the phone's clock was set, forward or back.
+// Sleep and a clock set forward look the same, so time is never taken back then: an age may
+// be too long until the next answer, never too short. `jumps` grows, so the card asks at once.
 function smonWatchClock(hass) {
   const clock = smonClock(hass), at = performance.now(), base = Date.now() - at, moved = base - clock.base;
   clock.base = base;
-  if (Math.abs(moved) > SMON_CLOCK_JUMP_MS) { clock.skew -= moved; clock.jumps++; }
+  if (Math.abs(moved) > SMON_CLOCK_JUMP_MS) {
+    if (moved < 0) clock.skew -= moved;
+    // What comes first after the pause may be older than the pause.
+    clock.jumps++; clock.seenAt = -Infinity;
+  }
   const states = hass?.states;
   if (!states || states === clock.states) return clock;
   let newest = clock.newest;
@@ -2849,6 +2893,54 @@ function smonDatabaseSize(hass) {
   if (bytes === null || bytes <= 0) return null;
   const engine = typeof state.attributes?.engine === 'string' && /^[a-z]+$/.test(state.attributes.engine) ? state.attributes.engine : null;
   return {mib: bytes / 2 ** 20, engine};
+}
+
+// Sizes of add-on data: what the Supervisor measures for Settings → System → Storage
+// (/host/disks/default/usage; max_depth 2 gives the folder of every add-on, named by its slug,
+// without the empty ones). It walks the whole data disk and may take minutes, so it is read only
+// when an administrator opens the add-on list, once for all cards, and kept until Refresh.
+const SMON_SIZES_TIMEOUT_S = 900;
+const _smonSizes = new WeakMap(), _smonCards = new Set();
+function smonAddonSizes(hass) {
+  const connection = hass?.connection && typeof hass.connection === 'object' ? hass.connection : _smonNoConnection, user = hass?.user?.id;
+  if (!_smonSizes.has(connection) || _smonSizes.get(connection).user !== user) _smonSizes.set(connection, {user, reading: null, error: null, bytes: null, at: null, old: false});
+  return _smonSizes.get(connection);
+}
+// {slug: bytes} of the add-ons that have data, or null when the answer has no folder of each add-on.
+function smonParseAddonSizes(raw) {
+  const size = value => Number.isSafeInteger(value) && value >= 0;
+  const data = Array.isArray(raw?.children) ? raw.children.find(item => item?.id === 'addons_data') : null;
+  if (!data || !size(data.used_bytes)) return null;
+  if (!Array.isArray(data.children)) return data.used_bytes === 0 ? new Map() : null;
+  if (!data.children.every(item => typeof item?.id === 'string' && size(item.used_bytes))) return null;
+  return new Map(data.children.map(item => [item.id, item.used_bytes]));
+}
+function smonSizesError(error) {
+  const text = typeof error?.message === 'string' ? error.message : '';
+  // Home Assistant before 2026.1 does not pass max_depth on and refuses the message.
+  if (error?.code === 'invalid_format') return 'core';
+  if (/\b404\b|not found/i.test(text)) return 'missing';
+  return error?.code === 'timeout' || (error?.code === 'unknown_error' && !text) ? 'timeout' : 'failed';
+}
+async function smonReadAddonSizes(hass) {
+  const state = smonAddonSizes(hass);
+  if (state.reading) return;
+  const run = state.reading = {};
+  const paint = () => { for (const card of _smonCards) if (card._hass?.connection === hass.connection) card._updateContent(); };
+  paint();
+  let timer, bytes = null, error = null;
+  try {
+    // Home Assistant's own limit is 10 seconds, so the card gives a longer one; its own is for a lost answer.
+    const limit = new Promise((_, reject) => { timer = setTimeout(() => reject({code: 'timeout'}), (SMON_SIZES_TIMEOUT_S + 15) * 1000); });
+    bytes = smonParseAddonSizes(await Promise.race([limit, hass.callWS({type: 'supervisor/api', endpoint: '/host/disks/default/usage',
+      method: 'get', timeout: SMON_SIZES_TIMEOUT_S, params: {max_depth: 2}})]));
+    if (!bytes) error = 'failed';
+  } catch (reason) { error = smonSizesError(reason); }
+  clearTimeout(timer);
+  if (state.reading !== run) return;
+  Object.assign(state, bytes ? {bytes, at: smonNow(hass), old: false} : {});
+  Object.assign(state, {reading: null, error});
+  paint();
 }
 
 // Polish words for the codes of add-ons, integrations and backups.
@@ -2962,7 +3054,7 @@ function smonExplainUnknown(hass, key, state, now = smonNow(hass)) {
       'Za mało regularnych odczytów w ostatnich dniach, np. gdy Home Assistant był wyłączony. Prognoza wróci po dobie regularnych odczytów.')};
     if (reason === 'stale') return {value: t('Unknown', 'Nieznana'), why: t('The last reading is more than an hour old. The estimate comes back after the next reading.',
       'Ostatni odczyt ma ponad godzinę. Prognoza wróci po następnym odczycie.')};
-    if (['source_unavailable', 'invalid_sample', 'source_identity_changed'].includes(reason)) return {value: t('Unknown', 'Nieznana'), why: t('This filesystem could not be read or changed. The estimate starts again after 24 hours of regular readings; if it cannot be read, ask an administrator to check Storage Monitor.',
+    if (['source_unavailable', 'invalid_sample', 'source_identity_changed', 'source_replaced'].includes(reason)) return {value: t('Unknown', 'Nieznana'), why: t('This filesystem could not be read or changed. The estimate starts again after 24 hours of regular readings; if it cannot be read, ask an administrator to check Storage Monitor.',
       'Tego systemu plików nie dało się odczytać albo się zmienił. Prognoza zacznie się od nowa po dobie regularnych odczytów; jeśli nie da się go odczytać, poproś administratora o sprawdzenie Storage Monitora.')};
     if (reason === 'future_clock') return {value: t('Unknown', 'Nieznana'), why: t('The Home Assistant clock went back. The estimate comes back after new readings. ',
       'Zegar Home Assistant cofnął się. Prognoza wróci po nowych odczytach. ') + (admin ? t('Check the time settings.', 'Sprawdź ustawienia czasu.') : t('Ask an administrator to check the time settings.', 'Poproś administratora o sprawdzenie ustawień czasu.'))};
@@ -3099,10 +3191,6 @@ class HAStorageMonitor extends HTMLElement {
     return this._lang === 'pl' ? (labels[name] || name) : name;
   }
 
-  _sanitize(str) {
-    if (!str) return str;
-    try { return decodeURIComponent(escape(str)); } catch(e) { return str; }
-  }
   // Theme luminance reads computed CSS. Only a new HA themes object or selected
   // theme (or a first connection, see connectedCallback) can change it; ordinary
   // state pushes reuse the same references and must not force style reads.
@@ -3129,7 +3217,7 @@ class HAStorageMonitor extends HTMLElement {
     const jumps = smonWatchClock(hass).jumps;
     if (this._clockJumps !== undefined && this._clockJumps !== jumps) {
       // The phone's clock was set: every pause counted on it is void, so read at once.
-      this._lastDataFetch = this._lastRenderTime = this._backAt = 0; this._addonInfoCache = null;
+      this._lastDataFetch = this._lastRenderTime = this._backAt = 0;
       if (this._entry) this._entry.next = 0;
     }
     this._clockJumps = jumps;
@@ -3144,7 +3232,6 @@ class HAStorageMonitor extends HTMLElement {
     if (authorityChanged || storageContextChanged || !admin) {
       this._cleanupOpen = false;
       this._storageEpoch = (this._storageEpoch || 0) + 1;
-      this._addonInfoCache = null;
       this._storageData = admin ? null : { permissionDenied: true };
       this._storageResult = 'not_checked';
       this._loading = admin && this._storageOnline();
@@ -3223,13 +3310,8 @@ class HAStorageMonitor extends HTMLElement {
       pl: {
         title: 'Monitor Dysku',
         loading: 'Wczytywanie...',
-        noData: 'Brak danych',
-        error: 'Błąd',
         refresh: 'Odśwież',
-        save: 'Zapisz',
-        cancel: 'Anuluj',
         locale: 'pl-PL',
-        addonSizeNote: 'Home Assistant nie podaje, ile miejsca zajmują dodatki.',
         sort: 'Sortuj:',
         size: 'Rozmiar',
         haConfig: 'Konfiguracja HA',
@@ -3258,22 +3340,14 @@ class HAStorageMonitor extends HTMLElement {
         noDataAvailable: 'Brak dost\u0119pu do danych',
         name: 'Nazwa',
         dataLimited: 'Dane ograniczone do dost\u0119pnego API',
-        estBreakdown: 'Szacowany rozk\u0142ad. Rzeczywiste rozmiary mog\u0105 si\u0119 r\u00F3\u017Cni\u0107 od warto\u015Bci supervisor API.',
         disk: 'Dysk:',
-        integrationsDetected: 'wykrytych integracji',
-        addonsText: 'dodatk\u00F3w',
         description: 'Opis',
       },
       en: {
         title: 'Storage Monitor',
         loading: 'Loading...',
-        noData: 'No data',
-        error: 'Error',
         refresh: 'Refresh',
-        save: 'Save',
-        cancel: 'Cancel',
         locale: 'en-US',
-        addonSizeNote: 'Home Assistant does not report how much space add-ons use.',
         sort: 'Sort:',
         size: 'Size',
         haConfig: 'HA Configuration',
@@ -3302,10 +3376,7 @@ class HAStorageMonitor extends HTMLElement {
         noDataAvailable: 'No data available',
         name: 'Name',
         dataLimited: 'Data limited to available API',
-        estBreakdown: 'Estimated breakdown. Actual sizes may differ from supervisor API values.',
         disk: 'Disk:',
-        integrationsDetected: 'integrations detected',
-        addonsText: 'add-ons',
         description: 'Description',
       },
     };
@@ -4241,7 +4312,9 @@ class HAStorageMonitor extends HTMLElement {
     const recordedNote = r.recordedStateSeries ? '<p class="trend-recorded-note">' + (r.recordedStateProducer === 'recorder' ? this._copy('staircase') : this._label(
       'Steps: last recorded state between observations at most 45 minutes apart. Physical changes between samples are unknown; no line extends before the first or after the last sample.',
       'Schodki: ostatni zapisany stan między obserwacjami odległymi o najwyżej 45 minut. Zmiany fizyczne między próbkami są nieznane; linia nie wychodzi przed pierwszą ani za ostatnią próbkę.')) + '</p>' : '';
-    const marks = r.rows.map((row, i) => '<button type="button" class="trend-mark ' +
+    // One Tab stop for up to 1200 measurements: the arrow keys move it, the Data view lists every value.
+    const stop = this._trendStop(r);
+    const marks = r.rows.map((row, i) => '<button type="button" ' + (i === stop ? '' : 'tabindex="-1" aria-hidden="true" ') + 'class="trend-mark ' +
       (row.kind === 'total' ? 'trend-capacity' : '') + '" style="left:' + x(row) + '%;top:' + y(row) +
       '%" data-trend-row="' + i + '" aria-pressed="' + (this._trendSelected === i) + '" aria-label="' +
       _esc(this._copy(row.kind === 'used' ? 'used' : 'capacity') + ': ' + this._trendValue(row) + ', ' +
@@ -4250,7 +4323,8 @@ class HAStorageMonitor extends HTMLElement {
     return '<figure class="trend-figure"><figcaption>● ' + this._copy('used') + ' · □ ' + this._copy('capacity') +
       ' · × ' + this._copy('gaps') + ' · ◇ ' + this._copy('attributeUpdate') + ' · GiB<br><small>' +
       (r.recordedStateSeries ? this._label('Grey: no usable recorded state. Physical continuity is unknown.', 'Szary: brak użytecznego zapisanego stanu. Ciągłość fizyczna jest nieznana.') : this._copy('unknownIntervals')) +
-      '</small></figcaption><div class="trend-plot"><span class="trend-axis-top">' +
+      '</small></figcaption><div class="trend-plot" role="group" aria-label="' +
+      _esc(this._label('Chart, measurements: ', 'Wykres, pomiary: ') + r.rows.length + '. ' + this._label('Arrow keys move between them; the Data view lists every value.', 'Strzałki przechodzą między nimi; widok Dane pokazuje wszystkie wartości.')) + '"><span class="trend-axis-top">' +
       _esc(this._trendValue({bytes: max})) + '</span><span class="trend-axis-bottom">0 GiB</span>' +
       '<span class="trend-gap-label">' + this._copy('gaps') + '</span>' +
       '<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">' + series +
@@ -4259,6 +4333,11 @@ class HAStorageMonitor extends HTMLElement {
         '" y2="100" stroke="currentColor" stroke-dasharray="2 4" vector-effect="non-scaling-stroke"/>').join('') +
       recorded + '</svg>' + marks + '</div><div class="trend-dates"><span>' + _esc(this._trendDate(r.start)) +
       '</span><span>' + _esc(this._trendDate(r.end)) + '</span></div>' + recordedNote + '</figure>';
+  }
+
+  // The only measurement that Tab reaches: the selected one, else the first (of the page).
+  _trendStop(r, from = 0, to = r.rows.length) {
+    return Number.isInteger(this._trendSelected) && this._trendSelected >= from && this._trendSelected < to ? this._trendSelected : from;
   }
 
   _trendAmbiguousTimes(r) {
@@ -4274,10 +4353,11 @@ class HAStorageMonitor extends HTMLElement {
   _renderTrendData(r, ambiguousTimes = this._trendAmbiguousTimes(r)) {
     const pages = Math.max(1, Math.ceil(r.rows.length / 50));
     this._trendPage = Math.max(0, Math.min(this._trendPage, pages - 1));
+    const stop = this._trendStop(r, this._trendPage * 50, this._trendPage * 50 + 50);
     return '<div class="trend-data"><table><caption>' + this._copy('records') + '</caption><thead><tr>' +
       ['time', 'series', 'value', 'rawBytes', 'source'].map(key => '<th scope="col">' + this._copy(key) + '</th>').join('') +
       '</tr></thead><tbody>' + r.rows.slice(this._trendPage * 50, this._trendPage * 50 + 50).map((row, index) =>
-        '<tr><td><button type="button" data-trend-row="' + (this._trendPage * 50 + index) + '" aria-pressed="' +
+        '<tr><td><button type="button" ' + (this._trendPage * 50 + index === stop ? '' : 'tabindex="-1" ') + 'data-trend-row="' + (this._trendPage * 50 + index) + '" aria-pressed="' +
         (this._trendSelected === this._trendPage * 50 + index) + '" aria-label="' +
         _esc(this._copy('measurementDetails') + ': ' + this._trendDate(row.time, true) + ' · ' + row.utc + ' · ' +
           this._copy(row.kind === 'used' ? 'used' : 'capacity')) + '">' + this._timeMarkup(row.time, ambiguousTimes.has(this._trendDate(row.time))) +
@@ -4314,7 +4394,7 @@ class HAStorageMonitor extends HTMLElement {
     const content = this.shadowRoot.getElementById('content');
     if (!content || this._activeTab !== 'trend' || this._cleanupOpen || !this._isAdmin() || this._integrationState()) return;
     const active = this.shadowRoot.activeElement;
-    const focus = active?.dataset?.trendRow !== undefined ? `[data-trend-row="${active.dataset.trendRow}"]` :
+    const focus = active?.dataset?.trendRow !== undefined ? '[data-trend-row]:not([tabindex="-1"])' :
       active?.dataset?.trendView ? `[data-trend-view="${active.dataset.trendView}"]` :
       active?.classList ? ['trend-load','trend-range','trend-prev-record','trend-next-record','trend-prev-page','trend-next-page'].find(name => active.classList.contains(name)) : null;
     const html = this._renderStorageHistory();
@@ -4367,7 +4447,8 @@ class HAStorageMonitor extends HTMLElement {
     root.querySelector('.trend-next-page')?.addEventListener('click', () => { this._trendPage++; this._paintTrend(); });
     root.querySelector('.storage-history')?.addEventListener('keydown', event => {
       if (event.target.matches?.('select,input')) return;
-      const indices = {ArrowLeft: (this._trendSelected ?? 0) - 1, ArrowRight: (this._trendSelected ?? -1) + 1,
+      const down = this._trendView === 'data' && event.target.matches?.('[data-trend-row]') ? {ArrowUp: (this._trendSelected ?? 0) - 1, ArrowDown: (this._trendSelected ?? -1) + 1} : {};
+      const indices = {...down, ArrowLeft: (this._trendSelected ?? 0) - 1, ArrowRight: (this._trendSelected ?? -1) + 1,
         Home: 0, End: (this._trendResult?.rows.length || 1) - 1};
       if (Object.hasOwn(indices, event.key)) { event.preventDefault(); select(indices[event.key]); }
     });
@@ -4388,7 +4469,9 @@ class HAStorageMonitor extends HTMLElement {
     if (category.sourceUnavailable) return this._label('Unavailable for the selected filesystem', 'Niedostępne dla wybranego systemu plików');
     if (category.name === 'Backups' || category.name === this._categoryLabel('Backups')) return this._label('Supervisor /backups · size_bytes · local backup folder', 'Supervisor /backups · size_bytes · lokalny folder kopii');
     if (category.name === 'Add-ons' || category.name === this._categoryLabel('Add-ons')) return category.measured === false ?
-      this._label('Home Assistant does not report add-on sizes', 'Home Assistant nie podaje rozmiaru dodatków') : 'Supervisor /addons/<slug>/info · disk_usage';
+      (this._layout?.tabs || SMON_TABS).includes('addons') ? this._label('Measured on request in the “Add-ons & integrations” tab', 'Mierzone na żądanie w zakładce „Dodatki (aplikacje) i integracje”')
+        : this._label('Not measured by this card', 'Ta karta ich nie mierzy') :
+      this._label('Supervisor · data folders of the add-ons, without their programs', 'Supervisor · foldery danych dodatków, bez ich programów');
     return this._label('No measured size source', 'Brak źródła zmierzonego rozmiaru');
   }
 
@@ -4403,6 +4486,49 @@ class HAStorageMonitor extends HTMLElement {
       {...category, size: db.mib, measured: true, sourceUnavailable: false, recorderSize: true, engine: db.engine})};
   }
 
+  // The sizes read on request, laid over the add-on list at render time like the database size.
+  _withAddonSizes(d) {
+    const sizes = d?.source === 'supervisor' && Array.isArray(d.addons) ? smonAddonSizes(this._hass).bytes : null;
+    if (!sizes) return d;
+    const addons = d.addons.map(addon => ({...addon, size: (sizes.get(addon.slug) || 0) / 2 ** 20, measured: true}));
+    const size = addons.reduce((sum, addon) => sum + addon.size, 0);
+    return {...d, addons, totalAddonsMB: size, categories: d.categories.map(category => category.name !== 'Add-ons' ? category :
+      {...category, size, items: addons, measured: d.addonsAvailable, addonData: true})};
+  }
+
+  _canReadAddonSizes() {
+    return this._isAdmin() && this._storageOnline() && this._storageData?.source === 'supervisor' && this._storageData.addonsAvailable === true && this._storageData.addons.length > 0;
+  }
+
+  // The administrator opened the list: the only thing, besides its button, that starts the reading.
+  _openAddonSizes() {
+    const state = smonAddonSizes(this._hass);
+    if (!this._sizesWanted || this._activeTab !== 'addons' || this._cleanupOpen || !this._canReadAddonSizes()) return;
+    this._sizesWanted = false;
+    if (!state.reading && (state.old || !state.bytes && !state.error)) smonReadAddonSizes(this._hass);
+  }
+
+  _addonSizesNote() {
+    const state = smonAddonSizes(this._hass), button = text => ` <button type="button" data-smon-sizes style="display:block;margin-top:8px">${_esc(text)}</button>`;
+    const where = this._label(' Settings → System → Storage shows what takes up the disk.', ' Co zajmuje dysk, pokazuje menu Ustawienia → System → Pamięć masowa.');
+    const again = this._label('Try again', 'Spróbuj ponownie'), kept = state.bytes ? this._label(' The earlier sizes are still shown.', ' Nadal widać wcześniejsze rozmiary.') : '';
+    let text, action = '';
+    if (state.reading) text = this._label('Measuring add-on data. On a large disk this takes several minutes; you can leave this tab.', 'Trwa liczenie danych dodatków. Przy dużym dysku zajmuje to kilka minut; możesz opuścić tę zakładkę.') + kept;
+    else if (state.error === 'core') text = this._label('To show the size of each add-on, the card needs Home Assistant 2026.1 or newer.', 'Aby pokazać rozmiar każdego dodatku, karta potrzebuje Home Assistant 2026.1 lub nowszego.') + where;
+    else if (state.error) {
+      text = (state.error === 'missing' ? this._label('This Supervisor does not give add-on sizes. Version 2025.08.2 or newer is needed.', 'Ten Supervisor nie podaje rozmiarów dodatków. Potrzebna jest wersja 2025.08.2 lub nowsza.')
+        : state.error === 'timeout' ? this._label('The Supervisor did not finish measuring in time.', 'Supervisor nie skończył liczenia na czas.')
+          : this._label('The add-on sizes could not be read.', 'Nie udało się odczytać rozmiarów dodatków.')) + kept + where;
+      action = button(again);
+    } else if (state.bytes) text = this._label('Data of the add-ons on the Home Assistant disk, without their programs. Measured at ', 'Dane dodatków na dysku Home Assistant, bez samych programów. Zmierzono o ') + this._formatUi().clock(state.at) + '. ' +
+      this._label('Refresh measures again.', 'Odśwież zmierzy je ponownie.');
+    else {
+      text = this._label('Add-on sizes are measured on request; on a large disk this takes several minutes.', 'Rozmiary dodatków są mierzone na żądanie; przy dużym dysku zajmuje to kilka minut.');
+      action = button(this._label('Measure sizes', 'Zmierz rozmiary'));
+    }
+    return `<div class="note-box" role="status" data-smon-sizes-note="${state.reading ? 'reading' : state.error || (state.bytes ? 'done' : 'idle')}" style="${SMON_NOTE_STYLE}font-size:12px;">${_esc(text)}${action}</div>`;
+  }
+
   // One decimal, written as the language writes numbers (536,7 in Polish).
   _one(value) { return this._formatUi().number(value, {minimumFractionDigits: 1, maximumFractionDigits: 1}); }
 
@@ -4414,7 +4540,7 @@ class HAStorageMonitor extends HTMLElement {
   }
 
   _renderCategoryData(d) {
-    return `<div class="category-data">${d.categories.map(c => `<div class="category-data-row"><strong>${_esc(this._categoryLabel(c.name))}</strong><span>${c.measured === false ? this._label('Not measured', 'Nie zmierzono') : this._categorySize(c.size) + ' · ' + _esc(c.size * 2 ** 20) + ' B'}${c.partial ? ' · ' + this._label('partial: some sizes unavailable', 'częściowo: brak części rozmiarów') : ''}</span><small>${_esc(this._categorySource(c))}</small></div>`).join('')}</div>`;
+    return `<div class="category-data" style="margin-top:12px">${d.categories.map(c => `<div class="category-data-row"><strong>${_esc(this._categoryLabel(c.name))}</strong><span>${c.measured === false ? this._label('Not measured', 'Nie zmierzono') : this._categorySize(c.size) + ' · ' + _esc(c.size * 2 ** 20) + ' B'}${c.partial ? ' · ' + this._label('partial: some sizes unavailable', 'częściowo: brak części rozmiarów') : ''}</span><small>${_esc(this._categorySource(c))}</small></div>`).join('')}</div>`;
   }
 
   _storageContextKey() {
@@ -4451,7 +4577,6 @@ class HAStorageMonitor extends HTMLElement {
   _invalidateStorageRead() {
     this._nativeStatus = null; this._nativeError = null;
     this._storageEpoch = (this._storageEpoch || 0) + 1;
-    this._addonInfoCache = null;
     this._storageData = null;
     this._storageResult = 'not_checked';
     this._loading = false;
@@ -4578,7 +4703,6 @@ class HAStorageMonitor extends HTMLElement {
     // stays visible. An explicit refresh re-reads every add-on and reports
     // Not checked until it finishes; a background refresh keeps the last result.
     const keepView = this._storageData != null;
-    if (!background) this._addonInfoCache = null;
     this._loading = !keepView;
     if (!background || !keepView) {
       this._storageResult = 'not_checked';
@@ -4601,9 +4725,8 @@ class HAStorageMonitor extends HTMLElement {
         return;
       }
 
-      // Get addon info — try individual endpoints for size data
       let addons = [];
-      let addonsAvailable = false, addonsMalformed = false, addonSizesReported = true;
+      let addonsAvailable = false, addonsMalformed = false;
       try {
         const addonList = await callWS({ type: 'supervisor/api', endpoint: '/addons', method: 'get' });
         const listedAddons = addonList?.addons ?? addonList?.data?.addons;
@@ -4611,45 +4734,6 @@ class HAStorageMonitor extends HTMLElement {
         addons = listedAddons.filter(a => a && typeof a === 'object' && !Array.isArray(a) && typeof a.slug === 'string' && a.slug.length > 0);
         addonsMalformed = addons.length !== listedAddons.length;
         addonsAvailable = !addonsMalformed;
-        // J3: Try to get detailed info for each addon (includes disk usage when available).
-        // Details are cached per add-on version for STORAGE_ADDON_INFO_TTL_MS so the
-        // periodic refresh asks Supervisor only for the list; Refresh clears the cache.
-        const cache = this._addonInfoCache || (this._addonInfoCache = new Map());
-        const detailTargets = addons.filter(a => a.slug && a.state && a.state !== 'unknown').slice(0, 30);
-        const listedSlugs = new Set(detailTargets.map(a => a.slug));
-        for (const slug of cache.keys()) if (!listedSlugs.has(slug)) cache.delete(slug);
-        const readDetails = targets => Promise.allSettled(
-          targets.map(a => {
-            const cached = cache.get(a.slug);
-            if (cached && cached.version === a.version && Date.now() - cached.at < STORAGE_ADDON_INFO_TTL_MS) return Promise.resolve(cached.detail);
-            return callWS({ type: 'supervisor/api', endpoint: '/addons/' + a.slug + '/info', method: 'get' })
-              .then(info => {
-                const detail = { slug: a.slug, ...(info?.data || info || {}) };
-                if (this._addonInfoCache === cache) cache.set(a.slug, { detail, version: a.version, at: Date.now() });
-                return detail;
-              });
-          })
-        );
-        // The add-on info of Supervisor has no disk_usage so far. One answer shows it,
-        // so the other add-ons are asked only when it is there or that answer failed.
-        const addonDetails = await readDetails(detailTargets.slice(0, 1));
-        const without = answer => answer.status === 'fulfilled' && answer.value.disk_usage === undefined;
-        if (addonDetails.length && !without(addonDetails[0])) addonDetails.push(...await readDetails(detailTargets.slice(1)));
-        const answered = addonDetails.filter(answer => answer.status === 'fulfilled');
-        if (answered.length && answered.every(without)) addonSizesReported = false;
-        const detailMap = {};
-        addonDetails.forEach(r => {
-          if (r.status === 'fulfilled' && r.value?.slug) {
-            detailMap[r.value.slug] = r.value;
-          }
-        });
-        addons = addons.map(a => {
-          const detail = detailMap[a.slug];
-          if (detail) {
-            return { ...a, disk_usage: detail.disk_usage !== undefined ? detail.disk_usage : null };
-          }
-          return a;
-        });
       } catch(e) { console.warn('[Storage] Could not fetch addons:', e); }
 
       // Get backup info (supervisor endpoint has size/size_bytes)
@@ -4670,7 +4754,7 @@ class HAStorageMonitor extends HTMLElement {
       let recorderMeta = {};
       try {
         recorderMeta = await callWS({ type: 'recorder/info' }) || {};
-        // DB size unavailable from this endpoint — UI will show "N/A" when dbSize === 0
+        // DB size unavailable from this endpoint — the card says "Not measured" when dbSize === 0
       } catch(e) { console.warn('[Storage] No recorder info:', e); }
 
       // Supervisor disk measurements are GiB (and may be wrapped in data).
@@ -4686,17 +4770,10 @@ class HAStorageMonitor extends HTMLElement {
       // /addons already lists installed add-ons. An unknown runtime state
       // must not remove an installed item from the inventory or its count.
       const addonSizes = addons.map(a => {
-        // disk_usage from Supervisor is in bytes.
-        let sizeMB = 0;
-        if (Number.isFinite(a.disk_usage) && a.disk_usage >= 0) {
-          // Convert bytes to MB
-          sizeMB = a.disk_usage / (1024 * 1024);
-        }
         return {
           name: a.name || a.slug,
           slug: a.slug,
-          size: sizeMB, // in MB; availability is explicit, including a measured zero
-          measured: Number.isFinite(a.disk_usage) && a.disk_usage >= 0,
+          size: 0, measured: false, // the list has no sizes, see _withAddonSizes
           icon: a.icon ? `/api/hassio/addons/${a.slug}/icon` : null,
           state: a.state,
           version: a.version
@@ -4760,17 +4837,16 @@ class HAStorageMonitor extends HTMLElement {
       const intCount = integrationsAvailable ? integrations.length : null;
       // Supervisor host usage cannot be allocated to these overlapping scopes.
       // Show only measured category sizes; do not invent a residual system size.
-      const totalAddonsMB = addonSizes.reduce((s, a) => s + a.size, 0);
 
       if (!current()) return;
       // Completeness applies to supported measurements/inventories, never Recorder size
-      // nor add-on sizes when Supervisor does not report them.
+      // nor add-on sizes, which are read on request.
       const hasData = diskTotal != null || diskUsed != null || diskFree != null ||
         addonSizes.length > 0 || backupSizes.length > 0 || integrations.length > 0;
       const complete = diskTotal > 0 && diskUsed != null && diskUsed <= diskTotal &&
         diskFree != null && diskFree <= diskTotal &&
         Boolean(osVersion) && addonsAvailable && backupsAvailable &&
-        integrationsAvailable && (!addonSizesReported || addonSizes.every(a => a.measured)) && backupSizes.every(b => b.measured && b.localSize !== null);
+        integrationsAvailable && backupSizes.every(b => b.measured && b.localSize !== null);
       this._storageResult = complete ? 'success' : hasData ? 'partial' : 'no_data';
       this._storageData = {
         source: 'supervisor', scope: hostname, unit: 'GiB', freeComputed: false,
@@ -4779,7 +4855,7 @@ class HAStorageMonitor extends HTMLElement {
         categories: [
           { name: 'Backups', size: totalBackupsMB, color: '#9c27b0', icon: '\u{1F4BE}', items: backupSizes, measured: backupsAvailable && (backupSizes.length === 0 || backupSizes.some(b => b.localSize !== null)), partial: backupsMalformed || backupSizes.some(b => b.localSize === null) },
           { name: 'Database (Recorder)', size: 0, color: '#ff9800', icon: '\u{1F5C4}\uFE0F', measured: false },
-          { name: 'Add-ons', size: totalAddonsMB, color: '#4caf50', icon: '\u{1F9E9}', items: addonSizes, measured: addonsAvailable && (addonSizes.length === 0 || addonSizes.some(a => a.measured)), partial: addonsMalformed || (addonSizesReported && addonSizes.some(a => !a.measured)) },
+          { name: 'Add-ons', size: 0, color: '#4caf50', icon: '\u{1F9E9}', items: addonSizes, measured: addonsAvailable && addonSizes.length === 0, partial: addonsMalformed },
           { name: 'Integrations', size: 0, color: '#2196f3', icon: '\u{1F50C}', intCount: intCount, measured: false },
           { name: 'System & Other', size: 0, color: '#607d8b', icon: '\u{1F5A5}', measured: false },
         ],
@@ -4789,7 +4865,7 @@ class HAStorageMonitor extends HTMLElement {
         integrations: integrations,
         integrationsAvailable,
         dbSizeMB,
-        totalAddonsMB,
+        totalAddonsMB: 0,
         totalBackupsMB,
         addonCount: addonSizes.length,
         intCount: intCount,
@@ -4813,12 +4889,6 @@ class HAStorageMonitor extends HTMLElement {
     return this._categorySize(mib);
   }
 
-  _formatSizeFromBytes(bytes) {
-    // Convert Supervisor bytes to the inventory's MiB representation.
-    const mb = (bytes || 0) / (1024 * 1024);
-    return this._fmtSize(mb);
-  }
-
   _refreshStorageData() {
     const source = this._readsOwnStorage() ? this : this._sourceCard || this;
     if (source._hass?.user?.is_admin !== true || source._hass.user.is_active === false || !source._storageOnline()) return;
@@ -4826,6 +4896,10 @@ class HAStorageMonitor extends HTMLElement {
     // read instead of starting the same requests again.
     if (source._storageRefreshBusy() && source._storageRefreshPending) return source._storageRefreshPending;
     source._lastDataFetch = Date.now();
+    // The add-on sizes are measured again only for the open list, else when it is opened next.
+    smonAddonSizes(this._hass).old = true;
+    this._sizesWanted = this._activeTab === 'addons';
+    this._openAddonSizes();
     const pending = source._storageRefreshPending = source._loadStorageData();
     const settled = () => { if (source._storageRefreshPending === pending) source._storageRefreshPending = null; };
     pending.then(settled, settled);
@@ -4945,9 +5019,11 @@ class HAStorageMonitor extends HTMLElement {
       button.addEventListener('click',()=>{
         if (!this._placementAllowedV53()) {this._syncDashboardPlacementV53();return;}
         this._dashboardPlacementMountV53 ||= this.ownerDocument.createElement('div');root.append(this._dashboardPlacementMountV53);
+        const raw=JSON.stringify(this._raw);
         this._dashboardPlacementV53 ||= createDashboardPlacementV53({host:this._dashboardPlacementMountV53,
           getHass:()=>this._placementAllowedV53()?this._hass:null,getCardConfig:()=>this._placementConfigV53(),
-          getSourceKey:()=>this._placementIdentityV53().snapshot().epoch,createGuard:createTariffGuardV3,cardTypes:['custom:ha-storage-monitor']});
+          getSourceKey:()=>this._placementIdentityV53().snapshot().epoch,createGuard:createTariffGuardV3,cardTypes:['custom:ha-storage-monitor'],
+          findOpener:()=>[..._smonCards].find(card=>JSON.stringify(card._raw)===raw)?.shadowRoot.querySelector('[data-storage-dashboard-add]')});
         this._dashboardPlacementV53.open();
       });
       footer.append(css,label,button);card.append(footer);
@@ -4961,6 +5037,8 @@ class HAStorageMonitor extends HTMLElement {
     this._dashboardPlacementV53?.update();
   }
 
+  _press() { return createPressGuardV1(this.ownerDocument.defaultView); }
+
   _openFullView() {
     if (!this.isConnected || this._fullView || !this._hass) return;
     const opener = this.shadowRoot.querySelector('[data-hat-open]') || undefined;
@@ -4971,10 +5049,13 @@ class HAStorageMonitor extends HTMLElement {
         {hass: this._hass, title: String(this._config.title ?? 'Storage Monitor'), language: this._lang, opener});
     } finally { _smonPendingSource = null; }
     if (!view?.isConnected) return;
+    // The held Enter or the second tap that opened the window must not close it or press what is in it.
+    this._press().arm(); this._press().watch(view);
     this._fullView = view;
     this._fullViewContext = {key: this._storageContextKey(), connection: this._hass.connection, online: this._storageOnline(),
       admin: this._isAdmin(), config: this._config};
     view.addEventListener('closed', () => {
+      this._press().arm();
       if (this._fullView === view) this._fullView = null;
       // The closed child keeps no session or measurement.
       if (view._card) { view._card.hass = null; view._card._sourceCard = null; view._card._storageData = null; }
@@ -5679,11 +5760,13 @@ ${STORAGE_PRESENTATION_CSS}
     this.shadowRoot.querySelectorAll('.tab-button').forEach(btn => {
       btn.addEventListener('click', () => {
         this._activeTab = this._normalizeTab(btn.dataset.tab);
+        this._sizesWanted = this._activeTab === 'addons';
         this._syncTabSelection();
         this._legacyTab = null;
         this._cleanupOpen = false;
         this._saveTabState();
         if (!this._sourceCard) history.replaceState(null, '', location.pathname + '#' + this._toolId + '/' + this._activeTab);
+        this._openAddonSizes();
         this._updateContent();
       });
     });
@@ -5693,6 +5776,7 @@ ${STORAGE_PRESENTATION_CSS}
     // Household rows open Home Assistant's entity details; nothing is requested.
     this.shadowRoot.getElementById('content')?.addEventListener('click', event => {
       if (event.target.closest?.('[data-smon-retry]')) { this._refreshStorageData(); return; }
+      if (event.target.closest?.('[data-smon-sizes]')) { if (this._canReadAddonSizes()) smonReadAddonSizes(this._hass); return; }
       const row = event.target.closest?.('[data-smon-entity]');
       if (row && !this._isAdmin()) SMON_L.fireTapAction(this, {kind: 'more-info', entityId: row.dataset.smonEntity}, null);
     });
@@ -5821,7 +5905,8 @@ ${STORAGE_PRESENTATION_CSS}
       return;
     }
 
-    const d = this._withDatabaseSize(this._storageData);
+    this._openAddonSizes();
+    const d = this._withAddonSizes(this._withDatabaseSize(this._storageData));
     let body = '';
     if (this._cleanupOpen) body = this._renderCleanupAction(d);
     else if (this._activeTab === 'overview') body = this._renderOverview(d);
@@ -5914,7 +5999,7 @@ ${STORAGE_PRESENTATION_CSS}
     const active = this.shadowRoot.activeElement;
     let focus = null;
     if (active && root.contains(active)) {
-      const attribute = ['id', 'data-sort', 'data-category-view', 'data-page', 'data-action'].find(name => active.hasAttribute(name));
+      const attribute = ['id', 'data-sort', 'data-category-view', 'data-page', 'data-action', 'data-smon-sizes'].find(name => active.hasAttribute(name));
       focus = { index: all.indexOf(active), tag: active.tagName, attribute, value: attribute ? active.getAttribute(attribute) : null };
     }
     return { scroll, details, focus };
@@ -6024,8 +6109,7 @@ ${STORAGE_PRESENTATION_CSS}
 
   _renderAddonsAndIntegrations(d) {
     const L = this._lang === 'pl';
-    const hasAnySizes = d.addons.some(a => a.measured);
-    const sizeNote = hasAnySizes ? '' : `<div style="padding:8px 12px;background:rgba(59,130,246,0.06);border-radius:8px;margin-bottom:12px;font-size:12px;color:var(--note-text);">\u{1F4A1} ${this._t.addonSizeNote}</div>`;
+    const sizeNote = d.source === 'supervisor' && d.addons.length ? this._addonSizesNote() : '';
     const maxAddonSize = Math.max(...d.addons.map(a => a.size), 1);
 
     const sortedAddons = [...d.addons].sort((a, b) => this._sortAsc ? a.size - b.size : b.size - a.size);
@@ -6066,7 +6150,7 @@ ${STORAGE_PRESENTATION_CSS}
       <h3 style="margin:24px 0 12px;font-size:15px;color:var(--bento-text,#1e293b);">\u{1F50C} ${this._t.integrations} (${(d.integrations || []).length})</h3>
       <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
         <div style="padding:6px 12px;background:rgba(33,150,243,0.08);border-radius:8px;font-size:12px;color:var(--note-text);">${this._label('Config entries:', 'Wpisy integracji:')} ${(d.integrations || []).length}</div>
-        <div style="padding:6px 12px;background:rgba(76,175,80,0.08);border-radius:8px;font-size:12px;color:var(--note-text);">\u{1F4CA} ${this._t.estStorage}: ${this._label('N/A (Home Assistant does not report it)', 'nie mierzony (Home Assistant go nie podaje)')}</div>
+        <div style="padding:6px 12px;background:rgba(76,175,80,0.08);border-radius:8px;font-size:12px;color:var(--note-text);">\u{1F4CA} ${this._t.estStorage}: ${this._label('not measured (Home Assistant does not report it)', 'nie mierzony (Home Assistant go nie podaje)')}</div>
       </div>
       <div class="table-container">
         <table class="entity-table">
@@ -6093,10 +6177,9 @@ ${STORAGE_PRESENTATION_CSS}
     `;
   }
 
-  // 5.4.6: a value the card did not read or measure. English keeps N/A; Polish
-  // says it in words (the convention of Nie odczytano / Nie zmierzono).
+  // A value the card did not read or measure, in the same words everywhere.
   _na(kind = 'read') {
-    return this._lang === 'pl' ? (kind === 'size' ? 'Nie zmierzono' : kind === 'short' ? '—' : 'Nie odczytano') : 'N/A';
+    return kind === 'short' ? '—' : kind === 'size' ? this._label('Not measured', 'Nie zmierzono') : this._label('Not read', 'Nie odczytano');
   }
   // Supervisor and Home Assistant answer with codes: words for them, never snake_case.
   _rawState(state) { return this._word(state || 'unknown'); }
@@ -6178,35 +6261,6 @@ ${STORAGE_PRESENTATION_CSS}
     `;
   }
 
-  _renderIntegrations(d) {
-    if (d.integrationsAvailable === false) return `<div class="loading" role="status">${_esc(this._integrationsUnread(d.source) + '.')}</div>`;
-    if (!d.integrations || !d.integrations.length) return '<div class="loading">No integrations found</div>';
-    const intCount = d.integrations.length;
-    return `
-      <div class="table-container">
-        <div style="padding:12px;background:rgba(33,150,243,0.06);border-radius:8px;margin-bottom:12px;font-size:12px;color:var(--note-text);">
-          📊 ${intCount} integrations detected. Their disk usage is N/A because the registry does not expose file sizes.
-        </div>
-        <table class="entity-table">
-          <thead><tr>
-            <th>Integration</th>
-            <th>${this._label('Domain', 'Domena')}</th>
-            <th>Source</th>
-          </tr></thead>
-          <tbody>
-            ${d.integrations.slice(0, 50).map(i => `
-              <tr>
-                <td>${_esc(i.title || i.domain)}</td>
-                <td><code style="font-size:11px;background:rgba(0,0,0,0.05);padding:2px 6px;border-radius:4px;">${_esc(i.domain)}</code></td>
-                <td>${_esc(i.source || 'N/A')}</td>
-              </tr>
-            `).join('')}
-            ${d.integrations.length > 50 ? `<tr><td colspan="3" style="text-align:center;color:var(--bento-text-secondary,#64748b);font-size:12px;">${this._label('... and', '... oraz')} ${d.integrations.length - 50} ${this._t.more}</td></tr>` : ''}
-          </tbody>
-        </table>
-      </div>
-    `;
-  }
   // Only the Supervisor read asks Home Assistant for the integrations.
   _integrationsUnread(source) {
     return source === 'supervisor'
@@ -6268,7 +6322,7 @@ ${STORAGE_PRESENTATION_CSS}
       </div>
       <div style="padding:8px 12px;background:rgba(59,130,246,0.06);border-radius:8px;margin-bottom:12px;font-size:12px;color:var(--note-text);">
         \u{1F4CA} ${this._t.dataLimited} &mdash;
-        ${L ? 'to lista ścieżek, nie pomiar katalogów. Rozmiary nie są mierzone; kopie mogą znajdować się także poza lokalnym dyskiem.' : 'This is a path inventory, not a directory measurement. Sizes are N/A; backups may also be stored off the local disk.'}
+        ${L ? 'to lista ścieżek, nie pomiar katalogów. Rozmiary nie są mierzone; kopie mogą znajdować się także poza lokalnym dyskiem.' : 'This is a path inventory, not a directory measurement. Sizes are not measured; backups may also be stored off the local disk.'}
         ${this._t.disk} <strong>${d.diskUsed == null ? this._na('short') : this._one(d.diskUsed)} / ${d.diskTotal == null ? this._na('short') : this._one(d.diskTotal)} ${_esc(d.unit || 'GB')} (${d.usedPercent == null ? this._na() : this._formatUi().number(d.usedPercent) + '%'})</strong>
         &bull; ${d.integrationsAvailable === false ? this._integrationsUnread(d.source) : (d.integrations || []).length + ' ' + this._plural((d.integrations || []).length, SMON_PLURAL.integrationsDetected)}
         &bull; ${d.addonsAvailable === false ? this._addonsUnread(d.source) : (d.addons || []).length + ' ' + this._plural((d.addons || []).length, SMON_PLURAL.addons)}
@@ -6410,6 +6464,8 @@ ${STORAGE_PRESENTATION_CSS}
     if (this._hass) this._applyTheme(this._hass);
     this._syncTrendContext();
     _bindFamilyNavigation(this);
+    _smonCards.add(this);
+    this._press().watch(this.shadowRoot);
     // HA can reparent this instance after editing without assigning hass again.
     // Discarded measurements stay discarded; reconnect rechecks current authority
     // and starts a fresh request using the framework's existing hass reference.
@@ -6424,6 +6480,7 @@ ${STORAGE_PRESENTATION_CSS}
   }
 
   disconnectedCallback() {
+    _smonCards.delete(this); this._sizesWanted = false;
     this._stopPlacementV53();
     clearTimeout(this._wakeTimer); this._entry = null; this._entitiesSeen = undefined; this._startingSeen = false;
     this._closeFullView(false);
@@ -6447,7 +6504,6 @@ ${STORAGE_PRESENTATION_CSS}
     if (this._updateContentRAF) cancelAnimationFrame(this._updateContentRAF);
     this._updateContentRAF = null;
     this._storageData = null;
-    this._addonInfoCache = null;
     this._loading = false;
     this._firstHassRender = false;
     const content = this.shadowRoot.getElementById('content');

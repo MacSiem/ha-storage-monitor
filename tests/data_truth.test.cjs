@@ -18,7 +18,7 @@ test('unavailable inventories are never presented as empty',async()=>{
  const {dom,card}=fixture({'/addons':new Error('offline'),'/backups':new Error('offline')});try{await card._loadStorageData();assert.match(card._renderAddonsAndIntegrations(card._storageData),/The Supervisor did not return the add-on list\./);assert.doesNotMatch(card._renderAddonsAndIntegrations(card._storageData),/Add-ons \(0\)|\(N\/A\)/);assert.match(card._renderBackups(card._storageData),/The Supervisor did not return the backup list\. <button type="button" data-smon-retry>/);assert.doesNotMatch(card._renderBackups(card._storageData),/No backups found/);}finally{dom.window.close();}
 });
 test('backup measurements never claim to measure local directories',async()=>{
- const {dom,card}=fixture({'/backups':{backups:[{name:'Remote',slug:'qa',size_bytes:10485760,locations:['network']} ]}});try{await card._loadStorageData();const doc=new JSDOM(card._renderFiles(card._storageData));for(const path of ['/backup/','/addons/']){const row=[...doc.window.document.querySelectorAll('tr')].find(r=>r.textContent.includes(path));assert.match(row.cells[1].textContent,/N\/A/);}doc.window.close();}finally{dom.window.close();}
+ const {dom,card}=fixture({'/backups':{backups:[{name:'Remote',slug:'qa',size_bytes:10485760,locations:['network']} ]}});try{await card._loadStorageData();const doc=new JSDOM(card._renderFiles(card._storageData));for(const path of ['/backup/','/addons/']){const row=[...doc.window.document.querySelectorAll('tr')].find(r=>r.textContent.includes(path));assert.match(row.cells[1].textContent,/Not measured/);}doc.window.close();}finally{dom.window.close();}
 });
 test('Supervisor connection failure explains retry, not installation',async()=>{
  const {dom,card}=fixture({'/host/info':new Error('connection failed')});try{await card._loadStorageData();card._doUpdateContent();assert.doesNotMatch(card.shadowRoot.textContent,/Install HA OS/);assert.match(card.shadowRoot.textContent,/unavailable|retry/i);}finally{dom.window.close();}
@@ -36,7 +36,7 @@ test('detaching a card invalidates pending administrator work',async()=>{
 });
 test('missing config entry source stays unavailable and successful read is dated',async()=>{
  const {dom,card}=fixture({'config_entries/get':[{title:'QA entry',domain:'qa_demo'}]});
- try{await card._loadStorageData();const doc=new JSDOM(card._renderAddonsAndIntegrations(card._storageData));const row=[...doc.window.document.querySelectorAll('tr')].find(r=>r.textContent.includes('QA entry'));assert.equal(row.cells[2].textContent,'N/A');doc.window.close();card._doUpdateContent();assert.match(card.shadowRoot.querySelector('#content').textContent,/Last successful read:/);}finally{dom.window.close();}
+ try{await card._loadStorageData();const doc=new JSDOM(card._renderAddonsAndIntegrations(card._storageData));const row=[...doc.window.document.querySelectorAll('tr')].find(r=>r.textContent.includes('QA entry'));assert.equal(row.cells[2].textContent,'—');doc.window.close();card._doUpdateContent();assert.match(card.shadowRoot.querySelector('#content').textContent,/Last successful read:/);}finally{dom.window.close();}
 });
 test('ordinary HA updates retain editor input focus and selection',()=>{
  const {dom}=fixture();try{const editor=dom.window.document.createElement('ha-storage-monitor-editor');dom.window.document.body.append(editor);editor.setConfig({title:'QA title',measured_history:{scope:'QA scope'}});const admin={language:'en',user:{id:'qa',is_admin:true},states:{}};editor.hass=admin;const input=editor.shadowRoot.getElementById('cf_scope');input.focus();input.setSelectionRange(2,4);editor.hass={...admin};assert.equal(editor.shadowRoot.getElementById('cf_scope'),input);assert.equal(editor.shadowRoot.activeElement,input);assert.equal(input.selectionStart,2);assert.equal(input.selectionEnd,4);}finally{dom.window.close();}
@@ -83,7 +83,7 @@ for(const language of ['en','pl']) {
   }finally{release?.({});dom.window.close();}
  });
  test(`unexpected projection exception is localized and hides raw markers in ${language}`,async()=>{
-  const badAddon={slug:'qa',name:'QA'};Object.defineProperty(badAddon,'disk_usage',{get(){throw new Error('QA_RAW_PROJECTION');}});
+  const badAddon={slug:'qa',name:'QA'};Object.defineProperty(badAddon,'icon',{get(){throw new Error('QA_RAW_PROJECTION');}});
   const {dom,card}=fixture({'/addons':{addons:[badAddon]}});try{
    card._lang=language;await card._loadStorageData();card._doUpdateContent();
    assert.equal(card.shadowRoot.querySelector('[data-storage-result]').dataset.storageResult,'error');
@@ -265,7 +265,7 @@ test('merged resources retain path inventory and positive measured ranking witho
   assert.match(page.window.document.body.textContent,/different scope|not a complete disk breakdown/);
   assert.match(page.window.document.body.textContent,/path inventory/);
   const backup=Array.from(page.window.document.querySelectorAll('tr')).find(row=>row.textContent.includes('/backup/'));
-  assert.match(backup.cells[1].textContent,/N\/A/);page.window.close();
+  assert.match(backup.cells[1].textContent,/Not measured/);page.window.close();
  }finally{dom.window.close();}
 });
 test('tiny positive selected values remain distinguishable from measured zero in Compact',async()=>{
@@ -281,8 +281,8 @@ test('Supervisor values use GiB across card variants', async()=>{
  try{await card._loadStorageData();const d=card._storageData;assert.equal(d.unit,'GiB');assert.match(card._renderOverview(d),/1\.0 GiB/);assert.match(card._smallState().used,/GiB/);assert.match(card._renderCleanup(d),/GiB/);assert.match(card._renderFiles(d),/GiB/);}finally{dom.window.close();}
 });
 
-test('official addon info without disk_usage remains unmeasured', async()=>{
- const {dom,card}=fixture({'/addons':{addons:[{slug:'example',name:'Example',state:'started'}]},'/addons/example/info':{slug:'example',name:'Example',state:'started',version:'1'}});
+test('the add-on list of the Supervisor has no sizes: unmeasured, not zero', async()=>{
+ const {dom,card}=fixture({'/addons':{addons:[{slug:'example',name:'Example',state:'started'}]}});
  try{await card._loadStorageData();assert.equal(card._storageData.addons[0].measured,false);assert.equal(card._storageData.categories.find(c=>c.name==='Add-ons').measured,false);}finally{dom.window.close();}
 });
 

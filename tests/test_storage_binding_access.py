@@ -60,9 +60,12 @@ class BindingTests(unittest.TestCase):
     def test_a_new_device_number_keeps_the_id_and_another_disk_does_not_get_it(self):
         usb = dict(self.a, mountpoint="/media/usb", root="/", device="/dev/sdb1", major_minor="8:17", filesystem_id="aa")
         nas = dict(self.a, mountpoint="/media/nas", root="/", device="nas:/share", major_minor="0:50", fstype="nfs4")
+        exfat = dict(usb, fstype="exfat", filesystem_id=None)
         for item, change, same in (
                 (usb, {"major_minor": "8:33", "device": "/dev/sdc1"}, True), (nas, {"major_minor": "0:61"}, True),
-                (usb, {"major_minor": "8:33", "total_bytes": 1001}, False), (usb, {"filesystem_id": "bb"}, False),
+                (usb, {"major_minor": "8:33", "total_bytes": 1001}, True), (usb, {"filesystem_id": "bb"}, False),
+                (nas, {"major_minor": "0:61", "total_bytes": 1001}, True),
+                (exfat, {"major_minor": "8:33", "total_bytes": 1001}, False), (exfat, {"major_minor": "8:33"}, True),
                 (usb, {"major_minor": "8:34", "device": "/dev/sdc2"}, False),
                 (usb, {"major_minor": "8:33", "filesystem_id": "bb"}, False),
                 (nas, {"major_minor": "0:61", "device": "nas:/other"}, False)):
@@ -71,10 +74,16 @@ class BindingTests(unittest.TestCase):
                 after = self.m.confirm_bindings([dict(item, **change)], [item["mountpoint"]], saved)
                 self.assertEqual(after[0]["source_uuid"] == saved[0]["source_uuid"], same)
 
-    def test_the_number_of_remembered_disks_is_limited(self):
-        old = [dict(source_uuid=str(i)) for i in range(40)]
-        self.assertEqual([item["source_uuid"] for item in self.m.unselected_bindings([], old[-1:], old)][-2:], ["38", "39"])
-        self.assertEqual(len(self.m.unselected_bindings([], [], old)), 32)
+    def test_the_number_of_remembered_disks_is_limited_and_the_useless_ones_go_first(self):
+        limit = self.m.MAX_UNSELECTED
+        old = [dict(source_uuid=str(i)) for i in range(limit + 2)]
+        def kept(in_use):
+            return [item["source_uuid"] for item in self.m.unselected_bindings([], [], old, in_use)]
+        self.assertGreaterEqual(limit, 100)
+        self.assertEqual(kept(None), [str(i) for i in range(2, limit + 2)], "nothing is known: the oldest go")
+        in_use = {str(i) for i in range(limit + 2)} - {"5", str(limit)}
+        self.assertEqual(set(kept(in_use)), in_use)
+        self.assertEqual(kept(in_use - {"7"})[:3], ["0", "1", "2"])
 
     def test_inventory_ambiguity_is_rejected(self):
         with self.assertRaises(ValueError):

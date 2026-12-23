@@ -19,7 +19,7 @@ from homeassistant.helpers.storage import get_internal_store_manager
 from homeassistant.setup import async_setup_component
 from homeassistant.util.file import WriteError
 
-from custom_components.ha_storage_monitor import notifications as n
+from custom_components.ha_storage_monitor import coordinator as coordinator_module, notifications as n
 from custom_components.ha_storage_monitor.const import DOMAIN
 from test_ha_integration import FakeDisk, _create_entry
 
@@ -311,3 +311,100 @@ async def test_the_stores_do_not_serialize_in_the_event_loop(hass, real):
         await store.async_save({"probe": Probe()})
     assert len(threads) == 2 and threading.main_thread() not in threads
     history.write_bytes(before)
+
+
+def _disk():
+    return coordinator_module.sample_source.__self__
+
+
+async def test_a_reload_while_the_memory_cannot_be_read_does_not_send_again(hass, real):
+    entry, storage, sent, manager = real
+    _history, memory, copies = _files(entry, storage)
+    [shown] = _shown(hass)
+    pn.async_dismiss(hass, shown)
+    await hass.async_block_till_done()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await _as_after_a_restart(hass, manager)
+    read = Path.read_bytes
+
+    def failing(path):
+        if path == memory:
+            raise OSError(errno.EIO, "Input/output error")
+        return read(path)
+
+    with patch.object(Path, "read_bytes", failing):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        for _ in range(2):
+            assert await hass.config_entries.async_reload(entry.entry_id)
+            await hass.async_block_till_done()
+        assert len(sent) == 1, "nobody knows yet whether the phone was told"
+    await _measure(entry.runtime_data)
+    await hass.async_block_till_done()
+    assert (len(sent), _shown(hass), copies()) == (1, [], [])
+
+
+@pytest.mark.parametrize("restart", [False, True])
+async def test_an_older_file_does_not_hide_a_new_problem(hass, real, restart):
+    """The backup says that the phone was told, but about an earlier problem that has ended since."""
+    entry, storage, sent, manager = real
+    _history, memory, _copies = _files(entry, storage)
+    backup = memory.read_bytes()
+    _disk().used_bytes = 40 * 10**9
+    await _measure(entry.runtime_data)
+    await hass.async_block_till_done()
+    hass.services.async_remove("notify", "phone")
+    _disk().used_bytes = 94 * 10**9
+    await _measure(entry.runtime_data)
+    await hass.async_block_till_done()
+    if restart:
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        await _as_after_a_restart(hass, manager)
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    else:
+        entry.runtime_data.notifier._own().clear()  # as if this file was not one of its latest
+    memory.write_bytes(backup)
+    await _measure(entry.runtime_data)
+    await hass.async_block_till_done()
+    hass.services.async_register("notify", "phone", lambda call: sent.append(call.data))
+    await _measure(entry.runtime_data)
+    await hass.async_block_till_done()
+    assert len(sent) == 2
+
+
+async def test_an_older_file_restored_while_the_problem_is_away_does_not_hide_the_next_one(hass, real):
+    entry, storage, sent, _manager = real
+    _history, memory, _copies = _files(entry, storage)
+    backup = memory.read_bytes()
+    _disk().used_bytes = 40 * 10**9
+    await _measure(entry.runtime_data)
+    await hass.async_block_till_done()
+    entry.runtime_data.notifier._own().clear()
+    memory.write_bytes(backup)
+    _disk().used_bytes = 94 * 10**9
+    await _measure(entry.runtime_data)
+    await hass.async_block_till_done()
+    assert len(sent) == 2
+
+
+async def test_an_older_file_of_ours_is_replaced_with_the_newest_memory(hass, real):
+    entry, storage, sent, manager = real
+    _history, memory, copies = _files(entry, storage)
+    _disk().used_bytes = 40 * 10**9
+    await _measure(entry.runtime_data)
+    await hass.async_block_till_done()
+    empty = memory.read_bytes()
+    _disk().used_bytes = 94 * 10**9
+    await _measure(entry.runtime_data)
+    await hass.async_block_till_done()
+    assert len(sent) == 2
+    memory.write_bytes(empty)
+    await _measure(entry.runtime_data)
+    await hass.async_block_till_done()
+    assert json.loads(memory.read_text())["data"]["active"]
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await _as_after_a_restart(hass, manager)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert (len(sent), copies()) == (2, [])

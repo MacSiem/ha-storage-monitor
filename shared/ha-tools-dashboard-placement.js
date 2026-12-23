@@ -47,7 +47,8 @@ function createNativeDashboardPlacementV53(options) {
         this._unsubscribe = guard.subscribe(() => this.closeDialog());
         this._routeChanged = () => { if (!this._sourceCurrent()) this.closeDialog(); };
         for (const event of ['location-changed','popstate','hashchange']) win.addEventListener(event,this._routeChanged);
-        this._controller ||= createDashboardPlacementV53({host:this,nativeOwned:true,
+        this._findOpener = request.findOpener;
+        this._controller ||= createDashboardPlacementV53({host:this,nativeOwned:true,findOpener:() => this._findOpener?.(),
           getHass:() => this._sourceCurrent() && this._guard?.current(this._token,true) ? this._hass : null,
           getCardConfig:() => this._request?.card,
           getSourceKey:() => this._token?.epoch,
@@ -99,7 +100,7 @@ function createNativeDashboardPlacementV53(options) {
       const known = ['custom:ha-storage-monitor'];
       if (!known.includes(card?.type) || !options.cardTypes.includes(card.type)) return false;
       const source = JSON.stringify(getSourceKey()), signature = JSON.stringify(card);
-      const next = {card,route:route(),connection:hass.connection,user:hass.user.id,cancelled:false,transferred:false,owner:null,
+      const next = {card,route:route(),connection:hass.connection,user:hass.user.id,cancelled:false,transferred:false,owner:null,findOpener:options.findOpener,
         sourceCurrent:() => {
           const live = getHass();
           return host.isConnected && live?.connection === next.connection && live?.user?.id === next.user &&
@@ -122,13 +123,39 @@ function createNativeDashboardPlacementV53(options) {
     }
   };
 }
+// One press is one decision. A held Enter repeats its keydown, and the second tap of
+// a double tap comes up to about 600 ms later, often on what has just appeared or
+// closed under the finger. watch(root) ignores the repeats on controls inside root;
+// arm() ignores a second pointer click near the last one, wherever it lands.
+const HA_TOOLS_SECOND_TAP_MS = 700;
+const haToolsPressGuards = new WeakMap();
+function createPressGuardV1(win) {
+  if (haToolsPressGuards.has(win)) return haToolsPressGuards.get(win);
+  let last = null, armed = null;
+  win.addEventListener('click', event => {
+    if (!(event.detail > 0)) return; // the keyboard and scripts have no second tap
+    const at = win.performance.now(), x = event.clientX, y = event.clientY;
+    if (armed && at - armed.at < HA_TOOLS_SECOND_TAP_MS && Math.hypot(x - armed.x, y - armed.y) <= 32) {
+      event.preventDefault(); event.stopImmediatePropagation(); return;
+    }
+    last = {at, x, y}; armed = null;
+  }, true);
+  const repeated = event => {
+    if (!event.repeat || event.key !== 'Enter') return;
+    const target = event.composedPath()[0];
+    if (target?.closest?.('button,a,summary,[role=button]')) { event.preventDefault(); event.stopPropagation(); }
+  };
+  const guard = {arm() { armed = last; }, watch(root) { root.addEventListener('keydown', repeated, true); }};
+  haToolsPressGuards.set(win, guard);
+  return guard;
+}
 // Lovelace save has no CAS: compare-before-save reduces, but cannot eliminate,
 // the race with another editor between the final read and the native save.
 function createDashboardPlacementV53({host, getHass, getCardConfig,
   cardTypes = ['custom:ha-storage-monitor'],
-  getSourceKey = () => null, createGuard, nativeOwned = false, onClose = () => {}}) {
+  getSourceKey = () => null, createGuard, nativeOwned = false, onClose = () => {}, findOpener = () => null}) {
   if (!nativeOwned) {
-    const native = createNativeDashboardPlacementV53({host,getHass,getCardConfig,getSourceKey,cardTypes,createGuard});
+    const native = createNativeDashboardPlacementV53({host,getHass,getCardConfig,getSourceKey,cardTypes,createGuard,findOpener});
     if (native) return native;
   }
   const known = ['custom:ha-storage-monitor'];
@@ -140,6 +167,7 @@ function createDashboardPlacementV53({host, getHass, getCardConfig,
   const titleId = 'ha-tools-placement-' + Math.random().toString(36).slice(2);
   let session = null, dialog = null, destroyed = false, running = false, queued = null, returnFocus = null;
   let cancelledWrite = false;
+  const press = createPressGuardV1(host.ownerDocument.defaultView);
   const text = (en, pl) => String(getHass()?.locale?.language || getHass()?.language || 'en').startsWith('pl') ? pl : en;
   function identity() {
     const hass = getHass();
@@ -338,6 +366,7 @@ function createDashboardPlacementV53({host, getHass, getCardConfig,
     const s = session;
     if (!s || !dialog || !current(s)) return;
     const q = selector => dialog.querySelector(selector);
+    const focused = dialog.getRootNode().activeElement, pressed = focused?.localName === 'button' && dialog.contains(focused) ? focused : null;
     q('h2').textContent = text('Add to dashboard', 'Dodaj do pulpitu');
     q('[data-label-dashboard]').textContent = text('Dashboard', 'Pulpit');
     q('[data-label-view]').textContent = text('View', 'Widok'); q('[data-label-section]').textContent = text('Section', 'Sekcja');
@@ -362,6 +391,8 @@ function createDashboardPlacementV53({host, getHass, getCardConfig,
     const native = q('[data-native]'); native.textContent = text('Open dashboard in Home Assistant','Otwórz pulpit w Home Assistant');
     native.hidden = s.target === undefined;
     native.setAttribute('href', s.target === undefined ? '/lovelace' : `/${s.target || 'lovelace'}`);
+    // The pressed button is switched off while saving: stay in the window, on the result.
+    if (pressed && (pressed.disabled || pressed.hidden)) q('[role=status]').focus({preventScroll:true});
   }
   function mount() {
     dialog = host.ownerDocument.createElement('dialog');
@@ -369,17 +400,19 @@ function createDashboardPlacementV53({host, getHass, getCardConfig,
     dialog.setAttribute('aria-labelledby',titleId);
     dialog.setAttribute('aria-describedby',titleId+'-limit');
     dialog.innerHTML = `<style>
-dialog[data-ha-tools-placement]{box-sizing:border-box;width:min(640px,calc(100vw - 24px));max-height:calc(100dvh - 32px);overflow:auto;padding:20px;border:1px solid var(--divider-color,#888);border-radius:var(--ha-card-border-radius,12px);background:var(--card-background-color,#fff);color:var(--primary-text-color,#202124);font:14px/1.5 var(--paper-font-body1_-_font-family,system-ui)}dialog[data-ha-tools-placement]::backdrop{background:rgba(0,0,0,.45)}dialog[data-ha-tools-placement] h2{font-size:20px;margin:0 0 16px}dialog[data-ha-tools-placement] label{display:block;margin:12px 0}dialog[data-ha-tools-placement] select,dialog[data-ha-tools-placement] button,dialog[data-ha-tools-placement] a{box-sizing:border-box;min-height:44px;font:inherit}dialog[data-ha-tools-placement] select{width:100%;padding:8px;background:var(--secondary-background-color,#eee);color:inherit;border:1px solid var(--divider-color,#888);border-radius:8px}dialog[data-ha-tools-placement] button{padding:10px 16px;background:var(--secondary-background-color,#eee);color:inherit;border:1px solid var(--divider-color,#888);border-radius:8px;cursor:pointer}dialog[data-ha-tools-placement] button:disabled{opacity:.55;cursor:default}dialog[data-ha-tools-placement] [data-add]{background:color-mix(in srgb,var(--primary-color,#1565c0) 60%,var(--primary-text-color,#202124));color:var(--card-background-color,#fff)}dialog[data-ha-tools-placement] button:focus-visible,dialog[data-ha-tools-placement] select:focus-visible,dialog[data-ha-tools-placement] a:focus-visible{outline:3px solid var(--primary-color,#1565c0);outline-offset:2px}dialog[data-ha-tools-placement] [data-actions]{display:flex;gap:8px;flex-wrap:wrap}dialog[data-ha-tools-placement] [data-preview]{max-width:100%;overflow:hidden}dialog[data-ha-tools-placement] [data-meta]{font-size:12px;color:var(--secondary-text-color,#555)}dialog[data-ha-tools-placement] a{display:inline-flex;align-items:center;color:color-mix(in srgb,var(--primary-color,#1565c0) 60%,var(--primary-text-color,#202124))}dialog[data-ha-tools-placement] [hidden]{display:none!important}
+dialog[data-ha-tools-placement]{box-sizing:border-box;width:min(640px,calc(100vw - 24px));max-height:calc(100dvh - 32px);overflow:auto;padding:20px;border:1px solid var(--divider-color,#888);border-radius:var(--ha-card-border-radius,12px);background:var(--card-background-color,#fff);color:var(--primary-text-color,#202124);font:14px/1.5 var(--paper-font-body1_-_font-family,system-ui)}dialog[data-ha-tools-placement]::backdrop{background:rgba(0,0,0,.45)}dialog[data-ha-tools-placement] h2{font-size:20px;margin:0 0 16px}dialog[data-ha-tools-placement] label{display:block;margin:12px 0}dialog[data-ha-tools-placement] select,dialog[data-ha-tools-placement] button,dialog[data-ha-tools-placement] a{box-sizing:border-box;min-height:44px;font:inherit}dialog[data-ha-tools-placement] select{width:100%;padding:8px;background:var(--secondary-background-color,#eee);color:inherit;border:1px solid var(--divider-color,#888);border-radius:8px}dialog[data-ha-tools-placement] button{padding:10px 16px;background:var(--secondary-background-color,#eee);color:inherit;border:1px solid var(--divider-color,#888);border-radius:8px;cursor:pointer}dialog[data-ha-tools-placement] button:disabled{opacity:.55;cursor:default}dialog[data-ha-tools-placement] [data-add]{background:color-mix(in srgb,var(--primary-color,#1565c0) 60%,var(--primary-text-color,#202124));color:var(--card-background-color,#fff)}dialog[data-ha-tools-placement] button:focus-visible,dialog[data-ha-tools-placement] select:focus-visible,dialog[data-ha-tools-placement] a:focus-visible{outline:3px solid var(--primary-color,#1565c0);outline-offset:2px}dialog[data-ha-tools-placement] [data-actions]{display:flex;gap:8px;flex-wrap:wrap}dialog[data-ha-tools-placement] [data-preview]{max-width:100%;overflow:hidden}dialog[data-ha-tools-placement] [data-meta]{font-size:12px;color:var(--secondary-text-color,#555)}dialog[data-ha-tools-placement] a{display:inline-flex;align-items:center;color:color-mix(in srgb,var(--primary-color,#1565c0) 60%,var(--primary-text-color,#202124))}dialog[data-ha-tools-placement] [hidden]{display:none!important}dialog[data-ha-tools-placement] [role=status]:focus{outline:none}
       </style><h2 id="${titleId}"></h2>
       <label><span data-label-dashboard></span><select data-dashboard></select></label>
       <label><span data-label-view></span><select data-view></select></label>
       <label data-section-label hidden><span data-label-section></span><select data-section></select></label>
-      <p data-preview-label></p><div data-preview></div><p role="status" aria-live="polite"></p>
+      <p data-preview-label></p><div data-preview></div><p role="status" aria-live="polite" tabindex="-1"></p>
       <p data-meta data-limit id="${titleId}-limit"></p><a data-native hidden></a>
       <div data-actions><button type="button" data-add></button><button type="button" data-undo></button><button type="button" data-reconcile hidden></button><button type="button" data-cancel></button></div>`;
     dialog.querySelector('[data-dashboard]').addEventListener('change', e => selectDashboard(e.target.value));
     dialog.querySelector('[data-view]').addEventListener('change', e => chooseView(e.target.value));
     dialog.querySelector('[data-section]').addEventListener('change', e => chooseSection(e.target.value));
+    press.watch(dialog);
+    dialog.querySelector('[data-actions]').addEventListener('click', () => press.arm(), true);
     dialog.querySelector('[data-add]').addEventListener('click', () => write(false));
     dialog.querySelector('[data-undo]').addEventListener('click', () => write(true));
     dialog.querySelector('[data-reconcile]').addEventListener('click', reconcile);
@@ -397,6 +430,7 @@ dialog[data-ha-tools-placement]{box-sizing:border-box;width:min(640px,calc(100vw
     if (!token) return false;
     returnFocus = host.ownerDocument.activeElement;
     while (returnFocus?.shadowRoot?.activeElement) returnFocus = returnFocus.shadowRoot.activeElement;
+    press.arm();
     const s = {...token,intent:0,dashboards:[],target:undefined,baseline:null,tx:null,view:0,section:0,writing:false,blocked:false,previewReady:false,status:'loading'};
     session = s; mount(); paint();
     dialog.querySelector('[data-cancel]').focus();
@@ -423,7 +457,10 @@ dialog[data-ha-tools-placement]{box-sizing:border-box;width:min(640px,calc(100vw
     // until it settles; its continuation cannot render, read or write again.
     if (old) { if (old.writing && old.tx) cancelledWrite = true; old.intent++; old.baseline = null; old.tx = null; old.card = null; old.dashboards = []; }
     const node = dialog; dialog = null; node?.remove();
-    if (returnFocus?.isConnected) returnFocus.focus({preventScroll:true});
+    if (old) {
+      // Home Assistant builds the dashboard again after a save: then the button of the new card gets the focus.
+      (returnFocus?.isConnected ? returnFocus : findOpener())?.focus({preventScroll:true});
+    }
     returnFocus = null;
     if (old) onClose();
   }

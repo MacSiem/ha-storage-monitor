@@ -25,6 +25,8 @@ _OCTAL = re.compile(r"\\([0-7]{3})")
 _NUMBERED = re.compile(r"/dev/(?:(sd|hd|vd|xvd)[a-z]+(\d*)|(nvme)\d+n\d+(?:p(\d+))?|(mmcblk)\d+(?:p(\d+))?)")
 # Filesystems whose statvfs ID comes from their own UUID, not from the device number.
 _OWN_ID = frozenset({"ext2", "ext3", "ext4", "btrfs"})
+# The device of these is the name of a share (server and path), the same on every mount.
+_NETWORK = frozenset({"nfs", "nfs4", "cifs", "smb3", "smbfs"})
 
 
 class SourceUnavailable(Exception):
@@ -32,7 +34,11 @@ class SourceUnavailable(Exception):
 
 
 class SourceChanged(SourceUnavailable):
-    """The confirmed binding changed; require explicit source confirmation."""
+    """The filesystem changed during the reading; the next reading decides."""
+
+
+class SourceReplaced(SourceChanged):
+    """Another disk is in this place for good; require explicit source confirmation."""
 
 
 def _unescape(value: str) -> str:
@@ -98,10 +104,37 @@ def _same_place(saved: dict, seen: dict) -> bool:
                              or _numbered(device) is not None and _numbered(device) == _numbered(seen.get("device")))
 
 
+def _same_id(saved: str, seen: str) -> bool:
+    """The kernel gives two 32-bit halves. glibc returns both, musl only the first one
+    (with its sign), so another C library in the Home Assistant image is not another disk."""
+    if saved == seen:
+        return True
+    try:
+        left, right = int(saved, 16), int(seen, 16)
+    except ValueError:
+        return False
+    one_half = any(value >> 32 in (0, 0xFFFFFFFF) for value in (left, right))
+    return one_half and left & 0xFFFFFFFF == right & 0xFFFFFFFF
+
+
+def _same_filesystem(saved: dict, seen: dict) -> bool:
+    """Proven: both have an ID of their own and it is the same one."""
+    return bool(saved.get("filesystem_id") and seen.get("filesystem_id")
+                and _same_id(saved["filesystem_id"], seen["filesystem_id"]))
+
+
 def other_filesystem(saved: dict, seen: dict) -> bool:
     """Proven: both have an ID of their own and the IDs differ."""
     return bool(saved.get("filesystem_id") and seen.get("filesystem_id")
-                and saved["filesystem_id"] != seen["filesystem_id"])
+                and not _same_id(saved["filesystem_id"], seen["filesystem_id"]))
+
+
+def config_mountpoint(mountpoints, config_dir) -> str | None:
+    """The mount point that holds the Home Assistant configuration. Compares paths only."""
+    config_dir = (config_dir or "").rstrip("/") or "/"
+    holding = [path for path in mountpoints
+               if config_dir == path or config_dir.startswith(path.rstrip("/") + "/")]
+    return max(holding, key=len, default=None)
 
 
 def same_binding(saved: dict, seen: dict) -> bool:
@@ -111,12 +144,16 @@ def same_binding(saved: dict, seen: dict) -> bool:
 def same_disk(saved: dict, seen: dict) -> bool:
     """The saved disk under a new device number (USB plugged in again, NFS mounted again).
 
-    The place and the size must be the same to the byte, and the filesystem's own
-    ID must not differ. Without such an ID (exFAT, NTFS, XFS, network) another
-    disk of exactly the same type and size in the same place cannot be told apart.
+    The place must be the same and the filesystem's own ID must not differ. The same
+    ID or the same network share is enough: it may have been made bigger, and a share
+    may report another size each time. Anything else must have the same size to the
+    byte; without an ID (exFAT, NTFS, XFS) another disk of exactly the same type and
+    size in the same place cannot be told apart.
     """
-    return (_same_place(saved, seen) and saved.get("total_bytes") is not None
-            and saved["total_bytes"] == seen.get("total_bytes") and not other_filesystem(saved, seen))
+    if not _same_place(saved, seen) or other_filesystem(saved, seen):
+        return False
+    return (_same_filesystem(saved, seen) or saved["fstype"] in _NETWORK
+            or saved.get("total_bytes") is not None and saved["total_bytes"] == seen.get("total_bytes"))
 
 
 def same_unselected(saved: dict, seen: dict) -> bool:
@@ -129,7 +166,7 @@ def same_unselected(saved: dict, seen: dict) -> bool:
         return same_disk(saved, seen)
     return not other_filesystem(saved, seen) and (
         _numbered(saved.get("device")) is None or saved.get("total_bytes") in (None, seen.get("total_bytes"))
-        or bool(saved.get("filesystem_id") and saved["filesystem_id"] == seen.get("filesystem_id")))
+        or _same_filesystem(saved, seen))
 
 
 def _runtime_identity(mount: dict, device: int, namespace: str) -> str:
@@ -150,15 +187,22 @@ def sample_source(binding: dict, *, read_mounts: Callable = read_mounts,
 
     The same disk under a new device number is accepted (same_disk); ``binding``
     in the result is what is mounted now, so that the runtime starts a new segment.
+
+    With ``config_dir`` in the binding, the disk that holds the Home Assistant
+    configuration is always accepted. There is exactly one, the configuration came
+    with it or was restored to it, so after a new installation of the system (a new
+    filesystem ID) or a move to another disk it is still the same thing to watch.
     """
     try:
         path = binding.get("mountpoint")
-        before = read_mounts().get(path)
+        mounts = read_mounts()
+        before = mounts.get(path)
+        home = "config_dir" in binding and config_mountpoint(mounts, binding["config_dir"]) == path
         if before is None:
             raise SourceUnavailable("source_not_mounted")
         unchanged = same_binding(binding, before)
-        if not unchanged and not _same_place(binding, before):
-            raise SourceChanged("source_binding_changed")
+        if not home and not unchanged and not _same_place(binding, before):
+            raise SourceReplaced("source_binding_changed")
         namespace_before = namespace()
         stat_before = stat(path)
         if not stat_mode.S_ISDIR(stat_before.st_mode):
@@ -189,8 +233,8 @@ def sample_source(binding: dict, *, read_mounts: Callable = read_mounts,
         own_id = f"{own_id:x}" if type(own_id) is int and own_id else None
         seen = {**before, "total_bytes": total, "filesystem_id": own_id}
         # Another disk must not go on with this history, also when it got the same number.
-        if other_filesystem(binding, seen) or not unchanged and not same_disk(binding, seen):
-            raise SourceChanged("source_binding_changed")
+        if not home and (other_filesystem(binding, seen) or not unchanged and not same_disk(binding, seen)):
+            raise SourceReplaced("source_binding_changed")
         return {"timestamp": measured_at, "identity": identity,
                 "total_bytes": total, "used_bytes": used, "free_bytes": free,
                 "reserved_bytes": total - used - free,

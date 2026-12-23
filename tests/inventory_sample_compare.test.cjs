@@ -143,7 +143,7 @@ for (const language of ['en', 'pl']) test(`Supervisor mode shows real lists, and
     const shown = text(dom, el._renderAddonsAndIntegrations(supervisorData));
     assert.match(shown, pl ? /Dodatki \(2\)/ : /Add-ons \(2\)/);
     assert.match(shown, pl ? /Wpisy integracji: 2/ : /Config entries: 2/);
-    assert.match(shown, pl ? /Szacowany rozmiar: nie mierzony \(Home Assistant go nie podaje\)/ : /Est\. storage: N\/A \(Home Assistant does not report it\)/);
+    assert.match(shown, pl ? /Szacowany rozmiar: nie mierzony \(Home Assistant go nie podaje\)/ : /Est\. storage: not measured \(Home Assistant does not report it\)/);
     assert.match(text(dom, el._renderBackups(supervisorData)), /Nightly/);
     const failed = el._renderAddonsAndIntegrations({ ...supervisor, ...unread });
     assert.equal((failed.match(/data-smon-retry/g) || []).length, 1);
@@ -269,7 +269,7 @@ for (const language of ['en', 'pl']) test(`missing add-on and integration lists 
       const files = text(dom, el._renderFiles(d));
       assert.match(files, addons);
       assert.doesNotMatch(files, /Nie odczytano dodatków|N\/A addons/);
-      const list = text(dom, el._renderIntegrations(d));
+      const list = el._integrationsUnread(source) + '.';
       assert.match(list, source === 'supervisor' ? (pl ? /^Nie udało się pobrać listy integracji\./ : /^The integration list could not be loaded\./)
         : (pl ? /^Karta nie pobiera tu listy integracji\./ : /^This card does not load the integration list here\./));
     } finally { dom.window.close(); }

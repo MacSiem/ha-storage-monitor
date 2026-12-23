@@ -31,17 +31,14 @@ has the Supervisor.** The card needs no configuration:
 2. **Real sizes where the API provides them.** Backup inventory sizes come from the
    main copy's `size_bytes` in `supervisor/api` → `/backups`; the overview
    category sums only proven local-copy sizes and marks incomplete data partial.
-   The local backup folder is not assumed to be on the data filesystem. The card reads `/addons` and the info of one add-on; the current
-   Supervisor info has no add-on disk usage, so these sizes
-   show `N/A` and do not make the result partial. If that answer has `disk_usage` in bytes, the
-   card reads up to 30 add-ons and shows it without estimating. The automatic refresh reads the add-on list
-   every time but reuses the details for up to 15 minutes (until the add-on's
-   version changes); the ⟳ Refresh button reads them again.
+   The local backup folder is not assumed to be on the data filesystem.
+   **Add-on sizes** are measured on request, see [Add-ons by size](#add-ons-by-size).
 3. **Clear unavailable and estimated values.** The recorder database size is
    not exposed by the `recorder/info` WebSocket call in current Home
-   Assistant, so the card shows `N/A` instead of inventing a value. The
+   Assistant, so without the Integration, which measures it, the card shows
+   *Not measured* instead of inventing a value. The
    config/`www`/`.storage`/`media`/`share` values on the Files & Folders tab
-   are `N/A`; this browser card cannot measure directory sizes, including
+   are *Not measured*; this browser card cannot measure directory sizes, including
    `/backup` and `/addons`. Backup inventory can include remote locations.
    Integrations are counted via `config_entries/get`, without assigning
    imaginary byte sizes. Partial add-on and backup totals are labelled.
@@ -65,13 +62,30 @@ sensor pair the tabs say where Home Assistant lists them (Settings → Apps,
 Add-ons in older Home Assistant, and Settings → System → Backups) and offer
 *Try again* only when a Supervisor read failed.
 
+### Add-ons by size
+
+When an administrator opens the **Add-ons & integrations** tab on Home Assistant OS
+or Supervised, the card asks the Supervisor for the same measurement that
+Settings → System → Storage uses (`/host/disks/default/usage`) and sorts the add-ons
+by the size of their data. The programs of the add-ons are not included.
+
+- The Supervisor goes through all files on the data disk, which can take several
+  minutes on a large disk. The card shows that it is measuring, and you can leave the
+  tab. All cards on the page share one measurement.
+- It is never repeated in the background. The result, with its time, stays until you
+  press ⟳ Refresh or reload the page. When a card starts on this tab by itself,
+  nothing is measured until you press *Measure sizes*.
+- This needs Home Assistant 2026.1 and Supervisor 2025.08.2 or newer. On an older
+  version, or when the measurement fails, the card says so, offers *Try again* where it
+  can help and shows *Not measured*, never an estimate.
+
 ### What is automatic vs. manual
 
 | Automatic | Manual (optional) |
 |---|---|
 | Disk gauge + category breakdown on load | Nothing required to start |
 | Backup sizes when exposed by Supervisor | Switching between five tabs and the explicit cleanup review action |
-| Refresh after 2 minutes on the next HA update | Manual refresh (⟳ button) |
+| Refresh after 2 minutes on the next HA update | Manual refresh (⟳ button); opening the add-on list measures add-on sizes |
 | Measured capacity and review prompts | Reviewing backup retention or stopped add-ons in HA |
 | Current measurements and their read status | Selecting two recorded sensors and refreshing measured history |
 
@@ -247,17 +261,29 @@ events and labels the result partial. Data pages show 50 events at a time.
 
 - **Unselected and selected again** in the integration options: the disk gets
   its old ID, sensors and history back (measurements are kept for 30 days).
+  Up to 128 unselected disks are remembered. Beyond that, disks without any history or
+  sensors left are forgotten first, then the oldest; the Home Assistant log names each one.
+- **The disk with the Home Assistant configuration** is always the same one for the
+  integration. After you install Home Assistant OS again and restore a backup, or move to a
+  new or bigger disk, its ID, sensors, history and notifications go on by
+  themselves; only the forecast starts again.
 - **Another device number** (a USB disk plugged in again, a network share mounted
   again): the disk keeps its ID and history when the mount point, the folder on the
-  disk, the filesystem type, the device or share name and the size to the byte are the same. A
-  disk such as `/dev/sda1` may come back as `/dev/sdb1`. The forecast starts
-  again, because nothing was measured in between.
-- **Another disk in the same place** does not get the old history: it has to be
-  selected in the options and gets a new ID. ext2, ext3, ext4 and btrfs disks are
-  recognised by the ID of their filesystem. Other types (exFAT, FAT, NTFS, XFS) have
-  no such ID here: another disk of the same type and exactly the same size in the
-  same place cannot be told apart, and neither can one that gets the same device
-  name and number while the old one is selected.
+  disk, the filesystem type and the device or share name are the same, and either the
+  ID of its filesystem or, without one, the size to the byte is the same too. A network
+  share may change its size. A disk such as `/dev/sda1` may come back as
+  `/dev/sdb1`. The forecast starts again, because nothing was measured in between.
+- **Another disk in the same place** does not get the old history. Measuring stops and
+  the card says so: open Settings → Devices & services → Storage Monitor → Configure,
+  leave the place selected and submit; the new disk gets a new ID and its own history.
+  If the previous disk comes back, its measurements go on.
+- **Disks that cannot be told apart.** ext2, ext3, ext4 and btrfs disks are recognised by
+  the ID of their filesystem. Other types (exFAT, FAT, NTFS, XFS) have no such ID
+  here. **If you swap two such disks of the same type and exactly the same size, Storage
+  Monitor takes one for the other and continues the wrong history.** Nothing is lost, but the
+  measurements of both disks are then in one history. Disks formatted as ext4 do not have
+  this problem. The same can happen
+  when such a disk gets the same device name and number as the one before.
 - If an earlier version already made a second set of sensors (names ending in
   `_2`), nothing is deleted or merged. The present ones go on; remove the old
   ones in Home Assistant if you do not need them.
@@ -358,7 +384,8 @@ automatic backup has been made yet.
 The integration remembers which phones were told in a small file in `.storage`.
 When that file is damaged, it is kept next to the new one with `.corrupt` in its
 name and the Home Assistant log says so; a problem that lasts may then be sent once
-more. A file restored from a backup is read, also while Home Assistant runs.
+more. A file restored from a backup is read, also while Home Assistant runs, and removing
+the integration removes the kept copies too.
 
 ### Powiadomienia
 
@@ -477,12 +504,12 @@ actions:
   size/`Not measured` list (Backups, Database, Add-ons, Integrations, System & Other).
 - **Add-ons & Integrations** — every installed add-on with available measured
   size/status/version, and config entries with their setup source and status. Setup source
-  does not identify Core versus HACS provenance; storage remains N/A.
+  does not identify Core versus HACS provenance; the size of integrations is not measured.
 - **Backups** — each backup with the main copy's measured `size_bytes` when
   available, date and type from Supervisor. The overview category covers only
   known local copies, using per-location bytes or bytes from a confirmed local
   main copy; remote and unknown copies are not treated as local usage.
-- **Resources and folders**: known paths with `N/A` because this card does not
+- **Resources and folders**: known paths shown as *Not measured* because this card does not
   measure directories: `/config`, `/config/www`,
   `/config/custom_components`, `/config/.storage`, `/backup`, `/addons`,
   `/ssl`, `/media`, `/share`, sortable by size or name.
@@ -511,12 +538,11 @@ with configured Recorder sources.
 **Are the sizes exact?**
 Backup inventory sizes come from the main copy's `size_bytes` when available.
 The local category uses confirmed local-copy bytes and may be partial; it does not
-claim that the backup folder shares the Supervisor data filesystem. Current Supervisor add-on
-info does not expose disk usage; the card retains support for a compatible
-`disk_usage` byte value if supplied. Missing values show `N/A`, and incomplete totals
-are labelled partial. The recorder
-database size is shown as `N/A` because Home Assistant's current
-`recorder/info` response does not expose it. The Files & Folders tab is a
+claim that the backup folder shares the Supervisor data filesystem. Add-on sizes are
+the Supervisor's own measurement of their data folders, without the programs. Missing
+values show *Not measured*, and incomplete totals are labelled partial. The recorder
+database size comes from the Integration; without it the size is *Not measured*, because
+Home Assistant's `recorder/info` response does not expose it. The Files & Folders tab is a
 path inventory, not a filesystem scan; host disk usage cannot be allocated
 to these categories reliably from the available API data.
 

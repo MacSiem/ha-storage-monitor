@@ -14,7 +14,7 @@ import math
 import time
 from uuid import uuid4
 
-from .filesystem import same_binding
+from .filesystem import SourceReplaced, other_filesystem, same_binding
 from .model import MAX_GAP_SECONDS, FutureClockError, History, Sample, ValidationError, dump_store, forecast, history_window, load_store
 from .persistence import StoreWriteFailed
 
@@ -175,6 +175,10 @@ class StorageRuntime:
         return {binding["source_uuid"]: binding["total_bytes"] for binding in map(self._with_last_size, self.bindings)
                 if "total_bytes" in binding}
 
+    def measured_sources(self):
+        """IDs of all disks that still have saved measurements, selected or not."""
+        return {source for source, history in self._histories.items() if history.samples}
+
     @staticmethod
     def _seen(raw):
         """What is mounted now, as far as the sampler says."""
@@ -231,13 +235,15 @@ class StorageRuntime:
                 except asyncio.CancelledError:
                     self._split(source, "source_unavailable")
                     raise
-                except Exception:
+                except Exception as err:
                     if not self._active:
                         return
                     if self._clock() < now:
                         self._clock_rollback()
                         return
-                    self._split(source, "source_unavailable", current, errors)
+                    # The saved reason stays the one that every version of the file knows.
+                    self._split(source, "source_replaced" if isinstance(err, SourceReplaced) else "source_unavailable",
+                                current, errors)
                     failures[source] = (failures.get(source, []) + [
                         {"timestamp": now, "reason": "source_unavailable"}])[-MAX_FAILURES:]
                     changed = True
@@ -247,7 +253,9 @@ class StorageRuntime:
                     if not isinstance(identity, str) or not identity or len(identity) > 512:
                         raise ValidationError("invalid_identity")
                     seen[source] = self._seen(raw)
-                    moved = "mountpoint" in seen[source] and not same_binding(binding, seen[source])
+                    # Another number, or the system was installed again on the same disk.
+                    moved = "mountpoint" in seen[source] and (
+                        not same_binding(binding, seen[source]) or other_filesystem(binding, seen[source]))
                     if moved or self._identities.get(source, identity) != identity:
                         self._split(source, "source_identity_changed", current, errors)
                     self._continue_segment(source, binding, raw)

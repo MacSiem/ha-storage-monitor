@@ -59,7 +59,7 @@ console.log(JSON.stringify(result));d.window.close();
             "${_esc(i.title || i.domain)}",
             "${_esc(i.domain)}",
             "${_esc(this._rawState(i.state))}",
-            "${_esc(i.source || 'N/A')}",
+            "${_esc(i.source || this._na('short'))}",
             "${_esc(b.type || this._na('short'))}",
             "${_esc(s.desc)}",
             'title="' + "' + _esc(item.name) + '" + '">' + "' + _esc(item.name) + '" + "</div>'",

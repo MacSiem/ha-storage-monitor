@@ -19,7 +19,8 @@ function setup({ diskUsed = 40, addonVersion = '1' } = {}) {
     if (m.endpoint === '/host/info') return { disk_total: 100, disk_used: state.diskUsed, disk_free: 100 - state.diskUsed, hostname: 'qa-host' };
     if (m.endpoint === '/os/info') return { version: 'QA_OS' };
     if (m.endpoint === '/addons') return { addons: [{ slug: 'qa', name: 'QA add-on', state: 'started', version: state.addonVersion }] };
-    if (m.endpoint === '/addons/qa/info') return { disk_usage: 1048576 };
+    if (m.endpoint === '/host/disks/default/usage') return { id: 'root', label: 'Root', total_bytes: 1e11, used_bytes: 4e10, children: [
+      { id: 'addons_data', label: 'apps_data', used_bytes: 1048576, children: [{ id: 'qa', label: 'qa', used_bytes: 1048576 }] }] };
     if (m.endpoint === '/backups') return { backups: [{ name: 'QA backup', slug: 'b1', size_bytes: 2097152, date: '2026-12-01', type: 'full' }] };
     if (m.type === 'config_entries/get') return [];
     return {};
@@ -36,8 +37,8 @@ function setup({ diskUsed = 40, addonVersion = '1' } = {}) {
   };
   const settle = async () => { for (let i = 0; i < 12; i++) await new Promise(r => setImmediate(r)); card._doUpdateContent(); };
   const content = () => card.shadowRoot.getElementById('content');
-  const infoCalls = () => calls.filter(m => m.endpoint === '/addons/qa/info').length;
-  return { dom, card, hass, calls, state, settle, content, infoCalls };
+  const sizeCalls = () => calls.filter(m => m.endpoint === '/host/disks/default/usage').length;
+  return { dom, card, hass, calls, state, settle, content, sizeCalls };
 }
 
 test('background refresh keeps the current view, shows progress only on the Refresh button and skips unchanged markup', async () => {
@@ -128,30 +129,31 @@ test('storage refresh does not repaint the measured history tab', async () => {
   } finally { f.dom.window.close(); }
 });
 
-test('periodic refresh reuses cached add-on details; Refresh, TTL expiry, version change and context change refetch them', async () => {
+test('add-on sizes are measured when the list is opened and by Refresh of the open list, never by a periodic refresh', async () => {
   const f = setup();
   const realNow = Date.now;
   try {
+    const shown = () => f.content().textContent.replace(/\s+/g, ' ');
+    const open = async tab => { f.card.shadowRoot.querySelector(`[data-tab="${tab}"]`).click(); await f.settle(); };
     f.card.hass = f.hass; await f.settle();
-    assert.equal(f.infoCalls(), 1);
-    const listCalls = () => f.calls.filter(m => m.endpoint === '/addons').length;
+    assert.equal(f.sizeCalls(), 0, 'Not before the list is opened');
+    await open('addons');
+    assert.equal(f.sizeCalls(), 1); assert.match(shown(), /QA add-on 1\.0 MiB/);
+    const listCalls = () => f.calls.filter(m => m.endpoint === '/addons').length, lists = listCalls();
     f.card._lastDataFetch = Date.now() - 121000; f.card.hass = { ...f.hass }; await f.settle();
-    assert.equal(listCalls(), 2, 'List is read on every periodic refresh');
-    assert.equal(f.infoCalls(), 1, 'Details reused within the TTL');
-    assert.match(f.card._renderAddonsAndIntegrations(f.card._storageData), /1.0 MiB/, 'Cached size still shown');
-    await f.card._loadStorageData(); await f.settle();
-    assert.equal(f.infoCalls(), 2, 'Explicit Refresh re-reads details');
-    await f.card._loadStorageData({ background: true }); await f.settle();
-    assert.equal(f.infoCalls(), 2);
     const start = realNow();
-    f.dom.window.Date.now = () => start + 16 * 60 * 1000;
-    await f.card._loadStorageData({ background: true }); await f.settle();
-    assert.equal(f.infoCalls(), 3, 'Expired details are refetched');
-    f.state.addonVersion = '2';
-    await f.card._loadStorageData({ background: true }); await f.settle();
-    assert.equal(f.infoCalls(), 4, 'Updated add-on version is refetched');
+    f.dom.window.Date.now = () => start + 3 * 3600 * 1000;
+    f.card.hass = { ...f.hass }; await f.settle();
+    assert.ok(listCalls() >= lists + 2, 'The list is read on every periodic refresh');
+    await open('overview'); await open('addons');
+    assert.equal(f.sizeCalls(), 1, 'The result is kept'); assert.match(shown(), /QA add-on 1\.0 MiB/);
+    await f.card._refreshStorageData(); await f.settle();
+    assert.equal(f.sizeCalls(), 2, 'Refresh of the open list measures again');
+    await open('overview'); await f.card._refreshStorageData(); await f.settle();
+    assert.equal(f.sizeCalls(), 2, 'Not while the list is closed');
+    await open('addons'); assert.equal(f.sizeCalls(), 3);
     f.card.hass = { ...f.hass, user: { id: 'other-admin', is_admin: true } }; await f.settle();
-    assert.equal(f.infoCalls(), 5, 'Context change discards cached details');
+    assert.equal(f.sizeCalls(), 3); assert.doesNotMatch(shown(), /1\.0 MiB/, 'Another user does not get the sizes');
   } finally { f.dom.window.Date.now = realNow; f.dom.window.close(); }
 });
 

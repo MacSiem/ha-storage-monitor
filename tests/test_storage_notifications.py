@@ -433,7 +433,7 @@ class NotifierTest(unittest.IsolatedAsyncioTestCase):
             first = await self.started(hass, store)
             await first.async_evaluate(status(source(92)), None, {})
             hass.close(DISK)
-            await asyncio.sleep(0.01)
+            await asyncio.gather(*asyncio.all_tasks() - {asyncio.current_task()})  # the save, which checks the file in a thread
             self.assertTrue(store.data["active"]["disk_critical:a"]["dismissed"], "saved at once")
             await first.async_evaluate(status(source(93)), None, {})
             hass.restart()

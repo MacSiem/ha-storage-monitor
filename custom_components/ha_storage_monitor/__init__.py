@@ -21,7 +21,7 @@ from .coordinator import StorageCoordinator
 from .health import used_percent
 from .issues import ISSUE_DATABASE, ISSUE_HISTORY, report_history_unavailable
 from .notifications import async_forget, async_send_test, async_withdraw
-from .persistence import NewerStoreError, PersistenceError
+from .persistence import NewerStoreError, PersistenceError, remove_set_aside
 from .runtime import RuntimeUnavailable
 
 _LOGGER = logging.getLogger(__name__)
@@ -198,7 +198,9 @@ async def async_remove_entry(hass, entry):
     _withdraw(hass)
     async_forget(hass)
     try:
-        await Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.notifications").async_remove()
+        memory = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.notifications")
+        await memory.async_remove()
+        await hass.async_add_executor_job(remove_set_aside, memory.path)
     except Exception:  # noqa: BLE001 - removal must not fail on a small memory file
         _LOGGER.debug("Notification memory could not be removed", exc_info=True)
     await _async_hand_back_card(hass)

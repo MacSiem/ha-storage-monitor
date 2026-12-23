@@ -33,7 +33,7 @@
   document.getElementById('card').style.width = width + 'px';
   const now = Date.now(); const day = 86400000; const MiB = 1024 * 1024;
 
-  // --- Supervisor: add-ons with disk_usage in bytes ---
+  // --- Supervisor: add-ons; mb is the size of the add-on's data folder ---
   const addonDefs = [
     { slug: 'ccab4aaf_frigate', name: 'Frigate', version: '0.16.2', state: 'started', mb: 5240 },
     { slug: 'a0d7b954_influxdb', name: 'InfluxDB', version: '5.0.2', state: 'started', mb: 2310 },
@@ -46,8 +46,21 @@
     { slug: 'core_samba', name: 'Samba share', version: '12.5.3', state: 'started', mb: 38 },
   ];
   const addons = addonDefs.map(a => ({ slug: a.slug, name: a.name, version: a.version, state: a.state, icon: false }));
-  const addonInfo = {};
-  addonDefs.forEach(a => { addonInfo[a.slug] = { disk_usage: Math.round(a.mb * MiB), apparmor: true, auto_update: a.slug.startsWith('core_') }; });
+  // GET /host/disks/default/usage?max_depth=2, as home-assistant/supervisor answers it: empty folders are left out.
+  const folder = (id, label, mb, children) => ({ id, label, used_bytes: Math.round(mb * MiB), ...(children ? { children } : {}) });
+  const diskUsage = () => {
+    const GiB = 1024 * MiB, used = Math.round(68.4 * GiB);
+    const children = [
+      folder('addons_data', 'apps_data', addonDefs.reduce((sum, a) => sum + a.mb, 0), addonDefs.map(a => folder(a.slug, a.slug, a.mb))),
+      folder('addons_config', 'apps_config', 12, [folder('45df7312_zigbee2mqtt', '45df7312_zigbee2mqtt', 12)]),
+      folder('media', 'media', 21480), folder('share', 'share', 310),
+      folder('backup', 'backup', backupDefs.reduce((sum, b) => sum + b.mb, 0)),
+      folder('ssl', 'ssl', 0), folder('homeassistant', 'homeassistant', 5230),
+    ];
+    const rest = used - children.reduce((sum, c) => sum + c.used_bytes, 0);
+    return { id: 'root', label: 'Root', total_bytes: Math.round(116.4 * GiB), used_bytes: used,
+      children: [{ id: 'system', label: 'System', used_bytes: rest }, ...children] };
+  };
 
   // --- Supervisor: backups (local copies, sizes in bytes) ---
   const backupDefs = [
@@ -60,7 +73,7 @@
   ];
   const backups = backupDefs.map(b => ({
     slug: b.slug, name: b.name, size_bytes: Math.round(b.mb * MiB), size: +(b.mb / 1024).toFixed(2),
-    location: '.local', locations: ['.local'],
+    location: null, locations: [null], location_attributes: { '.local': { protected: true, size_bytes: Math.round(b.mb * MiB) } },
     date: new Date(now - b.days * day).toISOString(), type: b.type, compressed: true, protected: true,
   }));
 
@@ -161,8 +174,7 @@
         if (ep === '/host/info') return { disk_total: 116.4, disk_used: 68.4, disk_free: 48.0, hostname: 'homeassistant', operating_system: 'Home Assistant OS 16.3' };
         if (ep === '/os/info') return { version: '16.3', board: 'generic-x86-64' };
         if (ep === '/addons') return { addons };
-        const m = ep.match(/^\/addons\/(.+)\/info$/);
-        if (m) return addonInfo[m[1]] || { disk_usage: null };
+        if (ep === '/host/disks/default/usage' && msg.params && msg.params.max_depth === 2) return diskUsage();
         if (ep === '/backups') return { backups };
         return {};
       }

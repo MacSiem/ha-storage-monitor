@@ -53,14 +53,13 @@ const renderedSurfaces = [
   card._renderOverview(data),
   card._renderAddonsAndIntegrations(data),
   card._renderBackups(data),
-  card._renderIntegrations(data),
   card._renderTopConsumers(data),
   card._renderCleanup(data),
 ];
 for (const html of renderedSurfaces) {
   assert.equal(html.includes(hostile), false, html);
 }
-assert.equal(renderedSurfaces.slice(0, 5).every(html => html.includes(escaped)), true);
+assert.equal(renderedSurfaces.slice(0, 4).every(html => html.includes(escaped)), true);
 
 const hostileArrayData = {
   ...data,
@@ -84,7 +83,8 @@ const unavailableHtml = card._renderOverview({
 });
 assert.equal(unavailableHtml.includes("32.0 GB"), false, unavailableHtml);
 assert.equal(unavailableHtml.includes("10.0 GB"), false, unavailableHtml);
-assert.equal(unavailableHtml.includes("N/A"), true, unavailableHtml);
+assert.equal((unavailableHtml.match(/>Not read</g) || []).length, 3, unavailableHtml);
+assert.equal(unavailableHtml.includes("N/A"), false, unavailableHtml);
 
 const tinyMeasuredAddonHtml = card._renderTopConsumers({
   backups: [],
@@ -123,7 +123,12 @@ assert.equal(panelDom.window.document.querySelector('h2').textContent.trim(), 'S
 assert.equal(panelDom.window.document.querySelector('h2 ha-icon').getAttribute('icon'), 'mdi:harddisk');
 panelDom.window.close();
 
+const usage = { id: 'root', label: 'Root', total_bytes: 100, used_bytes: 10, children: [
+  { id: 'system', label: 'System', used_bytes: 1 },
+  { id: 'addons_data', label: 'apps_data', used_bytes: 50 * 1024 * 1024, children: [{ id: 'sample', label: 'sample', used_bytes: 50 * 1024 * 1024 }] }] };
+const sizesRead = async () => { card._sizesWanted = true; card._activeTab = 'addons'; card._openAddonSizes(); await new Promise(resolve => setImmediate(resolve)); };
 async function verifyMeasuredStorageOnly() {
+  card.isConnected = true;
   card._updateContent = () => {};
   card._hass = {
     user: { id: 'qa-admin', is_admin: true },
@@ -136,7 +141,7 @@ async function verifyMeasuredStorageOnly() {
       if (message.endpoint === '/host/info') return { disk_total: 100, disk_used: 10, disk_free: 80 };
       if (message.endpoint === '/os/info') return { version: 'test' };
       if (message.endpoint === '/addons') return { addons: [{ slug: 'sample', name: 'Sample', state: 'started' }] };
-      if (message.endpoint === '/addons/sample/info') return { disk_usage: 50 * 1024 * 1024 };
+      if (message.endpoint === '/host/disks/default/usage') return usage;
       if (message.endpoint === '/backups') return { backups: [
         { slug: 'measured', name: 'Measured', location: null, size_bytes: 100 * 1024 * 1024 },
         { slug: 'unmeasured', name: 'Unmeasured', size: 10 },
@@ -148,7 +153,9 @@ async function verifyMeasuredStorageOnly() {
   const byName = Object.fromEntries(card._storageData.categories.map(row => [row.name, row]));
   assert.equal(byName['Backups'].size, 100);
   assert.equal(byName['Backups'].partial, true);
-  assert.equal(byName['Add-ons'].size, 50);
+  assert.equal(byName['Add-ons'].measured, false, 'Read on request only');
+  await sizesRead();
+  assert.equal(card._withAddonSizes(card._storageData).categories.find(row => row.name === 'Add-ons').size, 50);
   assert.equal(byName['Database (Recorder)'].measured, false);
   assert.equal(byName['Integrations'].measured, false);
   assert.equal(card._storageData.intCount, 2);
@@ -159,7 +166,7 @@ async function verifyMeasuredStorageOnly() {
   assert.equal(byName['System & Other'].measured, false);
   assert.equal(card._storageData.diskUsed, 10);
   const files = card._renderFiles(card._storageData);
-  assert.match(files, /N\/A/);
+  assert.match(files, /Not measured/);
   assert.doesNotMatch(files, /512\.0 MB|204\.8 MB|estimated breakdown/i);
   const cleanup = card._renderCleanup({
     ...card._storageData,
@@ -176,24 +183,12 @@ async function verifyMeasuredStorageOnly() {
   assert.equal(card._storageData.integrationsAvailable, false);
   assert.match(card._renderAddonsAndIntegrations(card._storageData), /data-smon-inventory="integrations"[^>]*>The integration list could not be loaded/);
   assert.doesNotMatch(card._renderAddonsAndIntegrations(card._storageData), /Config entries: N\/A|Integrations \(N\/A\)/);
-  assert.match(card._renderIntegrations(card._storageData), /The integration list could not be loaded/);
-  // Match the production failure: every installed add-on lacks disk_usage.
-  card._hass.callWS = message => message.endpoint === '/addons/sample/info'
-    ? Promise.resolve({}) : availableCall(message);
-  await card._loadStorageData();
-  let addonsCategory = card._storageData.categories.find(row => row.name === 'Add-ons');
-  assert.equal(addonsCategory.measured, false, 'No measured add-on sizes must be unavailable');
-  assert.match(card._renderOverview(card._storageData), /Not measured/);
-  assert.doesNotMatch(card._renderOverview(card._storageData), /0 KB \(partial/);
-
-  // A measured zero is valid, including when reported by an empty installation.
-  card._hass.callWS = message => message.endpoint === '/addons/sample/info'
-    ? Promise.resolve({ disk_usage: 0 }) : availableCall(message);
-  await card._loadStorageData();
-  addonsCategory = card._storageData.categories.find(row => row.name === 'Add-ons');
-  assert.equal(addonsCategory.measured, true, 'An explicit zero is a measurement');
-  assert.equal(card._storageData.addons[0].measured, true);
-  assert.equal(addonsCategory.partial, false);
+  // An add-on without data is left out by the Supervisor: a measured zero, not an unknown size.
+  usage.children[1] = { id: 'addons_data', label: 'apps_data', used_bytes: 0 };
+  card._refreshStorageData(); await sizesRead(); await new Promise(resolve => setImmediate(resolve));
+  const zero = card._withAddonSizes(card._storageData);
+  assert.equal(zero.categories.find(row => row.name === 'Add-ons').measured, true, 'An explicit zero is a measurement');
+  assert.deepEqual([zero.addons[0].measured, zero.addons[0].size], [true, 0]);
 
   // Unavailable inventory must not masquerade as an empty measured category.
   card._hass.callWS = message => ['/addons', '/backups'].includes(message.endpoint)

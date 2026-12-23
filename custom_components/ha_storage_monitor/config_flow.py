@@ -1,20 +1,25 @@
 """Explicit local filesystem selection and optional native forecast exposure."""
 from __future__ import annotations
 
+import logging
+
 import voluptuous as vol
 
 from homeassistant.config_entries import ConfigFlow, OptionsFlow
 from homeassistant.core import callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.selector import (
     NumberSelector, NumberSelectorConfig, NumberSelectorMode, SelectOptionDict, SelectSelector, SelectSelectorConfig)
 
-from .bindings import confirm_bindings, unselected_bindings
+from .bindings import MAX_UNSELECTED, confirm_bindings, unselected_bindings
 from .const import CONF_BINDINGS, CONF_NATIVE_FORECAST, CONF_SHOW_PANEL, CONF_UNSELECTED, DOMAIN, NAME
 from .disk_reads import async_read
-from .filesystem import SourceUnavailable, enumerate_sources
+from .filesystem import SourceUnavailable, config_mountpoint, enumerate_sources
 from .notifications import (
     CONF_EVENT, CONF_FULL_SOON_DAYS, CONF_NOTIFY_SERVICES, EVENTS, MAX_FULL_SOON_DAYS, MIN_FULL_SOON_DAYS,
     async_send_test, language, notification_config)
+
+_LOGGER = logging.getLogger(__name__)
 
 CONF_SEND_TEST = "send_test_notification"
 _NOT_NOW = {"en": "not available now", "pl": "niedostępny teraz"}
@@ -50,10 +55,25 @@ def _default_mountpoints(available, config_dir):
     """
     if len(available) == 1:
         return list(available)
-    config_dir = (config_dir or "").rstrip("/") or "/"
-    holding = [path for path in available
-               if config_dir == path or config_dir.startswith(path.rstrip("/") + "/")]
-    return [max(holding, key=len)] if holding else []
+    holding = config_mountpoint(available, config_dir)
+    return [holding] if holding else []
+
+
+def _remembered(hass, entry, bindings, previous, unselected):
+    """The unselected disks to keep; one that is dropped with its measurements or sensors is logged."""
+    coordinator = getattr(entry, "runtime_data", None)
+    in_use = None
+    if coordinator is not None and coordinator.active:
+        in_use = coordinator.engine.measured_sources() | {
+            entity.unique_id.split("_", 1)[0]
+            for entity in er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)}
+    kept = unselected_bindings(bindings, previous, unselected, in_use)
+    known = {binding["source_uuid"] for binding in (*bindings, *kept)}
+    for binding in (*unselected, *previous):
+        if binding["source_uuid"] not in known and (in_use is None or binding["source_uuid"] in in_use):
+            _LOGGER.warning("Storage Monitor remembers at most %s unselected disks: %s is forgotten and would get new "
+                            "sensors when it is selected again", MAX_UNSELECTED, binding["mountpoint"])
+    return kept
 
 
 async def _form(handler, step_id, user_input, previous, options):
@@ -67,7 +87,8 @@ async def _form(handler, step_id, user_input, previous, options):
     if user_input is not None:
         unselected = options.get(CONF_UNSELECTED, [])
         try:
-            bindings = confirm_bindings(inventory, user_input.get("mountpoints"), previous, unselected)
+            bindings = confirm_bindings(inventory, user_input.get("mountpoints"), previous, unselected,
+                                        handler.hass.config.config_dir)
         except ValueError:
             errors["base"] = "source_changed"
         else:
@@ -76,7 +97,7 @@ async def _form(handler, step_id, user_input, previous, options):
                     CONF_SHOW_PANEL: user_input.get(CONF_SHOW_PANEL, True)}
             if step_id == "init":
                 data.update(notification_options(user_input, options))
-                if remembered := unselected_bindings(bindings, previous, unselected):
+                if remembered := _remembered(handler.hass, handler.config_entry, bindings, previous, unselected):
                     data[CONF_UNSELECTED] = remembered
                 if user_input.get(CONF_SEND_TEST):
                     await async_send_test(handler.hass, notification_config(data))

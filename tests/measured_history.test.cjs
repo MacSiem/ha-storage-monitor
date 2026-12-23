@@ -168,8 +168,8 @@ test('history repaint preserves table scroll and focused row when measured data 
  }finally{f.dom.window.close();}
 });
 test('current category Data preserves measured zero, unavailable, units, partial coverage and source',()=>{
- const f=setup();try{const d={categories:[{name:'Backups',size:0,measured:true,partial:false},{name:'Add-ons',size:2,measured:true,partial:true},{name:'System & Other',size:0,measured:false}]};
-  const html=f.card._renderCategoryData(d);assert.match(html,/0 B/);assert.match(html,/2097152 B/);assert.match(html,/partial/i);assert.match(html,/Not measured/);assert.match(html,/size_bytes/);assert.match(html,/disk_usage/);
+ const f=setup();try{const d={categories:[{name:'Backups',size:0,measured:true,partial:false},{name:'Add-ons',size:2,measured:true,partial:true,addonData:true},{name:'System & Other',size:0,measured:false}]};
+  const html=f.card._renderCategoryData(d);assert.match(html,/0 B/);assert.match(html,/2097152 B/);assert.match(html,/partial/i);assert.match(html,/Not measured/);assert.match(html,/size_bytes/);assert.match(html,/data folders of the add-ons, without their programs/);
  }finally{f.dom.window.close();}
 });
 test('editor source selection preserves unknown top-level/nested config and only existing typed sensors',()=>{

@@ -59,8 +59,10 @@ SENDING = f"{DOMAIN}_notifications_sending"
 # hass.data: the notification memory as it is now, in the form of the Store. A
 # reload reads it first: on a full disk the Store may hold an older one.
 MEMORY = f"{DOMAIN}_notifications_memory"
-# hass.data: what our writes may have left in the file, {store key: latest contents}.
-# Anything else in it was put there by someone else, for example restored from a backup.
+# hass.data: what this Home Assistant process knows, {store key: ...}. "contents": what our
+# writes may have left in the file, the latest last; anything else in it was put there by
+# someone else, for example restored from a backup. "clear": problems that were seen as
+# gone. "unsure": problems found by a run without a memory, so they may be older.
 OWN = f"{DOMAIN}_notifications_own"
 
 TEXT = {
@@ -483,6 +485,8 @@ class ProblemNotifier:
         self._unread = None
         # Nothing is known yet about earlier problems: the file is the only memory.
         self._blank = True
+        # This run started without any memory, so a problem it finds may be an old one.
+        self._no_memory = False
         self._saving = asyncio.Lock()
         self._source = None
         self._unsubscribe = []
@@ -513,11 +517,14 @@ class ProblemNotifier:
             own.append(read)
             self._take_in(*_clean_memory(copy.deepcopy(read)))
             self._unsaved = self._unsaved or not self._blank
+        elif read is not None and read != own[-1]:
+            self._unsaved = True  # an older one of ours is back: nothing new in it, but it must not stay
         elif read is None and own and self._records:
             self._unsaved = True  # the file is gone or unusable
         if writable:
             self._unread = None
-        self._blank = self._blank and self._unread is not None and not self._unread["failed"]
+        if self._blank and (self._unread is None or self._unread["failed"]):
+            self._blank, self._no_memory = False, read is None
         return writable
 
     def _inspect(self):
@@ -550,21 +557,31 @@ class ProblemNotifier:
                         self._store.path, why, kept)
         return data, True
 
+    def _process(self):
+        return self.hass.data.setdefault(OWN, {}).setdefault(
+            self._store.key, {"contents": deque(maxlen=32), "clear": set(), "unsure": set()})
+
     def _own(self):
-        return self.hass.data.setdefault(OWN, {}).setdefault(self._store.key, deque(maxlen=32))
+        return self._process()["contents"]
 
     def _take_in(self, records, legacy):
-        """The file is the memory of a new run; later a restored file adds what this run does not know."""
+        """The file is the memory of a new run; later a restored file adds what this run does not know.
+
+        It must never hide a new problem: one that was seen as gone is over, whatever
+        an older file says, and phones told about an earlier one are told again.
+        """
+        process = self._process()
         for key, record in records.items():
             mine = self._records.get(key)
-            if self._blank or mine is None:
+            if key not in process["clear"] and (self._blank or mine is None):
                 self._records[key] = record
+                process["unsure"].discard(key)
                 if record["dismissed"]:
                     _take_down(self.hass, key)
-            else:
+            elif mine is not None and (record["since"] == mine["since"] or key in process["unsure"]):
                 # Phones that the file says were told are not told again.
                 mine["pending"] = {name: state for name, state in mine["pending"].items() if name in record["pending"]}
-        known = {key.split(":", 1)[0] for key in self._records}
+        known = {key.split(":", 1)[0] for key in (*self._records, *process["clear"])}
         self._legacy.update({event: since for event, since in legacy.items() if self._blank or event not in known})
 
     def _listen(self):
@@ -675,6 +692,8 @@ class ProblemNotifier:
         data = {"version": STORE_VERSION, "active": copy.deepcopy(self._records)}
         if self._legacy:
             data["legacy"] = dict(self._legacy)  # not matched to a disk yet
+        if self._blank:
+            return data  # the unread file knows more: a next run has to wait for it as well
         self.hass.data[MEMORY] = {self._store.key: data}  # only of this entry
         own, content = self._own(), json.loads(json.dumps(data))
         if content in own:
@@ -750,22 +769,28 @@ class ProblemNotifier:
 
     def _update(self, status, events):
         """Settle the records with one evaluation."""
-        enabled = self.config["events"]
+        enabled, process = self.config["events"], self._process()
         for key in {*self._records, *_shown(self.hass)}:
             # Switched off, or the disk is no longer measured.
             if not enabled[key.split(":", 1)[0]] or (status is not None and key not in events):
                 self._drop(key)
+                process["clear"].discard(key)
+                process["unsure"].discard(key)
         for key, details in events.items():
             event = key.split(":", 1)[0]
             if not enabled[event] or details is None:
                 continue
             if details is False:
                 self._drop(key)
+                process["clear"].add(key)
+                process["unsure"].discard(key)
                 continue
             record = self._records.get(key)
             if record is None:
                 record = self._records[key] = {"since": float(self._clock()), "dismissed": False, "covered": False,
                                                "causes": [], "details": None, "pending": {}}
+                if self._no_memory and key not in process["clear"]:
+                    process["unsure"].add(key)
                 if not details.get("covered") and self._legacy.pop(event, None) is None:
                     record["pending"] = {name: {"failures": 0, "at": None} for name in self.config["notify_services"]}
             record["covered"] = details.get("covered", False)

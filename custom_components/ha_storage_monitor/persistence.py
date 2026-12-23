@@ -109,6 +109,14 @@ def set_aside(path):
     return kept
 
 
+def remove_set_aside(path):
+    """Remove the copies that set_aside (or Home Assistant's own Store) kept of this file."""
+    path = Path(path)
+    for kept in path.parent.iterdir():
+        if kept.name.startswith(f"{path.name}.corrupt."):
+            kept.unlink(missing_ok=True)
+
+
 def _json(value, depth=3):
     """One disk at a time: a single call for the whole history would stop every other thread."""
     if depth and type(value) is dict and all(type(key) is str for key in value):

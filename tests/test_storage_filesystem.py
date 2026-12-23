@@ -90,13 +90,20 @@ class FilesystemTests(unittest.TestCase):
         self.assertEqual((result["binding"]["major_minor"], result["binding"]["device"]), ("8:1", "/dev/sda1"))
         self.assertEqual(result["filesystem_id"], own)
         self.assertTrue(seen(dict(old, filesystem_id=None)))
-        for change in ({"total_bytes": size + 1}, {"total_bytes": None}, {"filesystem_id": "2b"}, {"device": "/dev/sdb2"},
-                       {"device": "/dev/mapper/a"}, {"root": "/other"}, {"fstype": "btrfs"}):
-            with self.subTest(change=change), self.assertRaises(self.m.SourceChanged):
+        self.assertTrue(seen(dict(old, total_bytes=size + 1)), "its own ID is enough")
+        without = {"filesystem_id": None}
+        for change in ({"total_bytes": size + 1, **without}, {"total_bytes": None, **without}, {"filesystem_id": "2b"},
+                       {"device": "/dev/sdb2"}, {"device": "/dev/mapper/a"}, {"root": "/other"}, {"fstype": "btrfs"}):
+            with self.subTest(change=change), self.assertRaises(self.m.SourceReplaced):
                 seen(dict(old, **change))
         # Another disk with the same number: the ID of its filesystem gives it away.
-        with self.assertRaises(self.m.SourceChanged):
+        with self.assertRaises(self.m.SourceReplaced):
             seen(dict(self.binding(), filesystem_id="2b"))
+        # The disk that holds the configuration is the one to watch whatever it is now.
+        for change in ({"filesystem_id": "2b"}, {"device": "/dev/nvme0n1p8", "fstype": "btrfs"}):
+            self.assertTrue(seen(dict(old, config_dir="/config", **change)))
+            with self.assertRaises(self.m.SourceReplaced):
+                seen(dict(old, config_dir="/srv/homeassistant", **change))
 
     def test_remount_during_sampling_rejects_result(self):
         after = {**self.mounts, "/config": dict(self.binding(), mount_id="123")}

@@ -7,7 +7,6 @@ function response(m) {
  if(m.endpoint==='/host/info')return {disk_total:100,disk_used:40,hostname:'QA_CURRENT_HOST'};
  if(m.endpoint==='/os/info')return {version:'QA_OS'};
  if(m.endpoint==='/addons')return {addons:[{slug:'qa',name:'QA_CURRENT_ADDON',state:'started',version:'1'}]};
- if(m.endpoint==='/addons/qa/info')return {disk_usage:1048576};
  if(m.endpoint==='/backups')return {backups:[]};
  if(m.type==='config_entries/get')return [];
  return {};
@@ -53,13 +52,13 @@ test('late host response after role loss cannot request further endpoints or res
 test('same administrator hass replacement keeps a pending read without duplication',async()=>{
  const {dom,card,calls,hass,settle}=setup();let release;const pending=new Promise(r=>release=r);try{
   card.hass=hass('en',true,'qa-admin',m=>m.endpoint==='/host/info'?pending:response(m));
-  card.hass=hass('pl',true,'qa-admin');assert.equal(calls.length,1);release(response({endpoint:'/host/info'}));await settle();assert.equal(calls.length,7);assert.equal(card._storageData.hostname,'QA_CURRENT_HOST');
+  card.hass=hass('pl',true,'qa-admin');assert.equal(calls.length,1);release(response({endpoint:'/host/info'}));await settle();assert.equal(calls.length,6);assert.equal(card._storageData.hostname,'QA_CURRENT_HOST');
  }finally{dom.window.close();}
 });
 test('regained authority accepts fresh storage and ignores the older late response',async()=>{
  const {dom,card,calls,hass,settle}=setup();let release;const pending=new Promise(r=>release=r);try{
-  card.hass=hass('en',true,'qa-admin',m=>m.endpoint==='/host/info'?pending:response(m));card.hass=hass('pl',false);card.hass=hass('pl',true);await settle();assert.equal(calls.length,8);assert.equal(card._storageData.hostname,'QA_CURRENT_HOST');
-  release({disk_total:999,disk_used:888,hostname:'QA_OLD_HOST'});await settle();assert.equal(calls.length,8);assert.equal(card._storageData.hostname,'QA_CURRENT_HOST');assert.doesNotMatch(card.shadowRoot.textContent,/QA_OLD_HOST/);
+  card.hass=hass('en',true,'qa-admin',m=>m.endpoint==='/host/info'?pending:response(m));card.hass=hass('pl',false);card.hass=hass('pl',true);await settle();assert.equal(calls.length,7);assert.equal(card._storageData.hostname,'QA_CURRENT_HOST');
+  release({disk_total:999,disk_used:888,hostname:'QA_OLD_HOST'});await settle();assert.equal(calls.length,7);assert.equal(card._storageData.hostname,'QA_CURRENT_HOST');assert.doesNotMatch(card.shadowRoot.textContent,/QA_OLD_HOST/);
  }finally{dom.window.close();}
 });
 test('reused mutable user object cannot retain another account cache while new data is pending',async()=>{
@@ -74,7 +73,7 @@ test('native dashboard reparenting starts a fresh read without replaying detache
  const {dom,card,calls,hass,settle}=setup();try{
   dom.window.document.body.append(card);card.hass=hass();await settle();card.setActiveTab('addons');await settle();const before=calls.length;
   card.remove();assert.equal(card.shadowRoot.getElementById('content').textContent,'');assert.equal(card._storageData,null);
-  dom.window.document.body.append(card);await settle();assert.match(card.shadowRoot.getElementById('content').textContent,/QA_CURRENT_ADDON/);assert.equal(calls.length,before+7);
+  dom.window.document.body.append(card);await settle();assert.match(card.shadowRoot.getElementById('content').textContent,/QA_CURRENT_ADDON/);assert.equal(calls.length,before+6);
  }finally{dom.window.close();}
 });
 test('authority revoked while detached cannot trigger reads on reconnection',async()=>{
@@ -109,7 +108,7 @@ test('same connection and instance preserve pending read across language and cal
  try {
   const first=hass('en',true,'qa-admin',m=>m.endpoint==='/host/info'?pending:response(m));first.connection={connected:true};first.config={instance_id:'qa'};card.hass=first;
   const replacement=hass('pl');replacement.connection=first.connection;replacement.config={...first.config};card.hass=replacement;
-  assert.equal(calls.length,1);release(response({endpoint:'/host/info'}));await settle();assert.equal(calls.length,7);assert.equal(card._storageData.hostname,'QA_CURRENT_HOST');
+  assert.equal(calls.length,1);release(response({endpoint:'/host/info'}));await settle();assert.equal(calls.length,6);assert.equal(card._storageData.hostname,'QA_CURRENT_HOST');
  }finally{release?.({});dom.window.close();}
 });
 test('cached data disappears immediately on same-admin connection replacement',async()=>{
