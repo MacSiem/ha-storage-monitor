@@ -1011,7 +1011,7 @@ ha-icon {--mdc-icon-size:22px;color:var(--hat-s4,var(--primary-color,#2563eb));}
 .card-header {font-size:14px!important;font-weight:400!important;}
 .card-header h2 {font-weight:700!important;}
 :host .card-header button {font-size:14px!important;font-weight:500!important;line-height:1.3!important;}
-[data-storage-native-surface] {display:grid;gap:8px;padding:0 16px 12px;font-size:13px;line-height:1.45;color:var(--secondary-text-color,var(--_hat-text-2));}
+[data-storage-native-surface] {display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:0 16px 12px;font-size:13px;line-height:1.45;color:var(--secondary-text-color,var(--_hat-text-2));}
 [data-storage-native-surface] p {margin:0;overflow-wrap:anywhere;}
 [data-storage-native-surface] label {display:flex;flex-wrap:wrap;align-items:center;gap:8px;color:var(--primary-text-color,var(--_hat-text));}
 .table-container > .entity-table {margin-bottom:0!important;}
@@ -2754,7 +2754,7 @@ function smonStateText(hass, state, pl) {
       : 'Storage Monitor is not set up. In Settings → Devices & services, add “Storage Monitor”.')
     : (pl ? 'Storage Monitor nie jest skonfigurowany. Poproś administratora o dodanie integracji.' : 'Storage Monitor is not set up. Ask an administrator to add the integration.');
   if (admin) return pl
-    ? 'Storage Monitor nie jest załadowany. W menu Ustawienia → Urządzenia oraz usługi znajdź integrację „Storage Monitor” i dodaj ją, włącz albo przeładuj.'
+    ? 'Storage Monitor nie jest załadowany. W menu Ustawienia → Urządzenia oraz usługi znajdź integrację „Storage Monitor” i dodaj ją, włącz albo wybierz „Wczytaj ponownie”.'
     : 'Storage Monitor is not loaded. In Settings → Devices & services, find “Storage Monitor” and add, enable or reload it.';
   return pl ? 'Storage Monitor nie jest załadowany. Poproś administratora o sprawdzenie integracji.'
     : 'Storage Monitor is not loaded. Ask an administrator to check the integration.';

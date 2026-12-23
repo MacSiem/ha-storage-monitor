@@ -468,7 +468,11 @@ class ProblemNotifier:
         self._unsaved = data is not None
         if data is None:
             try:
-                data = await self._store.async_load()
+                # The file itself first: Home Assistant lists .storage only when it starts, so for
+                # a file restored since then its Store would say that there is none.
+                data = await self.hass.async_add_executor_job(stored_payload, self._store.path, self._store.key)
+                if data is None:  # missing or damaged: Home Assistant sets a damaged one aside
+                    data = await self._store.async_load()
             except Exception:  # noqa: BLE001 - worst case one problem is announced again
                 _LOGGER.warning("Storage Monitor: notification memory unreadable; starting empty")
         self._records, self._legacy = _clean_memory(copy.deepcopy(data))

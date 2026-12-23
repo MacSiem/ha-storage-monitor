@@ -53,7 +53,7 @@ function setup({ language = 'en', admin = true, states = live(), ws = async () =
 const TEXT = {
   en: { admin: 'Storage Monitor is not loaded. In Settings → Devices & services, find “Storage Monitor” and add, enable or reload it.',
     member: 'Storage Monitor is not loaded. Ask an administrator to check the integration.', value: 'Unavailable', line: 'Storage Monitor is not loaded' },
-  pl: { admin: 'Storage Monitor nie jest załadowany. W menu Ustawienia → Urządzenia oraz usługi znajdź integrację „Storage Monitor” i dodaj ją, włącz albo przeładuj.',
+  pl: { admin: 'Storage Monitor nie jest załadowany. W menu Ustawienia → Urządzenia oraz usługi znajdź integrację „Storage Monitor” i dodaj ją, włącz albo wybierz „Wczytaj ponownie”.',
     member: 'Storage Monitor nie jest załadowany. Poproś administratora o sprawdzenie integracji.', value: 'Niedostępna', line: 'Storage Monitor nie jest załadowany' },
 };
 
@@ -710,6 +710,11 @@ test('sizes use the decimal separator of the language', async () => {
       assert.match(f.card._renderFiles(f.card._storageData), language === 'pl' ? /440,1 \/ 536,7 GB \(82%\)|440,1 \/ 536,7 GB \(81,9%\)/ : /440\.1 \/ 536\.7 GB/);
     } finally { f.close(); }
   }
+});
+
+test('a very long disk name does not make the disk picker wider than the card', () => {
+  const rule = SOURCE.match(/\[data-storage-native-surface\] \{[^}]*\}/)[0];
+  assert.match(rule, /grid-template-columns:minmax\(0,1fr\)/, 'jsdom has no layout; measured in Chromium: 1189 px before, 314 px now');
 });
 
 test('without a chosen disk the full card asks for it and says nothing about a forecast', async () => {

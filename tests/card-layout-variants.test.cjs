@@ -169,6 +169,8 @@ const CONTRAST_547=[
  ['table th:hover { background: rgba(59, 130, 246, 0.06); color: var(--bento-primary); }','table th:hover { background: rgba(59, 130, 246, 0.06); color: var(--primary-text); }'],
  ['.suggestion-savings { font-size: 12px; color: var(--bento-primary);','.suggestion-savings { font-size: 12px; color: var(--primary-text);'],
  ['{content:attr(data-label) ": ";font-size:12px;color:var(--secondary-text-color,var(--_hat-text-2));}','{content:attr(data-label) ": ";font-size:12px;color:var(--note-text);}'],
+ // A long disk name in the picker no longer makes this area wider than the card.
+ ['[data-storage-native-surface] {display:grid;gap:8px;','[data-storage-native-surface] {display:grid;grid-template-columns:minmax(0,1fr);gap:8px;'],
 ];
 let OLD=null;try{OLD=execFileSync('git',['show','229ebcc:ha-storage-monitor.js'],{cwd:ROOT,encoding:'utf8',stdio:['ignore','pipe','ignore']});}catch(_){}
 test('YAML without variant renders the 5.3 full card byte for byte',{skip:OLD?false:'5.3.0 source not in this checkout'},async()=>{

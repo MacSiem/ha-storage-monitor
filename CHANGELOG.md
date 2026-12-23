@@ -22,7 +22,9 @@
 - A phone that does not accept the message is tried again after 5, 15 and 60 minutes, then no more for that problem until its notify service goes away and comes back. A phone whose service is missing gets the message when it appears. The other phones are not notified again, and a reload during a slow message does not send it twice.
 - The options can be saved while a selected disk is unplugged: it stays selected, marked *(not available now)*, and keeps its history. A network disk that does not answer is given up after 10 seconds and no longer holds up the other disks or the unloading.
 - Percentages and days until full are always rounded down, so no text shows a limit that has not been reached. Percentages have one decimal everywhere. Days have one decimal in the sensor and in the administrator's card; the notification and the household list show whole days (one decimal below one day).
+- A very long disk name no longer makes the top of the full card wider than the card.
 - The overview calls a measured disk *Filesystem*, not *Host*.
+- After you restore the integration's files from a backup while Home Assistant runs, the notification memory is read too: phones do not get a known problem again and a closed notification stays closed.
 - The test notification gives up on a phone that does not answer within 30 seconds. Before, it blocked the action and the saving of the options, and the next phones got no test.
 - Sizes in the card use the decimal separator of your language (Polish: *536,7 GB*), as percentages already did.
 - While several disks are measured and none is chosen, the full card only asks for the disk; it no longer also says that the first forecast needs a day of readings.

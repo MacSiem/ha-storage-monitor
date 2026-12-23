@@ -125,7 +125,7 @@
   },
   "exceptions": {
     "not_loaded": {
-      "message": "Storage Monitor nie jest załadowany. Dodaj go, włącz albo przeładuj w menu Ustawienia → Urządzenia oraz usługi, a potem spróbuj jeszcze raz."
+      "message": "Storage Monitor nie jest załadowany. Dodaj go, włącz albo wybierz „Wczytaj ponownie” w menu Ustawienia → Urządzenia oraz usługi, a potem spróbuj jeszcze raz."
     },
     "refresh_failed": {
       "message": "Historia dysku jest niedostępna; odświeżenie nie zostało wykonane."
@@ -149,7 +149,7 @@
   "issues": {
     "stored_history_unavailable": {
       "title": "Storage Monitor nie może użyć zapisanej historii",
-      "description": "Storage Monitor nie mógł użyć zmierzonej historii z pliku `{file}`. Plik zostaje bez zmian, więc nic nie ginie, ale pomiary i prognozy są wstrzymane.\n\nCo zrobić: sprawdź, czy na dysku jest wolne miejsce, a potem przywróć ten plik z kopii zapasowej Home Assistant sprzed problemu albo przenieś go poza folder `.storage`, aby zacząć nową historię. Następnie uruchom ponownie Home Assistant albo przeładuj Storage Monitor. Ten komunikat zniknie, gdy historii znów da się używać."
+      "description": "Storage Monitor nie mógł użyć zmierzonej historii z pliku `{file}`. Plik zostaje bez zmian, więc nic nie ginie, ale pomiary i prognozy są wstrzymane.\n\nCo zrobić: sprawdź, czy na dysku jest wolne miejsce, a potem przywróć ten plik z kopii zapasowej Home Assistant sprzed problemu albo przenieś go poza folder `.storage`, aby zacząć nową historię. Następnie uruchom ponownie Home Assistant albo wybierz „Wczytaj ponownie” przy Storage Monitorze. Ten komunikat zniknie, gdy historii znów da się używać."
     },
     "database_engine_unsupported": {
       "title": "Nie da się zmierzyć rozmiaru bazy danych",
@@ -161,7 +161,7 @@
     },
     "stored_history_newer": {
       "title": "Historię Storage Monitora zapisała nowsza wersja",
-      "description": "Plik `{file}` zapisała nowsza wersja Storage Monitora, więc ta wersja zostawia go bez zmian. Pomiary i prognozy są wstrzymane.\n\nCo zrobić: zaktualizuj Storage Monitor do nowszej wersji i uruchom ponownie Home Assistant. Aby zostać przy tej wersji, przenieś plik poza folder `.storage` i przeładuj Storage Monitor; zacznie się wtedy nowa historia."
+      "description": "Plik `{file}` zapisała nowsza wersja Storage Monitora, więc ta wersja zostawia go bez zmian. Pomiary i prognozy są wstrzymane.\n\nCo zrobić: zaktualizuj Storage Monitor do nowszej wersji i uruchom ponownie Home Assistant. Aby zostać przy tej wersji, przenieś plik poza folder `.storage` i wybierz „Wczytaj ponownie” przy Storage Monitorze; zacznie się wtedy nowa historia."
     },
     "stored_history_not_saved": {
       "title": "Storage Monitor nie może zapisać nowych pomiarów",
