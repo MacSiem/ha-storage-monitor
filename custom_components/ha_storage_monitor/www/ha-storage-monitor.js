@@ -1,4 +1,4 @@
-/* HA Tools split — ha-storage-monitor v5.4.7 (2026-12-23) — single-tool standalone repo */
+/* HA Tools split — ha-storage-monitor v5.4.7 (2026-12-24) — single-tool standalone repo */
 (function() {
 'use strict';
 
@@ -2367,11 +2367,17 @@ function createNativeDashboardPlacementV53(options) {
 // a double tap comes up to about 600 ms later, often on what has just appeared or
 // closed under the finger. watch(root) ignores the repeats on controls inside root;
 // arm() ignores a second pointer click near the last one, wherever it lands.
+// The space bar presses a button when it is released: a press that began inside a
+// watched root must not press another button, such as Close in the window it opened.
 const HA_TOOLS_SECOND_TAP_MS = 700;
 const haToolsPressGuards = new WeakMap();
 function createPressGuardV1(win) {
   if (haToolsPressGuards.has(win)) return haToolsPressGuards.get(win);
-  let last = null, armed = null;
+  let last = null, armed = null, space = null;
+  const control = target => target?.closest?.('button,a,summary,[role=button]');
+  const elsewhere = event => event.key === ' ' && space && event.composedPath()[0] !== space && control(event.composedPath()[0]);
+  win.addEventListener('keydown', event => { if (!event.repeat) space = null; else if (elsewhere(event)) event.preventDefault(); }, true);
+  win.addEventListener('keyup', event => { if (elsewhere(event)) event.preventDefault(); if (event.key === ' ') space = null; }, true);
   win.addEventListener('click', event => {
     if (!(event.detail > 0)) return; // the keyboard and scripts have no second tap
     const at = win.performance.now(), x = event.clientX, y = event.clientY;
@@ -2381,9 +2387,9 @@ function createPressGuardV1(win) {
     last = {at, x, y}; armed = null;
   }, true);
   const repeated = event => {
+    if (event.key === ' ' && !event.repeat) space = event.composedPath()[0];
     if (!event.repeat || event.key !== 'Enter') return;
-    const target = event.composedPath()[0];
-    if (target?.closest?.('button,a,summary,[role=button]')) { event.preventDefault(); event.stopPropagation(); }
+    if (control(event.composedPath()[0])) { event.preventDefault(); event.stopPropagation(); }
   };
   const guard = {arm() { armed = last; }, watch(root) { root.addEventListener('keydown', repeated, true); }};
   haToolsPressGuards.set(win, guard);
@@ -2807,8 +2813,8 @@ const SMON_BACKEND_ERRORS = {
     'Zapisanej historii dysku nie da się użyć. Przyczynę i co zrobić znajdziesz w menu Ustawienia → System → Problemy.'],
   source_replaced: ['Another disk is in this place now, so measuring has stopped and the two histories are not mixed. To measure the new disk, open Settings → Devices & services → Storage Monitor → Configure, leave this place selected and choose Submit; the new disk gets its own history. If you connect the previous disk again, its measurements go on by themselves.',
     'W tym miejscu jest teraz inny dysk, dlatego pomiary stanęły i dwie historie się nie mieszają. Aby mierzyć nowy dysk, otwórz Ustawienia → Urządzenia oraz usługi → Storage Monitor → Konfiguruj, zostaw to miejsce zaznaczone i wybierz Zatwierdź; nowy dysk dostanie własną historię. Po ponownym podłączeniu poprzedniego dysku jego pomiary ruszą same.'],
-  source_unavailable: ['This disk or network share cannot be read now. Connect or mount it again, and measuring goes on by itself; if Home Assistant runs in a container, restart it after that. If it will not come back, open Settings → Devices & services → Storage Monitor → Configure, unselect it and choose Submit; to measure what is in its place now, select it once more after that.',
-    'Tego dysku albo udziału sieciowego nie da się teraz odczytać. Podłącz go lub zamontuj ponownie, a pomiary ruszą same; jeśli Home Assistant działa w kontenerze, potem uruchom go ponownie. Jeśli dysk nie wróci, otwórz Ustawienia → Urządzenia oraz usługi → Storage Monitor → Konfiguruj, odznacz go i wybierz Zatwierdź; aby mierzyć to, co jest teraz w jego miejscu, zaznacz je potem jeszcze raz.'],
+  source_unavailable: ['This disk or network share cannot be read now. Connect or mount it again, and measuring goes on by itself; if Home Assistant runs in a container, restart it after that. If it will not come back, open Settings → Devices & services → Storage Monitor → Configure, unselect it (if it is the only place selected, select another one first) and choose Submit; to measure what is in its place now, select it once more after that.',
+    'Tego dysku albo udziału sieciowego nie da się teraz odczytać. Podłącz go lub zamontuj ponownie, a pomiary ruszą same; jeśli Home Assistant działa w kontenerze, potem uruchom go ponownie. Jeśli dysk nie wróci, otwórz Ustawienia → Urządzenia oraz usługi → Storage Monitor → Konfiguruj, odznacz go (jeśli to jedyne zaznaczone miejsce, najpierw zaznacz inne) i wybierz Zatwierdź; aby mierzyć to, co jest teraz w jego miejscu, zaznacz je potem jeszcze raz.'],
   read_failed: ['The disk or its history could not be read. Try again in a moment.', 'Nie udało się odczytać dysku albo jego historii. Spróbuj ponownie za chwilę.'],
   changed_during_read: ['Storage Monitor was reloaded during this read. Try again.', 'Storage Monitor został przeładowany w trakcie odczytu. Spróbuj ponownie.'],
 };
@@ -5124,6 +5130,10 @@ class HAStorageMonitor extends HTMLElement {
       if (entities.pct !== null && !other) return {...entities, actions};
       if (entities.outdated && !this._loading) return {pct: null, blocked: true, value: s.qualityLabel,
         reason: this._label('Restart Home Assistant to finish the update', 'Uruchom ponownie Home Assistant, aby dokończyć aktualizację'), actions};
+      // A disk that is away or replaced is not waiting for a measurement; the full card says what to do.
+      const failed = native && this._nativeItem()?.error;
+      if (failed) return {pct: null, blocked: true, value: failed === 'source_replaced' ? this._label('Another disk', 'Inny dysk') : this._label('Unavailable', 'Niedostępny'),
+        reason: this._label('Open the card to see why', 'Otwórz kartę po szczegóły'), actions};
       // Without the integration and without Supervisor no measurement will come, so do not say "Waiting".
       const final = s.status === 'error' || !this._storageOnline() || (s.d?.noSupervisor && this._needsIntegration());
       return {pct: null, value: final ? s.qualityLabel : '', reason: s.reason, actions};

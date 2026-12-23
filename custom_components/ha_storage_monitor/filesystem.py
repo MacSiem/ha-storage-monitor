@@ -139,10 +139,11 @@ def config_mountpoint(mountpoints, config_dir) -> str | None:
 
 def same_system_folder(saved: dict, seen: dict, system: dict | None) -> bool:
     """The same folder of the disk that holds the configuration (``system``), as /media and
-    /backup of Home Assistant OS. Like the configuration it goes on after a new installation."""
+    /backup of Home Assistant OS. Like the configuration it goes on after a new installation.
+    A folder that was on another disk when last measured (``with_configuration`` False) does not."""
     return bool(system and seen.get("major_minor") == system.get("major_minor") and saved.get("root") != "/"
                 and saved.get("root") == seen.get("root") and saved.get("mountpoint") == seen.get("mountpoint")
-                and saved.get("fstype") not in _NETWORK)
+                and saved.get("fstype") not in _NETWORK and saved.get("with_configuration") is not False)
 
 
 def not_mounted(saved: dict, seen: dict) -> bool:
@@ -273,7 +274,8 @@ def sample_source(binding: dict, *, read_mounts: Callable = read_mounts,
                 "reserved_bytes": total - used - free,
                 "free_semantics": "available_to_process",
                 "scope": "ha_process_filesystem", "filesystem_id": own_id,
-                "binding": {key: before[key] for key in _BINDING_KEYS}}
+                "binding": {**{key: before[key] for key in _BINDING_KEYS}, **({
+                    "with_configuration": before["major_minor"] == system["major_minor"]} if system else {})}}
     except SourceUnavailable:
         raise
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as err:

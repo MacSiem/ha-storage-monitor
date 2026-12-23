@@ -16,6 +16,7 @@
       "no_readable_sources": "Brak czytelnych systemów plików w przestrzeni procesu HA."
     },
     "error": {
+      "nothing_selected": "Zaznacz co najmniej jedno miejsce. Aby przestać mierzyć jedyne zaznaczone, najpierw zaznacz inne.",
       "source_changed": "Źródło zmieniło się. Wybierz dostępny system plików ponownie."
     }
   },
@@ -50,6 +51,7 @@
       "no_readable_sources": "Brak czytelnych systemów plików w przestrzeni procesu HA."
     },
     "error": {
+      "nothing_selected": "Zaznacz co najmniej jedno miejsce. Aby przestać mierzyć jedyne zaznaczone, najpierw zaznacz inne.",
       "source_changed": "Źródło zmieniło się. Wybierz dostępny system plików ponownie."
     }
   },

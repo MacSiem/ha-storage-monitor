@@ -13,6 +13,10 @@ _FACTS = ("total_bytes", "filesystem_id")
 MAX_UNSELECTED = 128
 
 
+class NothingSelected(ValueError):
+    """The administrator unselected the only place."""
+
+
 def _one(items):
     items = list(items)
     return items[0] if len(items) == 1 else None
@@ -29,7 +33,9 @@ def confirm_bindings(inventory, selected, previous, unselected=(), config_dir=No
     configuration (``config_dir``) keeps its ID whatever it is now, see sample_source.
     A selected disk whose mount folder is all that is seen now (not_mounted) is not connected.
     """
-    if (not isinstance(selected, (list, tuple)) or not 1 <= len(selected) <= 32
+    if not selected:
+        raise NothingSelected("no_source_selected")
+    if (not isinstance(selected, (list, tuple)) or len(selected) > 32
             or any(not isinstance(path, str) for path in selected)
             or len(set(selected)) != len(selected)):
         raise ValueError("invalid_source_selection")

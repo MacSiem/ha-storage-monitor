@@ -1,6 +1,6 @@
 # Changelog — Storage Monitor
 
-## 5.4.7 (2026-12-23)
+## 5.4.7 (2026-12-24)
 
 **Fixed**
 
@@ -48,10 +48,11 @@
 - On Home Assistant OS and Supervised a complete reading now says *Success*. It always said *Partial* as soon as one add-on was installed, because the card looked for add-on sizes where Home Assistant does not give them, and on Supervised because there is no system version.
 - The size of each add-on is shown again. When an administrator opens the list of add-ons, the card asks the Supervisor for the measurement of *Settings → System → Storage* and sorts the add-ons by the size of their data. It can take several minutes; it runs once for all cards, never in the background, and the result stays until Refresh. It needs Home Assistant 2026.1 and Supervisor 2025.08.2 or newer; otherwise the card says why there are no sizes.
 - After Home Assistant OS is installed again and a backup restored, or after a move to another disk, the disk with the Home Assistant configuration keeps its ID, sensors and history, and is measured at once, and so do the other folders on it, such as `/media` and `/backup`. An image of Home Assistant that writes filesystem IDs differently does not stop the measurements either.
-- When another disk is in the place of a selected one for good, the card says so and what to do in the options, instead of only *unavailable*. A disk or network share that is only not mounted, so that the folder under it shows, stays *unavailable* and keeps its ID; the card says what to do when it does not come back.
+- When another disk is in the place of a selected one for good, the card says so and what to do in the options, instead of only *unavailable*. A disk or network share that is only not mounted, so that the folder under it shows, stays *unavailable* and keeps its ID; the card says what to do when it does not come back. Submitting the options with no place selected says to select at least one, instead of *Source changed*.
+- A small card of a disk that cannot be read says *Unavailable*, or *Another disk* when a different one is in its place, instead of *Waiting for a measurement*.
 - On narrow cards the explanations for household members use the whole width, a tile shows a long name in two lines, the labels in the overview start at one line, and small parts of the size bar have no cut-off icon.
 - After the phone slept, the age of the data is no longer shown too short; the card asks again at once.
-- A held Enter or a double tap counts once: it no longer closes the full card that it opened, and in *Add to my dashboard* it no longer adds and removes the card. The focus stays in the window while saving and returns to the button that opened it.
+- A held Enter or space bar or a double tap counts once: it no longer closes the full card that it opened, and in *Add to my dashboard* it no longer adds and removes the card. The focus stays in the window while saving and returns to the button that opened it.
 - The history chart is one stop for the Tab key, and the arrow keys move between the measurements. Before, Tab went through every one of them.
 - A value that was not measured is called *Not measured* everywhere (before also *N/A*), and the description of the categories no longer touches the first frame.
 - Polish texts say *pulpit* instead of *dashboard*, and English texts say *Add-ons* everywhere.

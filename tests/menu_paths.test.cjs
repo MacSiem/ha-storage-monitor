@@ -52,8 +52,8 @@ test('menu paths shown to users name every level Home Assistant uses', () => {
 test('the changelog has no unresolved merge and the current version has its release date', () => {
   const changelog = read('CHANGELOG.md');
   assert.doesNotMatch(changelog, /^(?:<{7}|\|{7}|={7}|>{7})/m);
-  assert.match(changelog, /^## 5\.4\.7 \(2026-12-23\)$/m);
-  assert.match(read('ha-storage-monitor.js').split('\n')[0], /v5\.4\.7 \(2026-12-23\)/);
+  assert.match(changelog, /^## 5\.4\.7 \(2026-12-24\)$/m);
+  assert.match(read('ha-storage-monitor.js').split('\n')[0], /v5\.4\.7 \(2026-12-24\)/);
 });
 
 test('the sidebar panel names the page where the integration is set up', () => {

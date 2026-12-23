@@ -268,7 +268,8 @@ events and labels the result partial. Data pages show 50 events at a time.
   integration. After you install Home Assistant OS again and restore a backup, or move to a
   new or bigger disk, its ID, sensors, history and notifications go on by
   themselves; only the forecast starts again. The same goes for the other folders on that disk,
-  such as `/media`, `/share` and `/backup` of Home Assistant OS.
+  such as `/media`, `/share` and `/backup` of Home Assistant OS. A folder that was on another disk
+  (a USB disk, for example) when it was last measured is not one of them, also under the same path.
 - **Another device number** (a USB disk plugged in again, a network share mounted
   again): the disk keeps its ID and history when the mount point, the folder on the
   disk, the filesystem type and the device or share name are the same, and either the
@@ -285,11 +286,15 @@ events and labels the result partial. Data pages show 50 events at a time.
   you submit the options, and goes on when it is back. A folder that you put in place of a
   whole disk or share on purpose looks the same, and so Storage Monitor waits for the
   old one and keeps its history. To measure the folder, unselect it, submit, and select it again.
+  If it is the only place selected, select another one first: at least one has to stay selected.
 - **The whole system disk** (the root of the disk, for example `/mnt/data` given to a
   container) or a folder under another path counts as another disk after a new installation:
-  submit the options. The old history is kept for 30 days.
+  submit the options. The old history is kept for 30 days. In two cases a folder under
+  another path looks like a disk that is only away and stays *unavailable* after a new
+  installation, also when you submit: the new path ends with the old one (`/media`, now
+  `/data/media`), or the old folder was on a btrfs disk. Then unselect it, submit, and select it again.
 - **Disks that cannot be told apart.** ext2, ext3, ext4 and btrfs disks are recognised by
-  the ID of their filesystem. Other types (exFAT, FAT, NTFS, XFS) have no such ID
+  the ID of their filesystem. Other types (exFAT, FAT, NTFS, XFS, ZFS) have no such ID
   here. **If you swap two such disks of the same type and exactly the same size, Storage
   Monitor takes one for the other and continues the wrong history.** Nothing is lost, but the
   measurements of both disks are then in one history. Disks formatted as ext4 do not have

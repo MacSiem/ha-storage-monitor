@@ -20,20 +20,29 @@ NVME = ("/dev/nvme0n1p8", "259:8", "ext4")
 
 
 def system(root, fsid=1, disk=SYSTEM, blocks=1_000_000):
-    return {"disk": disk, "root": root, "fsid": fsid, "blocks": blocks}
+    return {"disk": disk, "root": root, "fsid": fsid, "blocks": blocks, "system": True}
 
 
 def usb(root="/", letter="b", fsid=9, fstype="ext4", blocks=2_000_000):
     return {"disk": (f"/dev/sd{letter}1", f"8:{(ord(letter) - 97) * 16 + 1}", fstype), "root": root, "fsid": fsid, "blocks": blocks}
 
 
-def nas(name="//nas/photos", number="0:50", fstype="cifs"):
-    return {"disk": (name, number, fstype), "root": "/"}
+def nas(name="//nas/photos", number="0:50", fstype="cifs", root="/"):
+    return {"disk": (name, number, fstype), "root": root}
+
+
+def disk(device, number, fstype, root="/", **facts):
+    return {"disk": (device, number, fstype), "root": root, **facts}
 
 
 NOTHING = None
 WHOLE, FOLDER, USB, SUB, NAS = system("/"), system("/srv/media"), usb(), usb("/photos"), nas()
 EXFAT, BTRFS = usb(fstype="exfat", fsid=0), {**usb("/@data", fstype="btrfs"), "disk": ("/dev/sdb1", "0:45", "btrfs")}
+BTRFS_SYSTEM = ("/dev/sda3", "0:33", "btrfs")
+BTRFS_FOLDER = system("/root/srv/media", 5, BTRFS_SYSTEM)
+NTFS, ZFS = disk("/dev/sdb1", "8:17", "fuseblk"), disk("tank/media", "0:44", "zfs")
+POOL, POOL_FOLDER = disk("pool", "0:55", "fuse.mergerfs"), disk("pool", "0:55", "fuse.mergerfs", "/video")
+LUKS, NFS_FOLDER = disk("/dev/mapper/usb", "253:3", "ext4", fsid=9), nas("nas:/v", fstype="nfs4", root="/video")
 # saved, seen, state with the configuration on the system disk, state with it on another disk
 TABLE = {
     # The whole system disk, for example /mnt/data:/data.
@@ -57,9 +66,16 @@ TABLE = {
     "folder: reinstalled, other path": (FOLDER, system("/data/media", fsid=2), REPLACED, REPLACED),
     "folder: moved to a bigger disk, other path": (FOLDER, system("/data/media", 2, NVME, 3_000_000), REPLACED, REPLACED),
     "folder: reinstalled, longer path (?)": (FOLDER, system("/old/srv/media", fsid=2), AWAY, AWAY),
+    "folder: reinstalled, /media is now /data/media (?)": (system("/media"), system("/data/media", fsid=2), AWAY, AWAY),
     "folder: whole system disk": (FOLDER, WHOLE, REPLACED, REPLACED),
     "folder: a usb disk": (FOLDER, USB, REPLACED, REPLACED),
     "folder: a share": (FOLDER, NAS, REPLACED, REPLACED),
+    # btrfs as the system disk.
+    "btrfs folder: other number": (BTRFS_FOLDER, system("/root/srv/media", 5, ("/dev/sda3", "0:27", "btrfs")), ON, ON),
+    "btrfs folder: other path": (BTRFS_FOLDER, system("/root/data/video", 5, BTRFS_SYSTEM), REPLACED, REPLACED),
+    "btrfs folder: reinstalled": (BTRFS_FOLDER, system("/root/srv/media", 6, BTRFS_SYSTEM), ON, REPLACED),
+    "btrfs folder: reinstalled, other path (?)": (BTRFS_FOLDER, system("/root/data/video", 6, BTRFS_SYSTEM), AWAY, AWAY),
+    "btrfs whole system: reinstalled": (system("/", 5, BTRFS_SYSTEM), system("/", 6, BTRFS_SYSTEM), REPLACED, REPLACED),
     # A whole USB disk.
     "usb: the same": (USB, USB, ON, ON),
     "usb: nothing": (USB, NOTHING, AWAY, AWAY),
@@ -75,6 +91,19 @@ TABLE = {
     "exfat: another usb disk": (EXFAT, usb(letter="c", fsid=0, fstype="exfat", blocks=3_000_000), REPLACED, REPLACED),
     "btrfs subvolume: not mounted": (BTRFS, system("/mnt/usb"), AWAY, AWAY),
     "btrfs subvolume: another disk": (BTRFS, {**BTRFS, "fsid": 10}, REPLACED, REPLACED),
+    "usb: not mounted, the system disk is btrfs": (USB, system("/root/mnt/usb", 5, BTRFS_SYSTEM), AWAY, AWAY),
+    # Other kinds of disks: NTFS (fuse), ZFS, mergerfs, LVM and LUKS.
+    "ntfs: not mounted": (NTFS, system("/mnt/usb"), AWAY, AWAY),
+    "ntfs: other letter": (NTFS, disk("/dev/sdc1", "8:33", "fuseblk"), ON, ON),
+    "ntfs: another disk": (NTFS, disk("/dev/sdc1", "8:33", "fuseblk", blocks=3_000_000), REPLACED, REPLACED),
+    "zfs: not mounted": (ZFS, system("/tank/media"), AWAY, AWAY),
+    "zfs: other number": (ZFS, disk("tank/media", "0:61", "zfs"), ON, ON),
+    "zfs: other number and size": (ZFS, disk("tank/media", "0:61", "zfs", blocks=3_000_000), REPLACED, REPLACED),
+    "mergerfs: not mounted": (POOL, system("/mnt/pool"), AWAY, AWAY),
+    "mergerfs folder: not mounted": (POOL_FOLDER, system("/mnt/pool/video"), AWAY, AWAY),
+    "luks: not mounted": (LUKS, system("/mnt/usb"), AWAY, AWAY),
+    "luks: other number": (LUKS, disk("/dev/mapper/usb", "253:5", "ext4", fsid=9), ON, ON),
+    "luks: another disk": (LUKS, disk("/dev/mapper/usb", "253:3", "ext4", fsid=10), REPLACED, REPLACED),
     # A folder of a USB disk, for example /mnt/usb/photos:/media/x.
     "usb folder: the same": (SUB, SUB, ON, ON),
     "usb folder: nothing": (SUB, NOTHING, AWAY, AWAY),
@@ -82,6 +111,7 @@ TABLE = {
     "usb folder: not mounted": (SUB, system("/mnt/usb/photos"), AWAY, AWAY),
     "usb folder: other folder": (SUB, usb("/music"), REPLACED, REPLACED),
     "usb folder: another usb disk": (SUB, usb("/photos", fsid=10), REPLACED, REPLACED),
+    "usb folder: the same path of the system disk": (usb("/media"), system("/media"), REPLACED, REPLACED),
     "usb folder: the whole disk": (SUB, USB, REPLACED, REPLACED),
     "usb folder: a share": (SUB, NAS, REPLACED, REPLACED),
     # A network share.
@@ -90,6 +120,9 @@ TABLE = {
     "share: mounted again": (NAS, nas(number="0:61"), ON, ON),
     "share: emergency folder of the Supervisor": (NAS, system("/supervisor/emergency/x"), AWAY, AWAY),
     "share: not mounted": (NAS, system("/mnt/nas"), AWAY, AWAY),
+    "share folder: mounted again": (NFS_FOLDER, nas("nas:/v", "0:61", "nfs4", "/video"), ON, ON),
+    "share folder: not mounted": (NFS_FOLDER, system("/mnt/nas/video"), AWAY, AWAY),
+    "share folder: other folder": (NFS_FOLDER, nas("nas:/v", fstype="nfs4", root="/music"), REPLACED, REPLACED),
     "share: another share": (NAS, nas("//nas/music"), REPLACED, REPLACED),
     "share: another protocol": (NAS, nas("nas:/photos", fstype="nfs4"), REPLACED, REPLACED),
     "share: a usb disk": (NAS, USB, REPLACED, REPLACED),
@@ -101,9 +134,8 @@ TABLE = {
 def _put(host, what, home):
     """What Home Assistant sees at PLACE; a configuration on the system disk goes with that disk."""
     if home == "system disk":
-        of_system = what and what["root"].startswith("/") and what["disk"][0] in ("/dev/sda8", "/dev/sdb8", "/dev/nvme0n1p8", "/dev/sda1")
-        disk = what if of_system and what["fsid"] != 9 else SYSTEM_HOME
-        host.mount(host.home, *disk["disk"], root="/supervisor/homeassistant", fsid=disk["fsid"], blocks=disk["blocks"])
+        here = what if what and what.get("system") else SYSTEM_HOME
+        host.mount(host.home, *here["disk"], root="/supervisor/homeassistant", fsid=here["fsid"], blocks=here["blocks"])
     else:
         host.mount(host.home, "/dev/sde2", "8:66", "ext4", root="/homeassistant", fsid=77)
     host.disks.pop(PLACE, None)
@@ -159,3 +191,28 @@ async def test_what_is_in_the_place_of_a_selected_disk(hass, host, case, home): 
         await _select(hass, entry, host.home, PLACE)
         assert now() == (None, source)
         assert first <= {row["sample_id"] for row in _rows(entry, 1)}
+
+
+@pytest.mark.parametrize("seen", [system("/mnt/usb"), NOTHING], ids=["its folder shows", "nothing"])
+async def test_the_only_selected_disk_does_not_come_back(hass, host, seen):  # noqa: F811
+    """At least one place stays selected: the form says so, and the way out leads over another place."""
+    _put(host, USB, "system disk")
+    entry = await _create_entry(hass, mountpoints=[PLACE])
+    source = _source(entry)["source"]["source_uuid"]
+    _put(host, seen, "system disk")
+    await _restart(hass, entry, host)
+    assert _source(entry)["error"] == "source_unavailable"
+    form = await hass.config_entries.options.async_init(entry.entry_id)
+    answer = {"mountpoints": [], "show_panel": True, "native_forecast": False}
+    form = await hass.config_entries.options.async_configure(form["flow_id"], answer)
+    assert (form["type"], form["errors"]) == ("form", {"base": "nothing_selected"})
+    done = await hass.config_entries.options.async_configure(form["flow_id"], {**answer, "mountpoints": [host.home]})
+    assert done["type"] == "create_entry"
+    await hass.async_block_till_done()
+    if seen:
+        await _select(hass, entry, PLACE)
+        assert _source(entry)["error"] is None and _source(entry)["source"]["source_uuid"] != source
+        await _select(hass, entry, host.home)
+    _put(host, USB, "system disk")
+    await _select(hass, entry, PLACE)
+    assert (_source(entry)["error"], _source(entry)["source"]["source_uuid"]) == (None, source)

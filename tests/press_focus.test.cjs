@@ -208,7 +208,7 @@ test('another disk or no disk: one paragraph, no second one with other advice', 
 });
 
 for (const [language, text] of [
-  ['en', /^This disk or network share cannot be read now\. Connect or mount it again.*Configure, unselect it and choose Submit; .*select it once more/], ['pl', /^Tego dysku albo udziału sieciowego nie da się teraz odczytać\. Podłącz go lub zamontuj ponownie.*Konfiguruj, odznacz go i wybierz Zatwierdź; .*zaznacz je potem jeszcze raz/]])
+  ['en', /^This disk or network share cannot be read now\. Connect or mount it again.*Configure, unselect it \(if it is the only place selected, select another one first\) and choose Submit; .*select it once more/], ['pl', /^Tego dysku albo udziału sieciowego nie da się teraz odczytać\. Podłącz go lub zamontuj ponownie.*Konfiguruj, odznacz go \(jeśli to jedyne zaznaczone miejsce, najpierw zaznacz inne\) i wybierz Zatwierdź; .*zaznacz je potem jeszcze raz/]])
   test(`a disk that is away: the card says both ways out (${language})`, async () => {
     const f = await setup({}, { language });
     try { f.card._nativeError = 'source_unavailable'; assert.match(f.card._nativeReason(), text); } finally { f.close(); }
@@ -244,5 +244,20 @@ test('the description of the categories does not touch the first frame', async (
     const html = f.card._renderCategoryData({ categories: [{ name: 'Backups', size: 1, measured: true }] });
     f.w.document.body.insertAdjacentHTML('beforeend', html);
     assert.equal(f.w.document.querySelector('.category-data').style.marginTop, '12px');
+  } finally { f.close(); }
+});
+
+test('a space bar released in the window it opened presses nothing there, and a later one does', async () => {
+  const f = await setup({ variant: 'tile' });
+  try {
+    const key = (target, type, repeat = false) => target.dispatchEvent(new f.w.KeyboardEvent(type, { key: ' ', repeat, bubbles: true, composed: true, cancelable: true }));
+    const open = f.q('[data-hat-open]'); open.focus();
+    key(open, 'keydown'); const close = f.focused();
+    assert.equal(close.hasAttribute('data-close'), true);
+    assert.equal(key(close, 'keydown', true), false); assert.equal(key(close, 'keyup'), false, 'the browser would press Close');
+    assert.equal(key(close, 'keydown'), true); assert.equal(key(close, 'keyup'), true, 'a new press');
+    // A release that never came must not cost a button of Home Assistant its next press.
+    key(close, 'keydown'); const other = f.w.document.createElement('button'); f.w.document.body.append(other);
+    key(other, 'keydown'); assert.equal(key(other, 'keyup'), true);
   } finally { f.close(); }
 });

@@ -11,7 +11,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.selector import (
     NumberSelector, NumberSelectorConfig, NumberSelectorMode, SelectOptionDict, SelectSelector, SelectSelectorConfig)
 
-from .bindings import MAX_UNSELECTED, confirm_bindings, unselected_bindings
+from .bindings import MAX_UNSELECTED, NothingSelected, confirm_bindings, unselected_bindings
 from .const import CONF_BINDINGS, CONF_NATIVE_FORECAST, CONF_SHOW_PANEL, CONF_UNSELECTED, DOMAIN, NAME
 from .disk_reads import async_read
 from .filesystem import SourceUnavailable, config_mountpoint, enumerate_sources
@@ -89,6 +89,8 @@ async def _form(handler, step_id, user_input, previous, options):
         try:
             bindings = confirm_bindings(inventory, user_input.get("mountpoints"), previous, unselected,
                                         handler.hass.config.config_dir)
+        except NothingSelected:
+            errors["base"] = "nothing_selected"
         except ValueError:
             errors["base"] = "source_changed"
         else:
