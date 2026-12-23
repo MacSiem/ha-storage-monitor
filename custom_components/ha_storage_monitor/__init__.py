@@ -137,17 +137,18 @@ async def _async_refresh_service(hass, call):
 async def async_setup_entry(hass, entry):
     coordinator = StorageCoordinator(hass, entry)
     entry.runtime_data = coordinator
-    receipt = None
+    receipt, forwarded = None, False
     try:
         await coordinator.async_start()
         hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
+        forwarded = True
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
         receipt = await frontend.async_register(hass, entry)
     except BaseException as err:
         hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
         await coordinator.async_stop()
         # Also after a half-done forward; ValueError: that platform never got this entry.
-        for platform in PLATFORMS:
+        for platform in PLATFORMS if forwarded else ():
             with suppress(ValueError):
                 await hass.config_entries.async_forward_entry_unload(entry, platform)
         if receipt:

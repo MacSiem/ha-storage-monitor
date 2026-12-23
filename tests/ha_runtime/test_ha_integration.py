@@ -735,7 +735,9 @@ async def test_unreadable_history_gets_a_repair_with_cause_and_the_file_is_kept(
     path = Path(hass.config.path(".storage", f"{DOMAIN}.{entry.entry_id}"))
     assert await hass.config_entries.async_unload(entry.entry_id)
     path.write_text("{not json", encoding="utf-8")
-    assert not await hass.config_entries.async_setup(entry.entry_id)
+    with patch.object(hass.config_entries, "async_forward_entry_unload") as unload:
+        assert not await hass.config_entries.async_setup(entry.entry_id)
+    unload.assert_not_called()  # no platform was loaded yet; Home Assistant 2026.12 warns about each
     assert entry.state is ConfigEntryState.SETUP_ERROR
     issue = ir.async_get(hass).async_get_issue(DOMAIN, "stored_history_unavailable")
     assert issue is not None and issue.translation_placeholders == {"file": f".storage/{DOMAIN}.{entry.entry_id}"}

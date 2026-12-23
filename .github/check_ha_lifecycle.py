@@ -40,7 +40,7 @@ async def probe(config_dir):
         assert form["type"] == "form", form
         inventory = form["data_schema"].schema
         field = next(value for key, value in inventory.items() if str(key) == "mountpoints")
-        mountpoint = field.config["options"][0]
+        mountpoint = field.config["options"][0]["value"]
         result = await hass.config_entries.flow.async_configure(form["flow_id"], {
             "mountpoints": [mountpoint], "show_panel": True, "native_forecast": True})
         assert result["type"] == "create_entry", result

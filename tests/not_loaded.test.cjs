@@ -638,12 +638,12 @@ function waiting(config = {}) {
 }
 
 test('a request that never ends: the next one is sent after the time limit, and Home Assistant is not flooded', async () => {
-  const f = waiting(), now = f.dom.window.Date.now, start = now(); f.card._trendDeadlineMs = 20;
+  const f = waiting(), now = f.dom.window.Date.now, start = now(); f.card._trendDeadlineMs = 1000; // longer than a slow machine needs to mount the card
   await f.mount();
   try {
     assert.equal(f.asked.length, 1);
     f.card._loadStorageData({ background: true }); await f.settle(); assert.equal(f.asked.length, 1, 'not twice before the limit');
-    await slowly(40); f.card._doUpdateContent();
+    f.card._trendDeadlineMs = 20; await slowly(1100); f.card._doUpdateContent();
     assert.match(shown(f), /timed out/);
     let at = start; f.dom.window.Date.now = () => at;
     for (let second = 0; second < 600; second++) { at = start + second * 1000; f.card.hass = { ...f.hass }; if (second % 5 === 0) await slowly(25); }
@@ -697,4 +697,29 @@ test('a history request of the integration that never ends does not hold up the 
     f.card._trendDeadlineMs = 5000; f.card._loadStorageHistory(); await f.settle(); assert.equal(asked.length, 2);
     asked[0]({}); await f.settle(); assert.equal(f.card._trendState, 'loading', 'the late answer is ignored');
   } finally { f.close(); }
+});
+
+test('sizes use the decimal separator of the language', async () => {
+  for (const [language, total, wrong] of [['pl', '536,7 GB', '536.7'], ['en', '536.7 GB', '536,7']]) {
+    const f = await setup({ language, ws: async () => { const s = status(); Object.assign(s.sources[0].current, { total_bytes: 536.7e9, used_bytes: 440.1e9, free_bytes: 96.6e9 }); return s; } }).mount();
+    try {
+      const text = f.root().querySelector('.disk-gauge').textContent;
+      assert.ok(text.includes(total) && !text.includes(wrong), text);
+      assert.match(text, language === 'pl' ? /System plików/ : /Filesystem/); assert.doesNotMatch(text, /Host/, 'a disk is not a host');
+      assert.equal(f.card._fmtSize(1536), language === 'pl' ? '1,5 GiB' : '1.5 GiB');
+      assert.match(f.card._renderFiles(f.card._storageData), language === 'pl' ? /440,1 \/ 536,7 GB \(82%\)|440,1 \/ 536,7 GB \(81,9%\)/ : /440\.1 \/ 536\.7 GB/);
+    } finally { f.close(); }
+  }
+});
+
+test('without a chosen disk the full card asks for it and says nothing about a forecast', async () => {
+  const two = () => { const s = status(), other = JSON.parse(JSON.stringify(s.sources[0])); other.source.source_uuid = other.forecast.source_uuid = 'disk-b'; other.source.label = 'Other'; s.sources.push(other); return s; };
+  for (const [config, asks] of [[{}, true], [{ backend_source: 'disk-b' }, false]]) {
+    const f = await setup({ language: 'pl', ws: async () => two(), config }).mount();
+    try {
+      const surface = f.root().querySelector('[data-storage-native-surface]');
+      assert.equal(/Wybierz system plików do wyświetlenia/.test(surface.textContent), asks);
+      assert.equal(/Prognoza zapełnienia/.test(surface.textContent), !asks, surface.textContent);
+    } finally { f.close(); }
+  }
 });

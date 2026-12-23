@@ -3505,7 +3505,7 @@ class HAStorageMonitor extends HTMLElement {
         '<option value="" ' + (!selected ? 'selected' : '') + '>' + this._label('Choose a filesystem', 'Wybierz system plików') + '</option>' +
         sources.map(row => '<option value="' + _esc(row.source.source_uuid) + '" ' +
           (row.source.source_uuid === selected ? 'selected' : '') + '>' + _esc(row.source.label) + '</option>').join('') +
-        '</select></label>' : '') + '<div>' + this._nativeForecastHtml(true) + '</div>';
+        '</select></label>' : '') + (item ? '<div>' + this._nativeForecastHtml(true) + '</div>' : '');
     if (surface._nativeHtml === html) return;
     const focused = surface.contains(root.activeElement);
     const detailsOpen = surface.querySelector('details')?.open;
@@ -4315,9 +4315,12 @@ class HAStorageMonitor extends HTMLElement {
       {...category, size: db.mib, measured: true, sourceUnavailable: false, recorderSize: true, engine: db.engine})};
   }
 
+  // One decimal, written as the language writes numbers (536,7 in Polish).
+  _one(value) { return this._formatUi().number(value, {minimumFractionDigits: 1, maximumFractionDigits: 1}); }
+
   _categorySize(mib) {
-    if (mib >= 1024) return `${(mib / 1024).toFixed(1)} GiB`;
-    if (mib >= 1) return `${mib.toFixed(1)} MiB`;
+    if (mib >= 1024) return `${this._one(mib / 1024)} GiB`;
+    if (mib >= 1) return `${this._one(mib)} MiB`;
     if (mib >= 1 / 1024) return `${(mib * 1024).toFixed(0)} KiB`;
     return `${(mib * 2 ** 20).toFixed(0)} B`;
   }
@@ -5837,7 +5840,7 @@ ${STORAGE_PRESENTATION_CSS}
     if ((!supervisor && !native) || ![d.diskTotal, d.diskUsed, d.diskFree].every(Number.isFinite) || d.diskTotal <= 0) return '';
     const reserved = native ? d.diskReserved : d.diskTotal - d.diskUsed - d.diskFree;
     if (!Number.isFinite(reserved) || reserved < 0.05) return '';
-    const unit = d.unit || 'GB', one = value => this._formatUi().number(value, {minimumFractionDigits: 1, maximumFractionDigits: 1});
+    const unit = d.unit || 'GB', one = value => this._one(value);
     const haPercent = Math.round((d.diskTotal - d.diskFree) / d.diskTotal * 100);
     let text = this._label('Settings → System → Storage in Home Assistant counts the ', 'W menu Ustawienia → System → Pamięć masowa Home Assistant liczy ') +
       one(reserved) + ' ' + unit + this._label(' reserved for the system as used, so it shows ', ' zarezerwowane dla systemu jako zajęte, więc pokazuje ') +
@@ -5872,10 +5875,10 @@ ${STORAGE_PRESENTATION_CSS}
           </div>
         </div>
         <div class="gauge-info">
-          <div class="gi-row"><span>${this._label('Total', 'Łącznie')}</span><span class="gi-val">${d.diskTotal == null ? this._na() : d.diskTotal.toFixed(1) + ' ' + (d.unit || 'GB')}</span></div>
-          <div class="gi-row"><span>${this._label('Used', 'Zajęte')}</span><span class="gi-val">${d.diskUsed == null ? this._na() : d.diskUsed.toFixed(1) + ' ' + (d.unit || 'GB')}</span></div>
-          <div class="gi-row"><span>${d.freeComputed ? this._label('Free (calculated)', 'Wolne (obliczone)') : this._label('Free', 'Wolne')}</span><span class="gi-val">${d.diskFree == null ? this._na() : d.diskFree.toFixed(1) + ' ' + (d.unit || 'GB')}</span></div>
-          <div class="gi-row"><span>${d.source === 'ha_entities' ? this._label('Filesystem', 'System plików') : this._label('Host', 'Host')}</span><span class="gi-val">${d.hostname && d.hostname !== 'N/A' ? _esc(d.hostname) : this._na()}</span></div>
+          <div class="gi-row"><span>${this._label('Total', 'Łącznie')}</span><span class="gi-val">${d.diskTotal == null ? this._na() : this._one(d.diskTotal) + ' ' + (d.unit || 'GB')}</span></div>
+          <div class="gi-row"><span>${this._label('Used', 'Zajęte')}</span><span class="gi-val">${d.diskUsed == null ? this._na() : this._one(d.diskUsed) + ' ' + (d.unit || 'GB')}</span></div>
+          <div class="gi-row"><span>${d.freeComputed ? this._label('Free (calculated)', 'Wolne (obliczone)') : this._label('Free', 'Wolne')}</span><span class="gi-val">${d.diskFree == null ? this._na() : this._one(d.diskFree) + ' ' + (d.unit || 'GB')}</span></div>
+          <div class="gi-row"><span>${d.source === 'supervisor' ? this._label('Host', 'Host') : this._label('Filesystem', 'System plików')}</span><span class="gi-val">${d.hostname && d.hostname !== 'N/A' ? _esc(d.hostname) : this._na()}</span></div>
           <div class="gi-row"><span>${this._label('OS', 'System')}</span><span class="gi-val">${d.osVersion && d.osVersion !== 'N/A' ? `${_esc(d.osVersion)}` : this._label('Not read', 'Nie odczytano')}</span></div>
           ${d.osVersion && d.osVersion !== 'N/A' ? '' : `<div class="gi-why" data-smon-os-why style="font-size:12px;line-height:1.35;color:var(--secondary-text-color,var(--bento-text-secondary))">${this._osWhy(d.source)}</div>`}
         </div>
@@ -6159,7 +6162,7 @@ ${STORAGE_PRESENTATION_CSS}
       <div style="padding:8px 12px;background:rgba(59,130,246,0.06);border-radius:8px;margin-bottom:12px;font-size:12px;color:var(--note-text);">
         \u{1F4CA} ${this._t.dataLimited} &mdash;
         ${L ? 'to lista ścieżek, nie pomiar katalogów. Rozmiary nie są mierzone; kopie mogą znajdować się także poza lokalnym dyskiem.' : 'This is a path inventory, not a directory measurement. Sizes are N/A; backups may also be stored off the local disk.'}
-        ${this._t.disk} <strong>${d.diskUsed == null ? this._na('short') : d.diskUsed.toFixed(1)} / ${d.diskTotal == null ? this._na('short') : d.diskTotal.toFixed(1)} ${_esc(d.unit || 'GB')} (${d.usedPercent == null ? this._na() : d.usedPercent + '%'})</strong>
+        ${this._t.disk} <strong>${d.diskUsed == null ? this._na('short') : this._one(d.diskUsed)} / ${d.diskTotal == null ? this._na('short') : this._one(d.diskTotal)} ${_esc(d.unit || 'GB')} (${d.usedPercent == null ? this._na() : this._formatUi().number(d.usedPercent) + '%'})</strong>
         &bull; ${d.integrationsAvailable === false ? this._integrationsUnread(d.source) : (d.integrations || []).length + ' ' + this._plural((d.integrations || []).length, SMON_PLURAL.integrationsDetected)}
         &bull; ${d.addonsAvailable === false ? this._addonsUnread(d.source) : (d.addons || []).length + ' ' + this._plural((d.addons || []).length, SMON_PLURAL.addons)}
       </div>
@@ -6273,7 +6276,7 @@ ${STORAGE_PRESENTATION_CSS}
     if (d.backupsAvailable !== false && d.backups.length > 5) suggestions.push({title: this._label('Review backup retention', 'Sprawdź retencję kopii zapasowych'), desc: this._label(`${d.backups.length} backups are listed. Review dates, locations, protection and recovery needs in Home Assistant before changing retention.`, `Liczba kopii: ${d.backups.length}. Przed zmianą retencji sprawdź daty, lokalizacje, ochronę oraz potrzeby przywracania w Home Assistant.`)});
     const stopped = d.addons.filter(a => a.state === 'stopped' && a.measured && a.size > 10);
     if (stopped.length) suggestions.push({title: this._label('Review stopped add-ons', 'Sprawdź zatrzymane dodatki'), desc: this._label(`${stopped.length} stopped add-ons have measured disk usage. Confirm whether their data is still needed.`, `Zatrzymane dodatki ze zmierzonym rozmiarem: ${stopped.length}. Sprawdź, czy ich dane są nadal potrzebne.`), savings: this._label('Measured subtotal: ', 'Zmierzona suma częściowa: ') + this._fmtSize(stopped.reduce((sum,a) => sum+a.size,0))});
-    if (!suggestions.length) suggestions.push({title: this._label('Disk capacity', 'Pojemność dysku'), desc: d.usedPercent == null || d.diskFree == null ? this._label('Capacity or percentage is unavailable from the selected source.', 'Pojemność lub procent zajętości z wybranego źródła jest niedostępny.') : this._label(`${source}: ${shownPercent}% used and ${d.diskFree.toFixed(1)} ${d.unit || 'GB'} free. Category coverage is incomplete.`, `${source}: ${shownPercent}% zajętego miejsca i ${d.diskFree.toFixed(1)} ${d.unit || 'GB'} wolnego. Kategorie nie obejmują całego dysku.`)});
+    if (!suggestions.length) suggestions.push({title: this._label('Disk capacity', 'Pojemność dysku'), desc: d.usedPercent == null || d.diskFree == null ? this._label('Capacity or percentage is unavailable from the selected source.', 'Pojemność lub procent zajętości z wybranego źródła jest niedostępny.') : this._label(`${source}: ${shownPercent}% used and ${this._one(d.diskFree)} ${d.unit || 'GB'} free. Category coverage is incomplete.`, `${source}: ${shownPercent}% zajętego miejsca i ${this._one(d.diskFree)} ${d.unit || 'GB'} wolnego. Kategorie nie obejmują całego dysku.`)});
     return suggestions.map(s => `<div class="suggestion"><div class="suggestion-title">${_esc(s.title)}</div><div class="suggestion-desc">${_esc(s.desc)}</div>${s.savings ? `<div class="suggestion-savings">${_esc(s.savings)}</div>` : ''}</div>`).join('');
   }
 

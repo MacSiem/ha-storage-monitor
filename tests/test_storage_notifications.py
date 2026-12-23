@@ -862,6 +862,23 @@ class NotifierTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, {"delivered": ["persistent_notification", "notify.mobile_app_a"], "skipped": ["notify.gone"]})
         self.assertEqual(hass.notifications["ha_storage_monitor_notification_test"][0], "Storage Monitor: powiadomienie testowe")
 
+    async def test_test_notification_gives_up_on_a_phone_that_never_answers(self):
+        hass = FakeHass(services=("hangs", "works"))
+        call = hass.services.async_call
+
+        async def async_call(domain, service, data, **kwargs):
+            if service == "hangs":
+                await asyncio.Event().wait()
+            return await call(domain, service, data, **kwargs)
+
+        hass.services.async_call = async_call
+        with patch.dict(sys.modules, ha_modules(hass)), patch.object(n, "SEND_TIMEOUT", 0.05), \
+                self.assertLogs(n._LOGGER, "WARNING") as logs:
+            result = await asyncio.wait_for(
+                n.async_send_test(hass, n.notification_config({"notify_services": ["hangs", "works"]})), 5)
+        self.assertEqual(result, {"delivered": ["persistent_notification", "notify.works"], "skipped": ["notify.hangs"]})
+        self.assertIn("notify.hangs: TimeoutError", logs.output[0])
+
     async def test_schedule_runs_one_check_at_a_time_and_never_raises(self):
         hass = FakeHass()
         with patch.dict(sys.modules, ha_modules(hass)):

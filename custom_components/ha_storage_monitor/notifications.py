@@ -418,24 +418,26 @@ def async_withdraw(hass):
 
 
 async def async_deliver(hass, title, message, services, persistent_id):
-    """HA notification plus each chosen notify service; one failing phone never stops the others."""
-    delivered, skipped = [], []
+    """HA notification plus each chosen notify service; a phone that fails or never answers does not stop the others."""
     from homeassistant.components import persistent_notification  # noqa: PLC0415
 
     persistent_notification.async_create(hass, message, title=title, notification_id=persistent_id)
-    delivered.append("persistent_notification")
-    for service in services:
+
+    async def _one(service):
         if not hass.services.has_service("notify", service):
             _LOGGER.warning("Storage Monitor: notify.%s is not available; skipped", service)
-            skipped.append(f"notify.{service}")
-            continue
+            return False
         try:
-            await hass.services.async_call("notify", service, {"title": title, "message": message}, blocking=True)
-            delivered.append(f"notify.{service}")
+            async with asyncio.timeout(SEND_TIMEOUT):
+                await hass.services.async_call("notify", service, {"title": title, "message": message}, blocking=True)
         except Exception as err:  # noqa: BLE001 - one phone must not stop the others
-            _LOGGER.warning("Storage Monitor: could not send to notify.%s: %s", service, err)
-            skipped.append(f"notify.{service}")
-    return {"delivered": delivered, "skipped": skipped}
+            _LOGGER.warning("Storage Monitor: could not send to notify.%s: %s", service, str(err) or type(err).__name__)
+            return False
+        return True
+
+    taken = await asyncio.gather(*(_one(service) for service in services))
+    return {"delivered": ["persistent_notification", *(f"notify.{s}" for s, ok in zip(services, taken) if ok)],
+            "skipped": [f"notify.{s}" for s, ok in zip(services, taken) if not ok]}
 
 
 async def async_send_test(hass, config):
