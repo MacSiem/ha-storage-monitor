@@ -77,7 +77,20 @@ def disk(hass: HomeAssistant, tmp_path: Path):
 
         await self.hass.async_add_executor_job(write)
 
-    with patch("custom_components.ha_storage_monitor.config_flow.enumerate_sources", fake.inventory), \
+    from homeassistant.helpers.storage import Store
+    mocked_write = Store._async_write_data
+
+    async def write_data(self, *args):
+        # The notification memory is read back from its file too.
+        await mocked_write(self, *args)
+        if self.key.endswith(".notifications"):
+            def write():
+                os.makedirs(os.path.dirname(self.path), exist_ok=True)
+                Path(self.path).write_text(json.dumps(args[-1]), encoding="utf-8")
+            await self.hass.async_add_executor_job(write)
+
+    with patch.object(Store, "_async_write_data", write_data), \
+         patch("custom_components.ha_storage_monitor.config_flow.enumerate_sources", fake.inventory), \
          patch("custom_components.ha_storage_monitor.websocket_api.enumerate_sources", fake.inventory), \
          patch.object(coordinator_module, "sample_source", fake.sample), \
          patch.object(coordinator_module.StorageCoordinator, "_async_save", physical_save):
@@ -1204,6 +1217,14 @@ async def test_a_full_disk_and_a_reload_neither_send_again_nor_bring_back_a_clos
         assert await hass.config_entries.async_reload(entry.entry_id)
         await hass.async_block_till_done()
         assert (_shown_disks(hass), len(sent)) == ([], 1)
+        notifier = entry.runtime_data.notifier
+        assert notifier._unsaved
+    # Space is back: the next check without a change saves, so also a restart of Home Assistant knows.
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    assert not notifier._unsaved
+    stored = await Store(hass, 1, notifier._store.key).async_load()
+    assert [record["dismissed"] for record in stored["active"].values()] == [True]
     await hass.config_entries.async_remove(entry.entry_id)
     await hass.async_block_till_done()
     assert not any("notifications_memory" in str(key) for key in hass.data)
@@ -1226,7 +1247,11 @@ async def test_what_the_card_asks_after_the_integration_was_removed_and_added_ag
     assert answer["error"]["translation_key"] == "not_loaded"
     entries = (await ask(type="config_entries/get", domain=DOMAIN))["result"]
     assert [item["entry_id"] for item in entries] == [new.entry_id] != [old.entry_id]
-    assert (await ask(type=f"{DOMAIN}/status", entry_id=new.entry_id))["result"]["entry_id"] == new.entry_id
+    result = (await ask(type=f"{DOMAIN}/status", entry_id=new.entry_id))["result"]
+    assert result["entry_id"] == new.entry_id
+    # The entity names its disk by the id a card is set to, for household members.
+    state = hass.states.get("sensor.storage_monitor_config_used_percent")
+    assert state.attributes["source_uuid"] == result["sources"][0]["source"]["source_uuid"]
 
 
 @pytest.mark.parametrize("admin", [True, False])

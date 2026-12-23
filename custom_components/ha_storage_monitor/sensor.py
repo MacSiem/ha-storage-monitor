@@ -72,7 +72,8 @@ class StorageUsedSensor(_SourceSensor):
     def extra_state_attributes(self):
         item = self._item()
         current = item["current"] if item else None
-        return {"measured_at": current["measured_at"] if current else None}
+        # The card of a household member finds the disk it is set to by this id.
+        return {"measured_at": current["measured_at"] if current else None, "source_uuid": self._source_uuid}
 
 
 class StorageForecastSensor(_SourceSensor):
@@ -93,7 +94,7 @@ class StorageForecastSensor(_SourceSensor):
     def extra_state_attributes(self):
         item = self._item()
         if item is None:
-            return {"quality": "unknown", "reason": "source_unavailable"}
+            return {"quality": "unknown", "reason": "source_unavailable", "source_uuid": self._source_uuid}
         result = item["forecast"]
         attributes = {key: result[key] for key in
                       ("quality", "reason", "sample_count", "method", "measured_at")}
@@ -101,6 +102,7 @@ class StorageForecastSensor(_SourceSensor):
         # when the first estimate can come (24 hours after this time).
         window = result.get("window") or {}
         attributes["collecting_since"] = window.get("start") if result.get("full_in_days") is None else None
+        attributes["source_uuid"] = self._source_uuid
         return attributes
 
 

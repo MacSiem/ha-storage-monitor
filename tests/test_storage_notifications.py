@@ -2,8 +2,10 @@
 import asyncio
 import copy
 import importlib
+import json
 from pathlib import Path
 import sys
+import tempfile
 from types import SimpleNamespace
 import types
 import unittest
@@ -79,6 +81,9 @@ class FakeHass:
         """Home Assistant keeps neither notifications nor hass.data in a restart."""
         self.notifications, self.data, self.callbacks = {}, {}, []
 
+    async def async_add_executor_job(self, function, *args):
+        return await asyncio.get_running_loop().run_in_executor(None, function, *args)
+
     def async_create_task(self, coro, name=None):
         return asyncio.get_running_loop().create_task(coro)
 
@@ -86,6 +91,8 @@ class FakeHass:
 class FakeStore:
     def __init__(self, data=None, broken=False):
         self.data, self.broken, self.saves, self.full = copy.deepcopy(data), broken, 0, None
+        self.folder, self.key = tempfile.TemporaryDirectory(), "ha_storage_monitor.x.notifications"
+        self.path = str(Path(self.folder.name) / self.key)
 
     async def async_load(self):
         if self.broken:
@@ -99,6 +106,7 @@ class FakeStore:
         if self.full == "silent":
             return  # Home Assistant logs a failed write and tells nobody
         self.data = copy.deepcopy(data)
+        Path(self.path).write_text(json.dumps({"version": 1, "minor_version": 1, "key": self.key, "data": data}))
 
 
 def ha_modules(hass):
@@ -229,6 +237,15 @@ class TextTest(unittest.TestCase):
                       n.texts("disk_critical", unknown, "pl")[1])
         self.assertIn("(no new estimate at the moment; at the last measured growth full in about 6 days)",
                       n.texts("disk_critical", unknown, "en")[1])
+        # Below a tenth of a day there is no number to show.
+        for days, last in ((0.05, {}), (None, {"last_days": 3.0, "projected": 0.0})):
+            soon = {**details, "days": days, **last}
+            self.assertIn("lada chwila", n.texts("disk_critical", soon, "pl")[1])
+            self.assertIn("full any moment", n.texts("disk_critical", soon, "en")[1])
+            self.assertIn("zapełni się lada chwila (teraz", n.texts("full_soon", soon, "pl")[1])
+            self.assertIn("will be full any moment (", n.texts("full_soon", soon, "en")[1])
+            full = n.texts("disk_critical", {**soon, "free": 0, "percent": 100.0}, "pl")[1]
+            self.assertIn("wolne 0 B. Zwolnij", full, "already full: no forecast")
         for event in ("disk_critical", "backup_failed"):
             self.assertIn("w menu Ustawienia → System → Kopie zapasowe", n.texts(event, details, "pl")[1].replace("W menu", "w menu"))
 
@@ -441,10 +458,6 @@ class NotifierTest(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNone(store.data)
                 store.full = None
                 await again.async_evaluate(status(source(99)), BACKUP_FAILED, {})
-                if full == "silent":  # nobody told: saved with the next reload at the latest
-                    await again.async_stop()
-                    again = await self.started(hass, store, options)
-                    await again.async_evaluate(status(source(99)), BACKUP_FAILED, {})
                 self.assertTrue(store.data["active"]["disk_critical:a"]["dismissed"], "saved when there is space")
                 saves = store.saves
                 await again.async_evaluate(status(source(99)), BACKUP_FAILED, {})
@@ -454,7 +467,44 @@ class NotifierTest(unittest.IsolatedAsyncioTestCase):
                 restarted = await self.started(hass, store, options)
                 await restarted.async_evaluate(status(source(99)), BACKUP_FAILED, {})
                 self.assertEqual((set(hass.notifications), len(hass.calls)), ({BACKUP}, 2), full)
-            self.assertEqual(len([line for line in logs.output if "could not be saved" in line]), full == "raises")
+            self.assertEqual(len([line for line in logs.output if "could not be saved" in line]), 2, "once per run, not with every try")
+
+    async def test_a_memory_that_did_not_reach_the_disk_is_saved_again_without_a_change(self):
+        hass, store, options = FakeHass(services=("phone",)), FakeStore(), {"notify_services": ["phone"]}
+        reading = lambda: (status(source(50)), BACKUP_FAILED, {})
+        store.full = "silent"
+        with patch.dict(sys.modules, ha_modules(hass)), self.assertLogs(n._LOGGER, "WARNING"):
+            first = await self.started(hass, store, options)
+            first.schedule(reading)
+            await first._task
+            hass.close(BACKUP)
+            await asyncio.sleep(0.05)
+            self.assertEqual([delay for delay, _action in hass.later], [n.SAVE_AGAIN_AFTER], "one timer, no loop")
+            hass.later.pop()[1](None)
+            await first._task
+            self.assertEqual([delay for delay, _action in hass.later], [n.SAVE_AGAIN_AFTER], "still full")
+            store.full = None
+            hass.later.pop()[1](None)
+            await first._task
+            self.assertEqual(hass.later, [], "saved, so no more")
+            hass.restart()
+            restarted = await self.started(hass, store, options)
+            await restarted.async_evaluate(*reading())
+        self.assertEqual((hass.notifications, len(hass.calls)), ({}, 1))
+
+    async def test_space_back_just_before_a_restart_is_used_by_the_last_save(self):
+        hass, store = FakeHass(), FakeStore()
+        store.full = "silent"
+        with patch.dict(sys.modules, ha_modules(hass)), self.assertLogs(n._LOGGER, "WARNING"):
+            first = await self.started(hass, store)
+            await first.async_evaluate(status(source(99)), None, {})
+            hass.close(DISK)
+            store.full = None
+            await first.async_stop()
+            self.assertTrue(store.data["active"]["disk_critical:a"]["dismissed"])
+            saves = store.saves
+            await asyncio.sleep(0.01)
+            self.assertEqual(store.saves, saves, "a stopped run writes nothing over the next one")
 
     async def test_a_reload_during_a_slow_save_counts_a_failed_try_once(self):
         hass, store, options = FakeHass(services=("phone",)), FakeStore(), {"notify_services": ["phone"]}
@@ -467,10 +517,10 @@ class NotifierTest(unittest.IsolatedAsyncioTestCase):
             await save(data)
 
         store.async_save = slow
-        with patch.dict(sys.modules, ha_modules(hass)), self.assertLogs(n._LOGGER, "WARNING"):
+        with patch.dict(sys.modules, ha_modules(hass)), self.assertLogs(n._LOGGER, "WARNING"), patch.object(n, "SAVE_TIMEOUT", 0.01):
             first = await self.started(hass, store, options)
             first.schedule(lambda: (status(source(92)), None, {}))
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0.05)
             await first.async_stop()
             gate.set()
             again = await self.started(hass, store, options)

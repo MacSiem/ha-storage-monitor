@@ -533,7 +533,9 @@ failed automatic backup.
   shares the small card's current measurement.
 
 Administrators see the card's own measurement; before the first read the last
-known values of the Integration entities are shown. Household members (not
+known values of the Integration entities are shown. With a chosen disk only that
+disk is shown; when it is gone, or several disks are measured and none is chosen,
+the small sizes say so instead of a value. Household members (not
 administrators) see the same summary read from the Integration entities, with
 no administrator requests and no *Refresh now*; a tap opens the entity details,
 while administrators get the Full card. Without the Integration they see *No

@@ -2819,17 +2819,22 @@ let _smonPendingSource = null;
 // Household view (and an administrator's card before its first read): the
 // fullest bound filesystem and the shortest forecast from the entities. The
 // integration keeps these across restarts, so the last known values show.
-function smonEntitySnapshot(hass) {
-  const ids = smonEntityIds(hass), states = hass?.states || {};
+// A disk chosen for the card (its id) limits this to the entities of that disk.
+function smonEntitySnapshot(hass, disk) {
+  let ids = smonEntityIds(hass); const states = hass?.states || {}, disks = ids.used_percent.length;
+  if (disk) {
+    const own = list => list.filter(id => states[id]?.attributes?.source_uuid === disk);
+    ids = {...ids, used_percent: own(ids.used_percent), full_in_days: own(ids.full_in_days)};
+  }
   const values = list => list.map(id => [id, _smonLive(states[id])]).filter(([, state]) => state)
     .map(([id, state]) => [id, Number(state.state)]).filter(([, value]) => Number.isFinite(value));
   const used = values(ids.used_percent), days = values(ids.full_in_days);
   const fullest = used.reduce((best, item) => !best || item[1] > best[1] ? item : best, null);
   const problem = _smonLive(ids.problem && states[ids.problem]);
   const reasons = Array.isArray(problem?.attributes?.reasons) ? problem.attributes.reasons : [];
-  return {integration: ids.used_percent.length > 0 || !!ids.problem, notLoaded: smonNotLoaded(hass), pct: fullest ? smonRoundDown(fullest[1]) : null,
+  return {disks, missing: !!disk && !ids.used_percent.length, integration: disks > 0 || !!ids.problem, notLoaded: smonNotLoaded(hass), pct: fullest ? smonRoundDown(fullest[1]) : null,
     forecastDays: days.length ? Math.min(...days.map(([, value]) => value)) : null,
-    critical: problem?.state === 'on' && reasons.includes('disk_critical'), entityId: fullest?.[0] || ids.used_percent[0] || ids.problem || null};
+    critical: !disk && problem?.state === 'on' && reasons.includes('disk_critical'), entityId: fullest?.[0] || ids.used_percent[0] || ids.problem || null};
 }
 // Automatic backups from the integration: null without the backup integration.
 function smonBackup(hass) {
@@ -2946,7 +2951,8 @@ function smonSummary(hass, config = {}, snapshot = null, state = null) {
   const backup = smonBackup(hass);
   const pct = Number.isFinite(data.pct) ? data.pct : null, days = Number.isFinite(data.forecastDays) ? data.forecastDays : null;
   let secondary = '';
-  if (backup?.failed) secondary = t('Last backup failed', 'Ostatnia kopia nieudana');
+  if (data.blocked) secondary = data.reason;
+  else if (backup?.failed) secondary = t('Last backup failed', 'Ostatnia kopia nieudana');
   else if (backup?.last) {
     const age = Math.max(0, Date.now() - Date.parse(backup.last));
     secondary = Date.parse(backup.last) <= Date.now() + SMON_CLOCK_SKEW_MS && age < 20 * 3600000 ? t('Backups OK, last ', 'Kopie OK, ostatnia ') + format.clock(backup.last)
@@ -2954,7 +2960,7 @@ function smonSummary(hass, config = {}, snapshot = null, state = null) {
   } else if (data.free) secondary = data.free;
   else if (data.reason) secondary = data.reason;
   const error = (pct !== null && pct >= 90) || (days !== null && days < 30) || backup?.failed === true || data.critical === true;
-  const warn = (pct !== null && pct >= 80) || (days !== null && days < 60);
+  const warn = data.blocked || (pct !== null && pct >= 80) || (days !== null && days < 60);
   const level = error ? 'error' : warn ? 'warn' : pct === null ? 'idle' : 'ok';
   let value;
   if (pct !== null) value = format.number(pct) + '%';
@@ -3398,8 +3404,6 @@ class HAStorageMonitor extends HTMLElement {
 
   _nativeSourceChoice() {
     const choice = this._nativeSourceUuid || this._config.backend_source;
-    // An integration added again gives its disks new ids: the saved choice means nothing there.
-    if (this._replacedEntryId() && this._nativeStatus && !this._nativeStatus.sources.some(item => item.source.source_uuid === choice)) return undefined;
     return choice && choice !== 'auto' ? choice : undefined;
   }
 
@@ -3574,7 +3578,8 @@ class HAStorageMonitor extends HTMLElement {
       this._storageResult = 'error';
       this._storageContext = key = this._storageContextKey();
       // The wake-up may have come while this answer was on its way.
-      if (this._backendMissing() && this._backAt) this._wakeAfter(Math.max(0, this._backAt - Date.now()));
+      // Without a try before it (after a reconnection) the first one comes in 5 s.
+      if (this._backendMissing()) this._wakeAfter(this._backAt ? Math.max(0, this._backAt - Date.now()) : 5000);
     }).finally(() => {
       clearTimeout(timer);
       if (this._nativeWire !== pending) return;
@@ -4872,22 +4877,42 @@ class HAStorageMonitor extends HTMLElement {
   _smallGesture(which) {
     const descriptor = SMON_L.tapAction(this._layout, which);
     if (descriptor.kind !== 'open-full') return SMON_L.fireTapAction(this, descriptor, null);
-    const entityId = !this._isAdmin() ? smonEntitySnapshot(this._hass).entityId : null;
+    const entityId = !this._isAdmin() ? (this._householdSnapshot() || smonEntitySnapshot(this._hass)).entityId : null;
     if (entityId) return SMON_L.fireTapAction(this, {kind: 'more-info', entityId}, null);
     this._openFullView();
     return true;
   }
 
+  // Household members: null for the plain summary of the Integration entities,
+  // otherwise only the disk this card is set to, or why it cannot be shown.
+  _householdSnapshot() {
+    const blocked = (en, pl, value = this._label('No data', 'Brak danych')) => ({pct: null, blocked: true, value, reason: this._label(en, pl)});
+    if (!this._usesNativeStorage()) {
+      // A pair of sensors is read for administrators only.
+      return this._hasCapacitySelection() && smonEntityIds(this._hass).used_percent.length ?
+        blocked('Administrator only', 'Tylko dla administratora', this._label('No access', 'Brak dostępu')) : null;
+    }
+    const choice = this._nativeSourceChoice(), entities = smonEntitySnapshot(this._hass, choice);
+    if (!entities.disks) return null;
+    if (choice) return entities.missing ? blocked('The disk chosen for this card is not available', 'Dysk wybrany dla tej karty jest niedostępny') : entities;
+    return entities.disks > 1 ? blocked('No disk is chosen for this card', 'Dla tej karty nie wybrano dysku') : null;
+  }
+
   // Administrator: the card's own measurement (Supervisor, integration or the
   // chosen sensors). Before the first read the entities' last known values are used.
   _smallSnapshot() {
-    if (!this._isAdmin()) return null;
+    if (!this._isAdmin()) return this._householdSnapshot();
     const s = this._smallState(), pl = this._lang === 'pl';
     const actions = [{id: 'refresh', label: pl ? 'Odśwież teraz' : 'Refresh now', icon: 'mdi:refresh',
       disabled: !this._storageOnline() || this._storageRefreshBusy()}];
     if (!s.valid) {
-      const entities = smonEntitySnapshot(this._hass);
-      if (entities.pct !== null) return {...entities, actions};
+      if (['source_selection_required', 'selected_source_missing'].includes(this._usesNativeStorage() && this._nativeError)) {
+        return {pct: null, blocked: true, value: pl ? 'Wybierz dysk' : 'Choose a disk', reason: s.reason, actions};
+      }
+      // Never the value of another disk than the one this card is set to.
+      const native = this._usesNativeStorage(), choice = native ? this._nativeSourceChoice() : undefined, entities = smonEntitySnapshot(this._hass, choice);
+      const other = native ? !choice && entities.disks > 1 : this._hasCapacitySelection();
+      if (entities.pct !== null && !other) return {...entities, actions};
       // Without the integration and without Supervisor no measurement will come, so do not say "Waiting".
       const final = s.status === 'error' || !this._storageOnline() || (s.d?.noSupervisor && this._needsIntegration());
       return {pct: null, value: final ? s.qualityLabel : '', reason: s.reason, actions};
@@ -5288,32 +5313,6 @@ canvas {
   border: none !important;
 }
 
-.pagination {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 8px;
-  margin-top: 20px;
-  padding: 16px 0;
-  border-top: 1px solid var(--bento-border);
-}
-.pagination-btn {
-  padding: 8px 14px;
-  border: 1.5px solid var(--bento-border);
-  background: var(--bento-card);
-  color: var(--bento-text);
-  border-radius: var(--bento-radius-xs);
-  cursor: pointer;
-  font-size: 13px;
-  font-weight: 500;
-  font-family: 'Inter', sans-serif;
-  transition: var(--bento-transition);
-}
-.pagination-btn:hover:not(:disabled) { background: var(--bento-primary); color: white; border-color: var(--bento-primary); }
-.pagination-btn:disabled { opacity: 0.4; cursor: not-allowed; }
-.pagination-info { font-size: 13px; color: var(--bento-text-secondary); font-weight: 500; padding: 0 8px; }
-.page-size-select { padding: 6px 10px; border: 1.5px solid var(--bento-border); border-radius: var(--bento-radius-xs); font-size: 12px; font-family: 'Inter', sans-serif; }
-
 .empty-state {
   text-align: center;
   padding: 48px 24px;
@@ -5391,12 +5390,6 @@ textarea { min-height: 80px; resize: vertical; }
 .section h3 { font-size: 16px; font-weight: 600; color: var(--bento-text); margin-bottom: 12px; letter-spacing: -0.01em; }
 
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
-
-.pagination { display: flex; justify-content: center; align-items: center; gap: 8px; margin-top: 20px; padding: 16px 0; border-top: 1px solid var(--bento-border); }
-.pagination-btn { padding: 8px 14px; border: 1.5px solid var(--bento-border); background: var(--bento-card); color: var(--bento-text); border-radius: var(--bento-radius-xs); cursor: pointer; font-size: 13px; font-weight: 500; font-family: 'Inter', sans-serif; transition: var(--bento-transition); }
-.pagination-btn:hover:not(:disabled) { background: var(--bento-primary); color: white; border-color: var(--bento-primary); }
-.pagination-btn:disabled { opacity: 0.4; cursor: not-allowed; }
-.pagination-info { font-size: 13px; color: var(--bento-text-secondary); font-weight: 500; padding: 0 8px; }
 
 .panels { display: flex; gap: 12px; }
 
@@ -6291,7 +6284,6 @@ ${STORAGE_PRESENTATION_CSS}
     });
   }
 
-// --- Pagination helper ---
   connectedCallback() {
     if (this._hass) this._applyTheme(this._hass);
     this._syncTrendContext();

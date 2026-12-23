@@ -342,7 +342,7 @@ test('an answer slower than the pause between two tries does not end the trying'
 // The integration was removed and added again: a new entry with new disk ids.
 function readded({ disks = ['disk-new'], entries = [{ ...ENTRY, state: 'loaded', entry_id: 'entry-2' }], ...options } = {}) {
   const asked = [];
-  const f = setup({ ...options, config: { backend_source: 'disk-old', ...options.config }, ws: async message => {
+  const f = setup({ ...options, ws: async message => {
     asked.push(message);
     if (message.type === 'config_entries/get') { if (entries instanceof Error) throw entries; return entries; }
     if (message.entry_id !== 'entry-2') throw notLoaded();
@@ -373,7 +373,7 @@ test('an entry added again: its history, the window of a small card, the editor 
     const placed = f.card._placementConfigV53();
     assert.deepEqual([placed.backend_entry_id, placed.backend_source], ['entry-2', 'auto']);
     const editor = f.dom.window.document.createElement('ha-storage-monitor-editor');
-    editor.setConfig({ backend_entry_id: 'entry-1', backend_source: 'disk-old' });
+    editor.setConfig({ backend_entry_id: 'entry-1', backend_source: 'auto' });
     f.dom.window.document.body.append(editor); editor.hass = f.hass; await f.settle();
     await editor._loadNativeEditorSources(); await f.settle();
     assert.equal(editor._nativeEditorError, false); assert.equal(editor._nativeEditorStatus.entryId, 'entry-2');
@@ -398,6 +398,89 @@ for (const language of ['en', 'pl']) test(`an entry that cannot be found gives a
   await check({ entries: [] }, pl ? /nie jest skonfigurowany\. W menu/ : /is not set up\. In Settings/, false);
   await check({ entries: [{ ...ENTRY, entry_id: 'entry-3', state: 'setup_error' }] }, pl ? /nie jest załadowany\. W menu/ : /is not loaded\. In Settings/);
   await check({ entries: new Error('offline') }, pl ? /nie jest załadowany\. W menu/ : /is not loaded\. In Settings/);
+});
+
+// Two disks: /config 40 %, /media 70 %; the entities name their disk by its id.
+const DISKS = { 'disk-config': ['sensor.storage_monitor_config_used_percent', 40], 'disk-media': ['sensor.storage_monitor_media_used_percent', 70] };
+function disks(config, { ids = Object.keys(DISKS), ...options } = {}) {
+  // A good backup must not take the place of the reason.
+  const states = { ...live(), [KEYS.last_backup]: { state: new Date(Date.now() - 3600000).toISOString(), attributes: {} } }, set = { ids };
+  for (const id of ids) states[DISKS[id][0]] = { state: String(DISKS[id][1]), attributes: { source_uuid: id } };
+  if (!ids.includes('disk-config')) delete states[DISKS['disk-config'][0]];
+  const f = setup({ ...options, states, config, ws: async () => {
+    if (options.fails) throw Object.assign(new Error('x'), { code: 'unavailable', translation_key: 'read_failed' });
+    const answer = status(), [one] = answer.sources;
+    answer.sources = set.ids.map(id => ({ ...one, source: { ...one.source, source_uuid: id, label: id }, forecast: { ...one.forecast, source_uuid: id },
+      current: { ...one.current, used_bytes: DISKS[id][1] * 1e9, free_bytes: (100 - DISKS[id][1]) * 1e9 } }));
+    return answer; } });
+  f.hass.entities = { ...f.hass.entities };
+  if (!ids.includes('disk-config')) delete f.hass.entities[DISKS['disk-config'][0]];
+  if (ids.includes('disk-media')) f.hass.entities[DISKS['disk-media'][0]] = { entity_id: DISKS['disk-media'][0], platform: 'ha_storage_monitor', translation_key: 'used_percent' };
+  return Object.assign(f, { set_: set });
+}
+
+for (const language of ['en', 'pl']) for (const variant of SIZES) test(`no size shows another disk than the chosen one (${variant}, ${language})`, async () => {
+  const pl = language === 'pl', small = variant !== 'full', look = async (f, expected, never = /\d\s?%/) => {
+    try { await f.mount(); assert.match(shown(f), expected); assert.doesNotMatch(shown(f), never); return shown(f); } finally { f.close(); }
+  };
+  const missing = pl ? /Wybrany system plików jest niedostępny\. Wybierz źródło ponownie/ : /selected filesystem is unavailable\. Choose a source/;
+  const choose = pl ? /Wybierz system plików do wyświetlenia/ : /Choose the filesystem to display/;
+  // An explicit choice that is gone, also after the integration was added again.
+  await look(disks({ variant, backend_source: 'disk-old' }, { language, ids: ['disk-config'] }), missing);
+  await look(readded({ language, config: { variant, backend_source: 'disk-old' } }), missing);
+  await look(disks({ variant }, { language }), choose);
+  await look(disks({ variant, backend_source: 'disk-config' }, { language }), /40\s?%/, /70/);
+  if (!small) return;
+  // A failed read keeps the entity of the chosen disk, never the fullest one.
+  await look(disks({ variant, backend_source: 'disk-config' }, { language, fails: true }), /40\s?%/, /70/);
+  await look(disks({ variant }, { language, fails: true }), /./);
+  const member = { language, admin: false }, orders = /[Ww]ybierz|[Cc]hoose |Settings|Ustawienia/;
+  const never = new RegExp(`${orders.source}|\\d\\s?%`);
+  await look(disks({ variant, backend_source: 'disk-config' }, member), /40\s?%/, /70/);
+  await look(disks({ variant, backend_source: 'disk-old' }, member), pl ? /Dysk wybrany dla tej karty jest niedostępny/ : /disk chosen for this card is not available/, never);
+  await look(disks({ variant }, member), pl ? /Dla tej karty nie wybrano dysku/ : /No disk is chosen for this card/, never);
+  await look(disks({ variant }, { ...member, ids: ['disk-config'] }), /40\s?%/, /70/);
+  // A pair of sensors chosen instead of the integration.
+  const pair = { variant, backend_entry_id: undefined, backend_source: undefined, measured_history: { used_entity: 'sensor.gone', total_entity: 'sensor.gone_too', scope: '/x' } };
+  await look(disks(pair, { language }), /./);
+  await look(disks(pair, member), pl ? /Tylko dla administratora/ : /Administrator only/);
+});
+
+test('before the first answer a small size shows only the entity of the chosen disk', async () => {
+  for (const [backend_source, expected] of [['disk-config', /40%/], ['disk-old', /Waiting for a measurement/], ['auto', /Waiting for a measurement/]]) {
+    const f = disks({ variant: 'tile', backend_source }); f.hass.callWS = () => new Promise(() => {}); await f.mount();
+    try { assert.match(shown(f), expected); assert.doesNotMatch(shown(f), /70/); } finally { f.close(); }
+  }
+});
+
+test('a tap of a household member opens the chosen disk', async () => {
+  const f = await disks({ variant: 'tile', backend_source: 'disk-config' }, { admin: false }).mount(), opened = [];
+  f.card.addEventListener('hass-more-info', event => opened.push(event.detail.entityId));
+  try { f.root().getElementById('storage-open-full').click(); assert.deepEqual(opened, [DISKS['disk-config'][0]]); } finally { f.close(); }
+});
+
+test('a disk picked on the card and then removed from the options is not replaced by another', async () => {
+  const f = await disks({}).mount();
+  try {
+    f.card._nativeSourceUuid = 'disk-media'; await f.card._loadStorageData(); await f.settle(); f.card._doUpdateContent();
+    assert.match(shown(f), /70/);
+    f.set_.ids = ['disk-config']; await f.card._loadStorageData({ background: true }); await f.settle(); f.card._doUpdateContent();
+    assert.match(shown(f), /selected filesystem is unavailable/); assert.doesNotMatch(shown(f), /40/);
+  } finally { f.close(); }
+});
+
+for (const variant of SIZES) test(`"not loaded" right after a reconnection is asked again in a quiet Home Assistant (${variant})`, async () => {
+  let loaded = true; const f = setup({ config: { variant }, ws: async () => { if (!loaded) throw notLoaded(); return status(); } }), timers = [], real = f.dom.window.setTimeout;
+  f.dom.window.setTimeout = (action, delay) => { if (delay < 5000) return real(action, delay); timers.push([delay, action]); return timers.length; };
+  await f.mount();
+  try {
+    f.hass.connection.connected = false; await f.set(live());
+    loaded = false; f.hass.connection.connected = true; timers.length = 0; await f.set(live());
+    assert.match(shown(f), /not loaded/);
+    loaded = true; const wake = timers.filter(([delay]) => delay === 5050).at(-1); assert.ok(wake, 'a wake-up');
+    wake[1](); await f.settle(); f.card._doUpdateContent();
+    assert.match(shown(f), /40/);
+  } finally { f.close(); }
 });
 
 test('an entry that exists and is only not loaded is never replaced', async () => {

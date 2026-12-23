@@ -18,11 +18,13 @@ import asyncio
 from collections import Counter
 import copy
 from datetime import datetime
+import json
 import logging
 import time
 
 from .const import DOMAIN
 from .health import DISK_ERROR_PERCENT, FULL_ERROR_DAYS, FULL_WARN_DAYS, round_down, used_percent
+from .persistence import stored_payload
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -43,6 +45,10 @@ CLEAR_DAYS_MARGIN = 3
 # then no more for this problem, until its service goes away and comes back.
 RETRY_AFTER = (300, 900, 3600)
 SEND_TIMEOUT = 30
+# A memory that did not reach the disk is saved again after this many seconds;
+# an unload waits for its last save no longer than SAVE_TIMEOUT.
+SAVE_AGAIN_AFTER = 300
+SAVE_TIMEOUT = 10
 # hass.data: our notifications on screen, {key: (title, message)}. Outlives a
 # reload, not a restart, as Home Assistant's notifications do.
 SHOWN = f"{DOMAIN}_notifications_shown"
@@ -70,15 +76,17 @@ TEXT = {
             "successful automatic backup."),
         "full_soon": (
             "Disk filling up: {label}",
-            "At the measured growth {label} will be full in about {days_text} ({percent}% used now). "
+            "At the measured growth {label} will be full {in_days} ({percent}% used now). "
             "Plan a cleanup: delete old backups, keep less Recorder history or remove media you do not need. "
             "This notification disappears by itself when the estimate is {warn_days_text} or more."),
         "test": (
             "Storage Monitor: test notification",
             "Notifications work. This is where Storage Monitor reports a nearly full disk or a failed "
             "automatic backup."),
-        "days": ", expected to be full in about {days_text}",
-        "days_last": " (no new estimate at the moment; at the last measured growth full in about {days_text})",
+        "days": ", expected to be full {in_days}",
+        "days_last": " (no new estimate at the moment; at the last measured growth full {in_days})",
+        "in_days": "in about {days_text}",
+        "now": "any moment",
         "never": "none yet",
         "disk": "disk",
     },
@@ -97,15 +105,17 @@ TEXT = {
             "zniknie samo po następnej udanej automatycznej kopii."),
         "full_soon": (
             "Dysk się zapełnia: {label}",
-            "Przy zmierzonym przyroście {label} zapełni się za około {days_text} (teraz zajęte {percent}%). "
+            "Przy zmierzonym przyroście {label} zapełni się {in_days} (teraz zajęte {percent}%). "
             "Zaplanuj porządki: usuń stare kopie zapasowe, przechowuj krótszą historię Recordera albo usuń "
             "niepotrzebne multimedia. To powiadomienie zniknie samo, gdy prognoza wyniesie {warn_days_text} lub więcej."),
         "test": (
             "Storage Monitor: powiadomienie testowe",
             "Powiadomienia działają. Tak Storage Monitor zgłosi prawie pełny dysk albo nieudaną automatyczną "
             "kopię zapasową."),
-        "days": ", zapełni się za około {days_text}",
-        "days_last": " (teraz brak nowej prognozy; przy ostatnim zmierzonym przyroście zapełni się za około {days_text})",
+        "days": ", zapełni się {in_days}",
+        "days_last": " (teraz brak nowej prognozy; przy ostatnim zmierzonym przyroście zapełni się {in_days})",
+        "in_days": "za około {days_text}",
+        "now": "lada chwila",
         "never": "jeszcze żadnej",
         "disk": "dysk",
     },
@@ -326,7 +336,9 @@ def texts(event, details, lang, config=None):
         "warn_days_text": days_text(config["full_soon_days"] + CLEAR_DAYS_MARGIN, lang),
         "attempted": _when(details.get("attempted"), lang), "completed": _when(details.get("completed"), lang),
     }
-    phrase = "days" if _is_number(days) else "days_last" if _is_number(last_days) else None
+    # Below a tenth of a day the number would read 0.
+    values["in_days"] = words["now"] if _is_number(shown_days) and shown_days < 0.1 else words["in_days"].format(**values)
+    phrase = None if values["free"] == "0 B" else "days" if _is_number(days) else "days_last" if _is_number(last_days) else None
     values["days"] = words[phrase].format(**values) if phrase else ""
     return title.format(**values), message.format(**values)
 
@@ -440,8 +452,9 @@ class ProblemNotifier:
         self._records, self._legacy = {}, {}
         self._lock = asyncio.Lock()
         self._task = None
-        self._again = False
-        self._unsaved = False
+        self._again = self._stopped = False
+        self._unsaved = self._reported_unsaved = False
+        self._saving = asyncio.Lock()
         self._source = None
         self._unsubscribe = []
         self._cancel_retry = None
@@ -449,7 +462,7 @@ class ProblemNotifier:
 
     async def async_load(self):
         data = self.hass.data.get(MEMORY)
-        # Home Assistant does not say that a file was not written, so save once more.
+        # The run before may have been stopped while saving, so save once more.
         self._unsaved = data is not None
         if data is None:
             try:
@@ -507,6 +520,7 @@ class ProblemNotifier:
                 self._records[key]["dismissed"] = changed = True
         if changed:
             self._remember()
+            self._unsaved = True
             # At once: a restart may come before the next measurement.
             self.hass.async_create_task(self._save(), f"{DOMAIN}_notification_closed")
 
@@ -556,6 +570,14 @@ class ProblemNotifier:
                 await task
             except BaseException:  # noqa: BLE001 - cancelled on unload
                 pass
+        if self._unsaved:
+            # The last chance before a restart; while Home Assistant stops, its Store writes at the very end.
+            try:
+                async with asyncio.timeout(SAVE_TIMEOUT):
+                    await self._save()
+            except TimeoutError:
+                _LOGGER.warning("Storage Monitor: saving the notification memory takes too long; not waiting for it")
+        self._stopped = True
 
     def _remember(self):
         data = {"version": STORE_VERSION, "active": copy.deepcopy(self._records)}
@@ -565,17 +587,25 @@ class ProblemNotifier:
         return data
 
     async def _save(self):
-        """A full disk must not stop the notifications: kept in memory, saved with the next check."""
-        data = self._remember()
-        try:
-            await self._store.async_save(data)
-        except Exception as err:  # noqa: BLE001 - any storage error
-            if not self._unsaved:
-                _LOGGER.warning("Storage Monitor: notification memory could not be saved (%s); trying again with "
-                                "the next check", type(err).__name__)
+        """A full disk must not stop the notifications: kept in memory and saved again until it is on disk."""
+        async with self._saving:
+            if self._stopped:
+                return  # the next run has a newer memory
             self._unsaved = True
-        else:
-            self._unsaved = False
+            data = self._remember()
+            try:
+                await self._store.async_save(data)
+                # Home Assistant only logs a failed write, so the file itself is asked.
+                written = self.hass.is_stopping or json.loads(json.dumps(data)) == await self.hass.async_add_executor_job(
+                    stored_payload, self._store.path, self._store.key)
+            except Exception:  # noqa: BLE001 - any storage error
+                written = False
+            self._unsaved = not written
+            if self._unsaved and not self._reported_unsaved:
+                _LOGGER.warning("Storage Monitor: the notification memory could not be saved; trying again every "
+                                "%s minutes", SAVE_AGAIN_AFTER // 60)
+            self._reported_unsaved = self._unsaved
+        self._plan_retry()
 
     def _drop(self, key):
         self._records.pop(key, None)
@@ -711,6 +741,8 @@ class ProblemNotifier:
             self._cancel_retry = None
         times = [state["at"] for record in self._records.values() for state in record["pending"].values()
                  if state["at"] is not None]
+        if self._unsaved:
+            times.append(self._clock() + SAVE_AGAIN_AFTER)
         if not times or self._source is None:
             return
         from homeassistant.core import callback  # noqa: PLC0415

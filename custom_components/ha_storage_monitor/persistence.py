@@ -78,6 +78,15 @@ def _snapshot(path: Path, key: str):
         raise PersistenceError("stored_file_rejected") from err
 
 
+def stored_payload(path, key):
+    """The data of any version really on disk; None when the file is missing or cannot be used."""
+    try:
+        stored = json.loads(Path(path).read_bytes())
+    except (OSError, ValueError):
+        return None
+    return stored.get("data") if isinstance(stored, dict) and stored.get("key") == key else None
+
+
 class VerifiedStore:
     """Own one fixed integration Store path and serialize acknowledged writes."""
 
