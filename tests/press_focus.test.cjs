@@ -179,6 +179,34 @@ for (const [language, group] of [['en', /^Chart, measurements: 690\. Arrow keys 
     } finally { f.close(); }
   });
 
+test('the arrows start from the measurement with the focus, also on another page and with nothing selected', async () => {
+  const f = await setup();
+  try {
+    const { root, stops, key } = chart(f, 120);
+    root.querySelector('[data-trend-view="data"]').click();
+    root.querySelector('.trend-next-page').click();
+    for (const [name, step] of [['ArrowDown', 1], ['ArrowRight', 1]]) {
+      const from = Number(stops()[0].dataset.trendRow); assert.ok(from >= 50);
+      stops()[0].focus(); key(name);
+      assert.equal(Number(f.focused().dataset.trendRow), from + step);
+    }
+    root.querySelector('.trend-next-page').click();
+    stops()[0].focus(); key('ArrowUp');
+    assert.equal(Number(f.focused().dataset.trendRow), 99, 'the last row of the page before, not the first page');
+  } finally { f.close(); }
+});
+
+test('another disk for good: one paragraph, no second one with other advice', async () => {
+  const f = await setup({ backend_entry_id: 'entry-1', backend_source: 'auto', measured_history: undefined });
+  try {
+    f.card._usesNativeStorage = () => true;
+    f.card._nativeItem = () => ({ error: 'source_replaced', current: null, forecast: { reason: 'source_replaced' }, source: {} });
+    assert.equal(f.card._nativeForecastHtml(true), '');
+    f.card._nativeItem = () => ({ error: 'source_unavailable', current: null, forecast: { reason: 'source_unavailable' }, source: {} });
+    assert.match(f.card._nativeForecastHtml(true), /Fill forecast/);
+  } finally { f.close(); }
+});
+
 for (const language of ['en', 'pl']) test(`one wording for a value that was not read, on every tab (${language})`, async () => {
   const f = await setup({ tabs: ['overview', 'trend', 'files', 'addons', 'backups'] }, { language });
   try {

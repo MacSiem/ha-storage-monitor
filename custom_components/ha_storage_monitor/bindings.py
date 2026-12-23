@@ -3,7 +3,8 @@ from __future__ import annotations
 
 from uuid import uuid4
 
-from .filesystem import config_mountpoint, other_filesystem, same_disk, same_unselected
+from .filesystem import (config_mountpoint, not_mounted, other_filesystem, same_disk, same_system_folder,
+                         same_unselected)
 
 _KEYS = ("mountpoint", "root", "major_minor", "fstype", "device")
 # Size and own ID of the filesystem: they tell a returned disk from another one.
@@ -26,6 +27,7 @@ def confirm_bindings(inventory, selected, previous, unselected=(), config_dir=No
     A binding that is kept is returned as saved; the runtime notices a new device
     number itself, starts a new segment and saves the number. The disk that holds the
     configuration (``config_dir``) keeps its ID whatever it is now, see sample_source.
+    A selected disk whose empty mount folder is all that is seen now is not connected.
     """
     if (not isinstance(selected, (list, tuple)) or not 1 <= len(selected) <= 32
             or any(not isinstance(path, str) for path in selected)
@@ -37,7 +39,7 @@ def confirm_bindings(inventory, selected, previous, unselected=(), config_dir=No
         if path in by_path:
             raise ValueError("ambiguous_source_inventory")
         by_path[path] = item
-    home = config_mountpoint(by_path, config_dir) if config_dir else None
+    system = by_path.get(config_mountpoint(by_path, config_dir)) if config_dir else None
     output = []
     for path in selected:
         item = by_path.get(path)
@@ -50,13 +52,17 @@ def confirm_bindings(inventory, selected, previous, unselected=(), config_dir=No
         identity = tuple(item.get(key) for key in _KEYS)
         if any(not isinstance(value, str) or not value for value in identity):
             raise ValueError("invalid_source_identity")
-        if path == home:
+        if item is system:
             old = next((saved for saved in (*previous, *reversed(unselected)) if saved.get("mountpoint") == path), None)
         else:
             old = (_one(saved for saved in previous if tuple(saved.get(key) for key in _KEYS) == identity
                         and not other_filesystem(saved, item))
                    or _one(saved for saved in previous if same_disk(saved, item))
-                   or next((saved for saved in reversed(unselected) if same_unselected(saved, item)), None))
+                   or next((saved for saved in (*previous, *reversed(unselected))
+                            if same_system_folder(saved, item, system)), None)
+                   or next((saved for saved in reversed(unselected) if same_unselected(saved, item)), None)
+                   or _one(saved for saved in previous if saved.get("mountpoint") == path
+                           and not_mounted(saved, item, system)))
         output.append({**old, "label": path} if old else {
             **{key: item[key] for key in _KEYS},
             **{key: item[key] for key in _FACTS if item.get(key) is not None},

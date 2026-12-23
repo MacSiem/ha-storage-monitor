@@ -218,3 +218,67 @@ async def test_removing_the_integration_removes_its_set_aside_files(hass, host):
     assert await hass.config_entries.async_remove(entry.entry_id)
     await hass.async_block_till_done()
     assert not list(storage.glob(f"{DOMAIN}.{entry.entry_id}.notifications*")) and other.exists()
+
+
+HA_OS = {name: f"/supervisor/{name.strip('/')}" for name in ("/media", "/share", "/backup")}
+
+
+@pytest.mark.parametrize("device,number,blocks", [("/dev/sda8", "8:8", 1_000_000), ("/dev/nvme0n1p8", "259:8", 3_000_000)])
+async def test_the_other_folders_of_the_configuration_disk_go_on_after_a_new_installation(hass, host, device, number, blocks):
+    def install(device, number, blocks, fsid):
+        for path, root in {host.home: "/supervisor/homeassistant", **HA_OS}.items():
+            host.mount(path, device, number, "ext4", root=root, blocks=blocks, fsid=fsid)
+
+    install("/dev/sda8", "8:8", 1_000_000, 1)
+    paths = [host.home, *HA_OS]
+    entry = await _create_entry(hass, mountpoints=paths)
+    ids, entities = [_source(entry, index)["source"]["source_uuid"] for index in range(4)], _entities(hass, entry)
+    install(device, number, blocks, 2)
+    await _restart(hass, entry, host)
+    for _ in range(2):
+        for index in range(4):
+            assert (_source(entry, index)["error"], _source(entry, index)["source"]["source_uuid"]) == (None, ids[index])
+            assert len({row["segment_id"] for row in _rows(entry, index)}) >= 2, "no forecast across the change"
+        assert _entities(hass, entry) == entities
+        await _select(hass, entry, *paths)
+
+
+@pytest.mark.parametrize("case", ["usb in a container", "the same letter", "supervisor emergency", "share elsewhere"])
+async def test_a_disk_that_is_not_mounted_is_not_another_disk(hass, host, case):
+    """The empty folder on the system disk shows in its place: nothing to confirm, no second set of sensors."""
+    system = ("/dev/sda1", "8:1") if case == "the same letter" else ("/dev/sda8", "8:8")
+    host.mount(host.home, *(("/dev/sdb1", "8:17") if case == "the same letter" else system), "ext4", root="/data/ha", fsid=1)
+    path, good, root = {
+        "usb in a container": ("/media/usb", ("/dev/sdb1", "8:17", "ext4"), "/mnt/usb"),
+        "the same letter": ("/media/usb", ("/dev/sda1", "8:1", "ext4"), "/mnt/usb"),
+        "supervisor emergency": ("/media/nas", ("//nas/foto", "0:50", "cifs"), "/supervisor/emergency/nas"),
+        "share elsewhere": ("/media/nas", ("nas:/foto", "0:50", "nfs4"), "/"),
+    }[case]
+    host.mount(path, *good, fsid=9, blocks=2_000_000)
+    entry = await _create_entry(hass, mountpoints=[host.home, path])
+    source, entities = _source(entry, 1)["source"]["source_uuid"], _entities(hass, entry)
+    rows = len(_rows(entry, 1))
+    host.mount(host.home, *system, "ext4", root="/data/ha", fsid=1)
+    elsewhere = case == "share elsewhere"
+    host.mount(path, *(("/dev/sdc1", "8:33") if elsewhere else system), "ext4", root=root, fsid=5 if elsewhere else 1)
+    await _restart(hass, entry, host)
+    assert _source(entry, 1)["error"] == "source_unavailable"
+    await _select(hass, entry, host.home, path)
+    assert (_source(entry, 1)["error"], _source(entry, 1)["source"]["source_uuid"]) == ("source_unavailable", source)
+    host.mount(path, *good, fsid=9, blocks=2_000_000)
+    await _restart(hass, entry, host)
+    await _select(hass, entry, host.home, path)
+    assert (_source(entry, 1)["error"], _source(entry, 1)["source"]["source_uuid"]) == (None, source)
+    assert _entities(hass, entry) == entities and len(_rows(entry, 1)) > rows
+
+
+async def test_another_folder_of_the_system_disk_is_a_change_to_confirm(hass, host):
+    host.mount(host.home, "/dev/sda8", "8:8", "ext4", root="/ha", fsid=1)
+    host.mount("/media/data", "/dev/sda8", "8:8", "ext4", root="/first", fsid=1)
+    entry = await _create_entry(hass, mountpoints=[host.home, "/media/data"])
+    source = _source(entry, 1)["source"]["source_uuid"]
+    host.mount("/media/data", "/dev/sda8", "8:8", "ext4", root="/second", fsid=1)
+    await _measure(entry.runtime_data)
+    assert _source(entry, 1)["error"] == "source_replaced"
+    await _select(hass, entry, host.home, "/media/data")
+    assert _source(entry, 1)["error"] is None and _source(entry, 1)["source"]["source_uuid"] != source

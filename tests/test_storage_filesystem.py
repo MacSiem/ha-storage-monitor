@@ -102,8 +102,10 @@ class FilesystemTests(unittest.TestCase):
         # The disk that holds the configuration is the one to watch whatever it is now.
         for change in ({"filesystem_id": "2b"}, {"device": "/dev/nvme0n1p8", "fstype": "btrfs"}):
             self.assertTrue(seen(dict(old, config_dir="/config", **change)))
+            # The same folder of the disk that holds the configuration goes on with it; other disks do not.
+            self.assertTrue(seen(dict(old, config_dir="/srv/homeassistant", **change)))
             with self.assertRaises(self.m.SourceReplaced):
-                seen(dict(old, config_dir="/srv/homeassistant", **change))
+                seen(dict(old, config_dir="/media/My Disk/homeassistant", **change))
 
     def test_remount_during_sampling_rejects_result(self):
         after = {**self.mounts, "/config": dict(self.binding(), mount_id="123")}

@@ -104,6 +104,26 @@ for (const variant of ['full', 'compact']) test(`the phone slept for 3 hours: th
   } finally { f.close(); }
 });
 
+// A house where something changes every 90 seconds; the phone was 2 h behind and gets the right time.
+test('a household member: after the slow clock of the phone is corrected, the age is right again although changes are rare', async () => {
+  const f = await setup({ admin: false, offset: -2 * HOUR, config: { variant: 'compact' } }).push();
+  try {
+    const w = f.dom.window, start = w.performance.now(), real = Date.now(); let passed = 0;
+    w.performance.now = () => start + passed; w.Date.now = () => real + passed + f.phone.offset;
+    const change = seconds => { passed += seconds * 1000;
+      f.hass.states = { ...f.hass.states, [USED]: { ...f.hass.states[USED], last_updated: new Date(real + passed).toISOString() } }; f.card.hass = { ...f.hass }; };
+    const wrong = () => Math.round((f.card._now() - real - passed) / 60000) + 0;
+    for (let i = 0; i < 3; i++) change(10);
+    assert.equal(wrong(), 0);
+    f.phone.offset = 0;
+    change(90); assert.ok(wrong() >= 0, 'not shortened from the first change, which may be old');
+    change(90); change(90);
+    assert.equal(wrong(), 0);
+    for (let i = 0; i < 10; i++) change(90);
+    assert.equal(wrong(), 0);
+  } finally { f.close(); }
+});
+
 test('there is one clock: no age is counted with Date.now()', () => {
   const allowed = /_smonClocks|smonNow = hass|base = Date\.now\(\) - at|Date\.parse\(newest\)|_lastDataFetch|entry\.next|_backAt|const now = Date\.now\(\)(, skew = readAt|;)/;
   const lines = SOURCE.slice(SOURCE.indexOf('const SMON_CLOCK_SKEW_MS')).split('\n').filter(line => line.includes('Date.now()') && !line.trim().startsWith('//'));

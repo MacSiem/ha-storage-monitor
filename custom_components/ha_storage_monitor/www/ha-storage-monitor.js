@@ -2834,7 +2834,7 @@ const SMON_CLOCK_JUMP_MS = 60000;
 const _smonClocks = new WeakMap(), _smonNoConnection = {};
 function smonClock(hass) {
   const owner = hass?.connection && typeof hass.connection === 'object' ? hass.connection : _smonNoConnection;
-  if (!_smonClocks.has(owner)) _smonClocks.set(owner, {skew: 0, answered: false, jumps: 0, base: Date.now() - performance.now(), states: null, newest: '', seenAt: 0});
+  if (!_smonClocks.has(owner)) _smonClocks.set(owner, {skew: 0, answered: false, jumps: 0, probe: null, base: Date.now() - performance.now(), states: null, newest: '', seenAt: 0});
   return _smonClocks.get(owner);
 }
 const smonNow = hass => Date.now() + smonClock(hass).skew;
@@ -2853,8 +2853,9 @@ function smonWatchClock(hass) {
   if (Math.abs(moved) > SMON_CLOCK_JUMP_MS) {
     if (moved < 0) clock.skew -= moved;
     // What comes first after the pause may be older than the pause.
-    clock.jumps++; clock.seenAt = -Infinity;
+    clock.jumps++; clock.seenAt = -Infinity; clock.probe = null;
   }
+  if (hass?.connection?.connected === false) clock.probe = null;
   const states = hass?.states;
   if (!states || states === clock.states) return clock;
   let newest = clock.newest;
@@ -2863,8 +2864,16 @@ function smonWatchClock(hass) {
     const skew = Date.parse(newest) - Date.now();
     // Home Assistant's clock is at least at its newest change. It is not much later when
     // that change has just come, which is known only while the card follows the changes.
-    const live = clock.newest && at - clock.seenAt < SMON_CLOCK_JUMP_MS;
-    if (skew > clock.skew + SMON_CLOCK_SKEW_MS || (live && !clock.answered && skew < clock.skew - SMON_CLOCK_SKEW_MS)) clock.skew = skew;
+    let live = clock.newest && at - clock.seenAt < SMON_CLOCK_JUMP_MS, lower = skew;
+    // Changes that come rarely: a change never comes before it happened, so the highest
+    // difference since the pause or the connection is right once a later change confirms it.
+    if (clock.newest) {
+      if (!clock.probe) clock.probe = {at, skew};
+      clock.probe.skew = Math.max(clock.probe.skew, skew);
+      if (!live && at - clock.probe.at >= SMON_CLOCK_JUMP_MS) { live = true; lower = clock.probe.skew; }
+    }
+    if (skew > clock.skew + SMON_CLOCK_SKEW_MS) clock.skew = skew;
+    else if (live && !clock.answered && lower < clock.skew - SMON_CLOCK_SKEW_MS) clock.skew = lower;
     clock.newest = newest;
   }
   clock.states = states; clock.seenAt = at;
@@ -2922,8 +2931,9 @@ function smonSizesError(error) {
   if (/\b404\b|not found/i.test(text)) return 'missing';
   return error?.code === 'timeout' || (error?.code === 'unknown_error' && !text) ? 'timeout' : 'failed';
 }
-async function smonReadAddonSizes(hass) {
-  const state = smonAddonSizes(hass);
+async function smonReadAddonSizes(hass, addons) {
+  // An empty folder is left out of the answer, and so is an add-on installed later: remember who was there.
+  const state = smonAddonSizes(hass), listed = new Set(addons.map(addon => addon.slug));
   if (state.reading) return;
   const run = state.reading = {};
   const paint = () => { for (const card of _smonCards) if (card._hass?.connection === hass.connection) card._updateContent(); };
@@ -2938,8 +2948,9 @@ async function smonReadAddonSizes(hass) {
   } catch (reason) { error = smonSizesError(reason); }
   clearTimeout(timer);
   if (state.reading !== run) return;
-  Object.assign(state, bytes ? {bytes, at: smonNow(hass), old: false} : {});
-  Object.assign(state, {reading: null, error});
+  Object.assign(state, bytes ? {bytes, listed, at: smonNow(hass)} : {});
+  // Also after a failure: the next try is started by a button, not by opening the list again.
+  Object.assign(state, {reading: null, error, old: false});
   paint();
 }
 
@@ -3611,6 +3622,8 @@ class HAStorageMonitor extends HTMLElement {
     try { if (item) result = _StorageBackend.forecastView(item, {nowMs: this._now()}); } catch (_) {}
     if (!result || result.fullInDays === null) {
       const reason = result?.reason;
+      // The status above already says that another disk is here and what to do.
+      if (item?.error === 'source_replaced') return '';
       // 5.4.6: the same words as the household view: since when, when the first
       // estimate can come, and whether anything needs to be done.
       const start = result?.raw?.window?.start;
@@ -4434,6 +4447,8 @@ class HAStorageMonitor extends HTMLElement {
     root.querySelectorAll('[data-trend-row]').forEach(button => button.addEventListener('click', () => {
       this._trendSelected = Number(button.dataset.trendRow); this._paintTrend();
     }));
+    // What the arrows start from: the measurement with the focus, else the selected one.
+    const from = target => Number(target.closest?.('[data-trend-row]')?.dataset.trendRow ?? this._trendSelected ?? NaN);
     const select = index => {
       const rows = this._trendResult?.rows || [];
       if (!rows.length) return;
@@ -4447,8 +4462,9 @@ class HAStorageMonitor extends HTMLElement {
     root.querySelector('.trend-next-page')?.addEventListener('click', () => { this._trendPage++; this._paintTrend(); });
     root.querySelector('.storage-history')?.addEventListener('keydown', event => {
       if (event.target.matches?.('select,input')) return;
-      const down = this._trendView === 'data' && event.target.matches?.('[data-trend-row]') ? {ArrowUp: (this._trendSelected ?? 0) - 1, ArrowDown: (this._trendSelected ?? -1) + 1} : {};
-      const indices = {...down, ArrowLeft: (this._trendSelected ?? 0) - 1, ArrowRight: (this._trendSelected ?? -1) + 1,
+      const at = from(event.target), previous = (at || 0) - 1, next = (Number.isNaN(at) ? -1 : at) + 1;
+      const down = this._trendView === 'data' && event.target.matches?.('[data-trend-row]') ? {ArrowUp: previous, ArrowDown: next} : {};
+      const indices = {...down, ArrowLeft: previous, ArrowRight: next,
         Home: 0, End: (this._trendResult?.rows.length || 1) - 1};
       if (Object.hasOwn(indices, event.key)) { event.preventDefault(); select(indices[event.key]); }
     });
@@ -4488,12 +4504,12 @@ class HAStorageMonitor extends HTMLElement {
 
   // The sizes read on request, laid over the add-on list at render time like the database size.
   _withAddonSizes(d) {
-    const sizes = d?.source === 'supervisor' && Array.isArray(d.addons) ? smonAddonSizes(this._hass).bytes : null;
+    const {bytes: sizes, listed} = d?.source === 'supervisor' && Array.isArray(d.addons) ? smonAddonSizes(this._hass) : {};
     if (!sizes) return d;
-    const addons = d.addons.map(addon => ({...addon, size: (sizes.get(addon.slug) || 0) / 2 ** 20, measured: true}));
+    const addons = d.addons.map(addon => ({...addon, size: (sizes.get(addon.slug) || 0) / 2 ** 20, measured: sizes.has(addon.slug) || listed.has(addon.slug)}));
     const size = addons.reduce((sum, addon) => sum + addon.size, 0);
     return {...d, addons, totalAddonsMB: size, categories: d.categories.map(category => category.name !== 'Add-ons' ? category :
-      {...category, size, items: addons, measured: d.addonsAvailable, addonData: true})};
+      {...category, size, items: addons, measured: d.addonsAvailable, partial: category.partial || addons.some(addon => !addon.measured), addonData: true})};
   }
 
   _canReadAddonSizes() {
@@ -4505,7 +4521,7 @@ class HAStorageMonitor extends HTMLElement {
     const state = smonAddonSizes(this._hass);
     if (!this._sizesWanted || this._activeTab !== 'addons' || this._cleanupOpen || !this._canReadAddonSizes()) return;
     this._sizesWanted = false;
-    if (!state.reading && (state.old || !state.bytes && !state.error)) smonReadAddonSizes(this._hass);
+    if (!state.reading && (state.old || !state.bytes && !state.error)) smonReadAddonSizes(this._hass, this._storageData.addons);
   }
 
   _addonSizesNote() {
@@ -5776,7 +5792,7 @@ ${STORAGE_PRESENTATION_CSS}
     // Household rows open Home Assistant's entity details; nothing is requested.
     this.shadowRoot.getElementById('content')?.addEventListener('click', event => {
       if (event.target.closest?.('[data-smon-retry]')) { this._refreshStorageData(); return; }
-      if (event.target.closest?.('[data-smon-sizes]')) { if (this._canReadAddonSizes()) smonReadAddonSizes(this._hass); return; }
+      if (event.target.closest?.('[data-smon-sizes]')) { if (this._canReadAddonSizes()) smonReadAddonSizes(this._hass, this._storageData.addons); return; }
       const row = event.target.closest?.('[data-smon-entity]');
       if (row && !this._isAdmin()) SMON_L.fireTapAction(this, {kind: 'more-info', entityId: row.dataset.smonEntity}, null);
     });

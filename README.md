@@ -262,11 +262,13 @@ events and labels the result partial. Data pages show 50 events at a time.
 - **Unselected and selected again** in the integration options: the disk gets
   its old ID, sensors and history back (measurements are kept for 30 days).
   Up to 128 unselected disks are remembered. Beyond that, disks without any history or
-  sensors left are forgotten first, then the oldest; the Home Assistant log names each one.
+  sensors left are forgotten first, then the oldest; the Home Assistant log names
+  each forgotten disk that still had history or sensors.
 - **The disk with the Home Assistant configuration** is always the same one for the
   integration. After you install Home Assistant OS again and restore a backup, or move to a
   new or bigger disk, its ID, sensors, history and notifications go on by
-  themselves; only the forecast starts again.
+  themselves; only the forecast starts again. The same goes for the other folders on that disk,
+  such as `/media`, `/share` and `/backup` of Home Assistant OS.
 - **Another device number** (a USB disk plugged in again, a network share mounted
   again): the disk keeps its ID and history when the mount point, the folder on the
   disk, the filesystem type and the device or share name are the same, and either the
@@ -277,6 +279,10 @@ events and labels the result partial. Data pages show 50 events at a time.
   the card says so: open Settings → Devices & services → Storage Monitor → Configure,
   leave the place selected and submit; the new disk gets a new ID and its own history.
   If the previous disk comes back, its measurements go on.
+- **A disk or network share that is only away**, while its empty folder on the system disk
+  shows in its place (for example a USB disk not mounted before a container started), counts as
+  *unavailable*, not as another disk. It keeps its ID, also when you submit the options, and
+  goes on when it is back. To measure that folder instead, unselect it, submit, and select it again.
 - **Disks that cannot be told apart.** ext2, ext3, ext4 and btrfs disks are recognised by
   the ID of their filesystem. Other types (exFAT, FAT, NTFS, XFS) have no such ID
   here. **If you swap two such disks of the same type and exactly the same size, Storage

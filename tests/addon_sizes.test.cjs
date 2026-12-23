@@ -130,6 +130,38 @@ test('a failed Refresh keeps the earlier sizes and says so', async () => {
   } finally { f.close(); }
 });
 
+test('an add-on installed after the measurement is not measured, not empty', async () => {
+  const addons = [...ADDONS], f = await (await setup({ addons }).start()).open('addons');
+  try {
+    addons.push({ slug: 'new_one', name: 'New add-on', state: 'started', version: '1.0' });
+    f.cards[0]._loadStorageData({ background: true }); await f.settle();
+    const rows = Object.fromEntries(f.rows());
+    assert.deepEqual([rows['New add-on'], rows['Terminal & SSH'], rows.InfluxDB], ['Not measured', '0 B', '2.0 GiB']);
+    assert.equal(f.cards[0]._withAddonSizes(f.cards[0]._storageData).categories.find(item => item.name === 'Add-ons').partial, true);
+    await f.cards[0]._refreshStorageData(); await f.settle();
+    assert.equal(Object.fromEntries(f.rows())['New add-on'], '0 B', 'Refresh measures it');
+  } finally { f.close(); }
+});
+
+for (const [name, error] of [['timeout', { code: 'unknown_error', message: '' }], ['no address', { code: 'unknown_error', message: '404: Not Found' }], ['error', { code: 'unknown_error', message: 'x' }]])
+  test(`after Refresh a failed measurement (${name}) starts again only with a button, not with every visit`, async () => {
+    const f = await (await setup().start()).open('addons');
+    try {
+      f.answer = () => Promise.reject(error);
+      await f.open('overview'); await f.cards[0]._refreshStorageData(); await f.settle();
+      await f.open('addons');
+      assert.equal(f.asked().length, 2, 'Refresh allows one new measurement');
+      for (let i = 0; i < 3; i++) { await f.open('overview'); await f.open('addons'); }
+      assert.equal(f.asked().length, 2);
+      f.note().querySelector('button').click(); await f.settle();
+      assert.equal(f.asked().length, 3, 'Try again');
+      await f.open('overview'); await f.open('addons');
+      assert.equal(f.asked().length, 3);
+      await f.cards[0]._refreshStorageData(); await f.settle();
+      assert.equal(f.asked().length, 4, 'Refresh');
+    } finally { f.close(); }
+  });
+
 test('nobody else starts the measurement: a household member, an empty list, the Integration view', async () => {
   for (const options of [{ admin: false }, { addons: [] }]) {
     const f = await setup(options).start();

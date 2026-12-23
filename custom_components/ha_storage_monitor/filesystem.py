@@ -137,6 +137,31 @@ def config_mountpoint(mountpoints, config_dir) -> str | None:
     return max(holding, key=len, default=None)
 
 
+def same_system_folder(saved: dict, seen: dict, system: dict | None) -> bool:
+    """The same folder of the disk that holds the configuration (``system``), as /media and
+    /backup of Home Assistant OS. Like the configuration it goes on after a new installation."""
+    return bool(system and seen.get("major_minor") == system.get("major_minor") and saved.get("root") != "/"
+                and saved.get("root") == seen.get("root") and saved.get("mountpoint") == seen.get("mountpoint")
+                and saved.get("fstype") not in _NETWORK)
+
+
+def not_mounted(saved: dict, seen: dict, system: dict | None) -> bool:
+    """The saved disk is away and its empty mount folder shows through, not another disk.
+
+    A container then sees the system disk under a folder meant for a USB disk, and the
+    Supervisor puts a local folder in the place of a network share that does not answer.
+    """
+    if saved.get("fstype") in _NETWORK:
+        return seen.get("fstype") not in _NETWORK
+    if not system or seen.get("major_minor") != system.get("major_minor"):
+        return False
+    # Another folder of the system disk, chosen by the user, is no disk that is away.
+    was_system = (saved.get("major_minor") == seen.get("major_minor") or saved.get("device") == seen.get("device")) and (
+        _same_filesystem(saved, seen) or not other_filesystem(saved, seen)
+        and saved.get("total_bytes") in (None, seen.get("total_bytes")))
+    return not was_system
+
+
 def same_binding(saved: dict, seen: dict) -> bool:
     return _binding_identity(saved) == _binding_identity(seen)
 
@@ -191,18 +216,18 @@ def sample_source(binding: dict, *, read_mounts: Callable = read_mounts,
     With ``config_dir`` in the binding, the disk that holds the Home Assistant
     configuration is always accepted. There is exactly one, the configuration came
     with it or was restored to it, so after a new installation of the system (a new
-    filesystem ID) or a move to another disk it is still the same thing to watch.
+    filesystem ID) or a move to another disk it is still the same thing to watch. The same
+    goes for the other folders of that disk (same_system_folder).
     """
     try:
         path = binding.get("mountpoint")
         mounts = read_mounts()
         before = mounts.get(path)
-        home = "config_dir" in binding and config_mountpoint(mounts, binding["config_dir"]) == path
+        system = mounts.get(config_mountpoint(mounts, binding["config_dir"])) if "config_dir" in binding else None
         if before is None:
             raise SourceUnavailable("source_not_mounted")
         unchanged = same_binding(binding, before)
-        if not home and not unchanged and not _same_place(binding, before):
-            raise SourceReplaced("source_binding_changed")
+        home = system is before or same_system_folder(binding, before, system)
         namespace_before = namespace()
         stat_before = stat(path)
         if not stat_mode.S_ISDIR(stat_before.st_mode):
@@ -234,6 +259,8 @@ def sample_source(binding: dict, *, read_mounts: Callable = read_mounts,
         seen = {**before, "total_bytes": total, "filesystem_id": own_id}
         # Another disk must not go on with this history, also when it got the same number.
         if not home and (other_filesystem(binding, seen) or not unchanged and not same_disk(binding, seen)):
+            if not_mounted(binding, seen, system):
+                raise SourceUnavailable("source_not_mounted")
             raise SourceReplaced("source_binding_changed")
         return {"timestamp": measured_at, "identity": identity,
                 "total_bytes": total, "used_bytes": used, "free_bytes": free,
