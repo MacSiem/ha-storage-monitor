@@ -426,3 +426,57 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ForecastPerMeasurementTests(unittest.IsolatedAsyncioTestCase):
+    """One estimate per measurement, however many sensors read it."""
+
+    async def test_reads_reuse_the_estimate_of_the_latest_measurement(self):
+        runtime = importlib.import_module(f"{PKG}.runtime")
+        now = [BASE]
+        bindings = [{"source_uuid": name, "binding_revision": "1", "mountpoint": "/" + name} for name in ("a", "b")]
+
+        async def sampler(binding):
+            used = 100 + int((now[0]-BASE)//1800)
+            return {"timestamp": now[0], "identity": binding["mountpoint"], "used_bytes": used,
+                    "total_bytes": 1000, "free_bytes": 1000-used, "reserved_bytes": 0}
+
+        async def save(payload):
+            pass
+
+        engine = runtime.StorageRuntime(bindings, sampler, save, clock=lambda: now[0])
+        await engine.start(None, file_exists=False)
+        calls, original = [], runtime.forecast
+
+        def counted(samples, *, now):
+            calls.append(now)
+            return original(samples, now=now)
+
+        runtime.forecast = counted
+        try:
+            for step in range(50):
+                now[0] = BASE+step*1800
+                await engine.refresh()
+            self.assertEqual(len(calls), 100, "one per disk and measurement")
+            calls.clear()
+            measured = now[0]
+            for later in range(0, 1800, 60):
+                now[0] = measured+later
+                first = engine.status("a")["sources"]
+                both = engine.status()["sources"]
+                self.assertEqual([item["source"]["source_uuid"] for item in first], ["a"])
+                self.assertEqual(both[0], first[0])
+                self.assertEqual(both[0]["forecast"]["calculated_at"], measured)
+                self.assertGreater(both[0]["forecast"]["full_in_days"], 0)
+            self.assertEqual(calls, [])
+            # A caller's copy is its own, and an old or future reading is still told apart.
+            both[0]["forecast"]["full_in_days"] = -1
+            self.assertGreater(engine.status()["sources"][0]["forecast"]["full_in_days"], 0)
+            now[0] = measured+3601
+            self.assertEqual(engine.status()["sources"][0]["forecast"]["reason"], "stale")
+            now[0] = measured-1
+            self.assertEqual(engine.status()["sources"][0]["forecast"]["reason"], "future_clock")
+            now[0] = measured+60
+            self.assertGreater(engine.status()["sources"][0]["forecast"]["full_in_days"], 0)
+        finally:
+            runtime.forecast = original

@@ -33,6 +33,11 @@
 - The small sizes use the warning and error tint of the shared card layout, so their text stays readable.
 - A setup that fails no longer leaves parts of the integration running or the card resource changed.
 - Add-on and integration states, ranking numbers, category labels, notes and the active tab have stronger contrast in the light and dark theme, so they are easy to read.
+- The time-to-full estimate is calculated once for each new measurement and then reused. Before, every read of every sensor calculated it again for all disks, and with several disks Home Assistant warned that an update took too long.
+- A phone or computer whose clock is wrong no longer shows a fresh reading as too old or unavailable: the age of an Integration reading is counted on the Home Assistant clock.
+- A household member whose card opens while the integration is disabled no longer reads that it is not set up: the card waits for Home Assistant's answer and then says why there is no data.
+- On a Polish card add-on and integration states, how an integration was added and the backup type are Polish words instead of codes such as *started*, *loaded* or *partial*. English shows the codes without underscores. The tab is now called *Dodatki (aplikacje) i integracje*.
+- The card builds the date and number formats once, not with every state change in Home Assistant.
 
 **Changed**
 

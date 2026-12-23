@@ -50,6 +50,8 @@ class StorageRuntime:
         self._histories = {}
         self._failures = {}
         self._current, self._errors, self._identities, self._attempts = {}, {}, {}, {}
+        # Per source: (history, calculated at, valid until, forecast).
+        self._forecasts = {}
         self._segments = {source: uuid4().hex for source in identifiers}
         # Last stored sample per source whose segment the first new sample may continue.
         self._resume = {}
@@ -255,15 +257,44 @@ class StorageRuntime:
                 raise RuntimeUnavailable("storage_error") from err
             self._histories, self._failures = histories, failures
             self._current, self._errors = current, errors
+            # Estimate the new measurements here, one disk per turn of the event
+            # loop, so the reads that follow only look the results up.
+            for binding in self.bindings:
+                await asyncio.sleep(0)
+                if not self._active:
+                    return
+                self._forecast(binding["source_uuid"], self._clock())
 
-    def status(self):
-        """Fresh DTO from acknowledged state. Caller applies current admin ACL."""
+    def _forecast(self, source, now):
+        """One estimate per measurement: every read of every sensor shares it.
+
+        It stays as calculated until there are new samples, the latest one is
+        more than an hour old, or the clock went back.
+        """
+        history = self._histories[source]
+        cached = self._forecasts.get(source)
+        if cached and cached[0] is history and cached[1] <= now <= cached[2]:
+            return dict(cached[3])
+        result = forecast(history.samples, now=now)
+        latest = history.samples[-1].measured_at if history.samples else None
+        if latest is None or latest <= now:
+            until = latest+3600 if latest is not None and now <= latest+3600 else now+3600
+            self._forecasts[source] = (history, now, until, result)
+        return dict(result)
+
+    def status(self, source_uuid=None):
+        """Fresh DTO from acknowledged state. Caller applies current admin ACL.
+
+        With ``source_uuid`` only that disk is in ``sources``.
+        """
         self._require_active()
         now = self._clock()
         sources = []
         for binding in self.bindings:
             source = binding["source_uuid"]
-            result = forecast(self._histories[source].samples, now=now)
+            if source_uuid is not None and source != source_uuid:
+                continue
+            result = self._forecast(source, now)
             current = self._current.get(source)
             reason = self._errors.get(source)
             if current and now-current["measured_at"] > 3600:

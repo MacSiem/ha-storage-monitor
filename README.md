@@ -56,7 +56,10 @@ has the Supervisor.** The card needs no configuration:
 
 With the Integration, the card reads the latest sample: each filesystem is
 sampled every 30 minutes, and Refresh does not measure again. The status line
-says how old the shown sample is and when the next one is due. The add-on and
+says how old the shown sample is and when the next one is due. The age and the
+time-to-full estimate use the Home Assistant clock, so a wrong clock on a phone
+does not make a reading look old; the estimate is calculated once for each new
+sample. The add-on and
 backup lists come only from the Supervisor read; with the Integration or a
 sensor pair the tabs say where Home Assistant lists them (Settings → Apps,
 Add-ons in older Home Assistant, and Settings → System → Backups) and offer
@@ -657,7 +660,7 @@ administratora, Odśwież i przeglądu porządkowania. Wolne obliczone
 z pary encji nie jest trzecim pomiarem. Kategorie Supervisor mają inny zakres
 i nie tworzą pełnego bilansu tego systemu plików. Błędna para nie przełącza dysku.
 
-Zakładki to Przegląd, Dodatki i integracje, Kopie zapasowe, Zasoby i katalogi
+Zakładki to Przegląd, Dodatki (aplikacje) i integracje, Kopie zapasowe, Zasoby i katalogi
 oraz Zmierzona historia. Zapisane `top` rozwija ranking zasobów. Zapisane `cleanup`
 pokazuje Przegląd i informację o jawnej akcji porządkowania. Odczyt zakładki nie
 uruchamia tej akcji. Lista wyboru zastępuje zakładki wyłącznie przy zmierzonej dostępnej

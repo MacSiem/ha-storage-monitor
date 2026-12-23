@@ -2785,6 +2785,23 @@ const smonAskBackend = async (hass, ask, type, entryId) => {
   }
 };
 const smonBackendErrorText = (hass, key, pl) => key === 'not_loaded' ? smonNotLoadedText(hass, pl) : SMON_BACKEND_ERRORS[key]?.[pl ? 1 : 0] || '';
+// The integration's reading times are on Home Assistant's clock, and the phone's
+// may be off: ages are counted on the clock that dated the answer.
+function smonClockSkew(hass, readAt) {
+  const now = Date.now(), skew = readAt * 1000 - now;
+  if (!Number.isFinite(skew)) return 0;
+  if (skew <= SMON_CLOCK_SKEW_MS) return skew;
+  // An answer from the future: the phone is behind only if Home Assistant's states say so too.
+  return Object.values(hass?.states || {}).some(state => Date.parse(state?.last_updated) > now + SMON_CLOCK_SKEW_MS) ? skew : 0;
+}
+// Intl objects are costly, the profile rarely changes and `hass` does with every state.
+let _smonFormat = null;
+function smonFormatFor(hass) {
+  const locale = hass?.locale || {};
+  const key = JSON.stringify([locale.language, hass?.language, locale.time_format, locale.date_format, locale.number_format, locale.time_zone, hass?.config?.time_zone]);
+  if (_smonFormat?.key !== key) _smonFormat = {key, format: createFormatUi.forHass(hass)};
+  return _smonFormat.format;
+}
 const _smonLive = state => state && !['unavailable', 'unknown', ''].includes(state.state) ? state : null;
 // Recorder database size in MiB, or null when the integration has not measured it.
 function smonDatabaseSize(hass) {
@@ -2795,6 +2812,18 @@ function smonDatabaseSize(hass) {
   return {mib: bytes / 2 ** 20, engine};
 }
 
+// Polish words for the codes of add-ons, integrations and backups.
+const SMON_CODE_WORDS = {
+  unknown: 'nieznany', started: 'uruchomiony', stopped: 'zatrzymany', startup: 'uruchamia się', error: 'błąd',
+  loaded: 'wczytana', not_loaded: 'niewczytana', setup_error: 'błąd konfiguracji', setup_retry: 'ponawia konfigurację',
+  setup_in_progress: 'trwa konfiguracja', migration_error: 'błąd migracji', failed_unload: 'błąd wyłączania', unload_in_progress: 'trwa wyłączanie',
+  full: 'pełna', partial: 'częściowa',
+  user: 'dodana ręcznie', import: 'z konfiguracji YAML', onboarding: 'przy pierwszym uruchomieniu', system: 'systemowa', ignore: 'pominięta',
+  zeroconf: 'wykryta w sieci', ssdp: 'wykryta w sieci', dhcp: 'wykryta w sieci', homekit: 'wykryta w sieci', mqtt: 'wykryta przez MQTT',
+  bluetooth: 'wykryta przez Bluetooth', usb: 'wykryta na USB', hassio: 'z dodatku', discovery: 'wykryta automatycznie',
+  integration_discovery: 'wykryta automatycznie',
+};
+
 // Card sizes (button / tile / compact / full) from the shared layout module.
 // No `variant` keeps the 5.3 full card byte for byte.
 const SMON_L = createCardLayoutV1();
@@ -2803,7 +2832,7 @@ const SMON_SMALL = ['button', 'tile', 'compact'];
 const SMON_TABS = ['overview', 'addons', 'backups', 'files', 'trend'];
 const SMON_LAYOUT = {
   tabs: SMON_TABS, defaultTab: 'overview',
-  tabLabels: {overview:{en:'Overview', pl:'Przegląd'}, addons:{en:'Add-ons and integrations', pl:'Dodatki i integracje'},
+  tabLabels: {overview:{en:'Overview', pl:'Przegląd'}, addons:{en:'Add-ons and integrations', pl:'Dodatki (aplikacje) i integracje'},
     backups:{en:'Backups', pl:'Kopie zapasowe'}, files:{en:'Resources', pl:'Zasoby'}, trend:{en:'Measured history', pl:'Zmierzona historia'}},
   quickActions: [{id:'refresh', label:{en:'Refresh now', pl:'Odśwież teraz'}, default:true}],
   // Keys read before 5.4 never start throwing; the card keeps its own handling.
@@ -2876,7 +2905,7 @@ function smonExplainUnknown(hass, key, state, now = Date.now()) {
       'Nie ma aktualnego odczytu tego systemu plików, więc nie ma prognozy. Wróci po następnym odczycie (co 30 minut).')};
     if (['insufficient_samples', 'insufficient_span', 'no_samples', 'awaiting_sample'].includes(reason) || !reason) {
       const since = Number(state.attributes?.collecting_since);
-      const format = createFormatUi.forHass(hass);
+      const format = smonFormatFor(hass);
       const at = ms => format.date(new Date(ms).toISOString(), true) + ' ' + format.clock(new Date(ms).toISOString());
       if (Number.isFinite(since) && since > 0) {
         const ready = since * 1000 + SMON_FIRST_ESTIMATE_MS;
@@ -2943,7 +2972,7 @@ function smonSummary(hass, config = {}, snapshot = null, state = null) {
   const t = (en, polish) => pl ? polish : en;
   const title = typeof config?.title === 'number' ? String(config.title) : typeof config?.title === 'string' ? config.title.trim() : '';
   const name = title && title !== 'Storage Monitor' ? title : t('Disk', 'Dysk');
-  const format = createFormatUi.forHass(hass);
+  const format = smonFormatFor(hass);
   const data = snapshot || smonEntitySnapshot(hass);
   const why = state || (data.notLoaded ? smonStarting(hass) ? 'starting' : 'not_loaded' : null);
   if (why === 'starting' || why === 'asking') return {icon:'mdi:harddisk', name, value:why === 'starting' ? smonStartingText(pl) : t('Loading…', 'Wczytywanie…'),
@@ -3048,7 +3077,7 @@ class HAStorageMonitor extends HTMLElement {
   set hass(hass) {
     try {
       const previousFormat = this._formatKey;
-      this._formatKey = createFormatUi.forHass(hass).key;
+      this._formatKey = smonFormatFor(hass).key;
       if (!this._themeApplied || this._themeSource !== hass?.themes || this._themeSelected !== hass?.selectedTheme) this._applyTheme(hass);
     const previousLanguage = this._lang;
     const admin = hass?.user?.is_admin === true && hass.user.is_active !== false;
@@ -3317,6 +3346,9 @@ class HAStorageMonitor extends HTMLElement {
       (!this._hasCapacitySelection() && components.includes('ha_storage_monitor') && !components.includes('hassio'));
   }
 
+  // Now on Home Assistant's clock, as far as the last answer of the integration tells.
+  _now() { return Date.now() + (this._usesNativeStorage() ? this._clockSkew || 0 : 0); }
+
   _backendMissing() { return ['not_loaded', 'integration_required'].includes(this._nativeError); }
 
   // The integration's entities are live but its last answer was "not loaded"
@@ -3354,7 +3386,11 @@ class HAStorageMonitor extends HTMLElement {
     if (known?.value === 'disabled' || known?.value === 'not_loaded') return known.value;
     if (known?.value === 'absent') return admin && !broken ? null : 'absent';
     if (broken) return 'not_loaded';
-    return !admin && known?.wire && !known.failures && !known.value ? 'asking' : null;
+    // A household member's card does not say "not set up" before Home Assistant has answered.
+    if (admin || known?.value) return null;
+    // Still unanswered after a failed try: without the integration among the components it is not running here.
+    if (known?.failures) return smonCardOnly(hass) && !hass.config.components.includes('hassio') ? 'not_loaded' : null;
+    return hass.connection && typeof hass.callWS === 'function' && hass.user && hass.user.is_active !== false ? 'asking' : null;
   }
 
   // A disabled integration has no entities after a restart, exactly like one that
@@ -3418,7 +3454,7 @@ class HAStorageMonitor extends HTMLElement {
   _nativeReason() {
     let reason = this._nativeError || this._nativeItem()?.error;
     const measured = this._nativeItem()?.current?.measured_at;
-    if (!reason && Number.isFinite(measured) && (measured * 1000 > Date.now() + SMON_CLOCK_SKEW_MS || Date.now() - measured * 1000 > 3600000)) reason = 'stale';
+    if (!reason && Number.isFinite(measured) && (measured * 1000 > this._now() + SMON_CLOCK_SKEW_MS || this._now() - measured * 1000 > 3600000)) reason = 'stale';
     if (reason === 'source_selection_required') return this._label('Choose the filesystem to display.', 'Wybierz system plików do wyświetlenia.');
     if (reason === 'selected_source_missing') return this._label('The selected filesystem is unavailable. Choose a source explicitly.', 'Wybrany system plików jest niedostępny. Wybierz źródło ponownie.');
     if (reason === 'not_loaded' || SMON_BACKEND_ERRORS[reason]) return smonBackendErrorText(this._hass, reason, this._lang === 'pl');
@@ -3436,7 +3472,7 @@ class HAStorageMonitor extends HTMLElement {
   // value is and when the next one is due, so an unchanged value is expected.
   _nativeSampleAge(measured) {
     if (!Number.isFinite(measured)) return '';
-    const now = Date.now(), at = measured * 1000, next = at + SMON_SAMPLE_MS;
+    const now = this._now(), at = measured * 1000, next = at + SMON_SAMPLE_MS;
     const minutes = Math.max(0, Math.floor((now - at) / 60000)), clock = time => this._formatUi().clock(time);
     const age = minutes < 1 ? this._label('less than a minute ago', 'sprzed mniej niż minuty')
       : this._label(minutes + ' min ago', 'sprzed ' + minutes + ' min');
@@ -3451,14 +3487,14 @@ class HAStorageMonitor extends HTMLElement {
     if (!this._usesNativeStorage() || this._hass?.user?.is_admin !== true || !this._storageOnline()) return '';
     const item = this._nativeItem();
     let result = null;
-    try { if (item) result = _StorageBackend.forecastView(item, {nowMs: Date.now()}); } catch (_) {}
+    try { if (item) result = _StorageBackend.forecastView(item, {nowMs: this._now()}); } catch (_) {}
     if (!result || result.fullInDays === null) {
       const reason = result?.reason;
       // 5.4.6: the same words as the household view: since when, when the first
       // estimate can come, and whether anything needs to be done.
       const start = result?.raw?.window?.start;
       const message = smonExplainUnknown(this._hass, 'full_in_days', {state: 'unknown',
-        attributes: {reason: reason || 'no_samples', collecting_since: Number.isFinite(start) ? start : null}}).why;
+        attributes: {reason: reason || 'no_samples', collecting_since: Number.isFinite(start) ? start : null}}, this._now()).why;
       return '<span data-native-forecast>' + this._label('Fill forecast: unknown', 'Prognoza zapełnienia: nieznana') +
         (details ? ' · ' + _esc(message) : '') + '</span>';
     }
@@ -3559,7 +3595,8 @@ class HAStorageMonitor extends HTMLElement {
         return Promise.resolve(hass.callWS(message));
       }, 'ha_storage_monitor/status', this._nativeEntryId());
       if (!current()) return;
-      const checked = _StorageBackend.validateStatus(raw, {entryId: entry, nowMs: Date.now()});
+      this._clockSkew = smonClockSkew(this._hass, raw?.read_at);
+      const checked = _StorageBackend.validateStatus(raw, {entryId: entry, nowMs: this._now()});
       if (!checked.entryId) throw new Error('missing_backend_entry_identity');
       const configured = this._config.backend_entry_id;
       this._replacedEntry = configured && entry !== configured ? {configured, entryId: entry} : null;
@@ -3570,7 +3607,7 @@ class HAStorageMonitor extends HTMLElement {
       catch (error) { selectionError = error.message.split(':').at(-1); }
       this._nativeError = selectionError;
       this._storageData = item ? {..._StorageBackend.capacitySnapshot(item, {readAt: checked.readAt}),
-        forecastView: _StorageBackend.forecastView(item, {nowMs: Date.now()})} : null;
+        forecastView: _StorageBackend.forecastView(item, {nowMs: this._now()})} : null;
       this._storageResult = Number.isFinite(this._storageData?.diskTotal) ? 'partial' : 'no_data';
       // Binding metadata became known in this response. Rebind the cache key
       // synchronously; a later HA update must not invalidate this same response.
@@ -3940,7 +3977,7 @@ class HAStorageMonitor extends HTMLElement {
     }
     const hass = this._hass, connection = hass.connection, callWS = hass.callWS;
     const key = this._trendContextKey(), epoch = ++this._trendEpoch;
-    const end = Date.now(), start = end - (this._trendDays === 30 ? 30 : 7) * 86400000;
+    const end = this._now(), start = end - (this._trendDays === 30 ? 30 : 7) * 86400000;
     const c = this._trendConfig();
     const entityIds = [...c.entityIds], scope = {start, end, entityIds, sourceKey: c.sourceKey};
     this._trendState = 'loading';
@@ -4005,7 +4042,7 @@ class HAStorageMonitor extends HTMLElement {
     return pending;
   }
 
-  _formatUi() { return createFormatUi.forHass(this._hass); }
+  _formatUi() { return smonFormatFor(this._hass); }
 
   _trendZone() { return this._formatUi().timeZone; }
 
@@ -4740,6 +4777,7 @@ class HAStorageMonitor extends HTMLElement {
     if (!source || this._detached || this._readsOwnStorage()) return;
     const nativeAllowed = source._hass === this._hass && this._hass?.user?.is_admin === true && this._hass.user.is_active !== false && source._storageOnline();
     this._nativeStatus = nativeAllowed ? source._nativeStatus : null;
+    this._clockSkew = source._clockSkew;
     this._nativeSourceUuid = nativeAllowed ? source._nativeSourceUuid : undefined;
     this._replacedEntry = nativeAllowed ? source._replacedEntry : null;
     this._nativeError = nativeAllowed ? source._nativeError : null;
@@ -4940,7 +4978,7 @@ class HAStorageMonitor extends HTMLElement {
   _smallState() {
     const admin = this._hass?.user?.is_admin === true && this._hass.user.is_active !== false;
     const d = admin && this._storageOnline() ? this._storageData : null;
-    const nativeFresh = d?.source !== 'local_fs_samples' || Number.isFinite(d.measuredAt) && d.measuredAt <= Date.now() + SMON_CLOCK_SKEW_MS && Date.now() - d.measuredAt <= 3600000;
+    const nativeFresh = d?.source !== 'local_fs_samples' || Number.isFinite(d.measuredAt) && d.measuredAt <= this._now() + SMON_CLOCK_SKEW_MS && this._now() - d.measuredAt <= 3600000;
     const valid = d && nativeFresh && !d.permissionDenied && !d.error && !d.noSupervisor &&
       Number.isFinite(d.diskUsed) && d.diskUsed >= 0 && ((Number.isFinite(d.diskTotal) && d.diskTotal > 0 && d.diskUsed <= d.diskTotal) ||
       (d.source === 'ha_entities' && d.diskTotal === null && Number.isFinite(d.diskFree) && d.diskFree >= 0));
@@ -5544,7 +5582,7 @@ ${STORAGE_PRESENTATION_CSS}
           </div>${admin ? `
           <div class="tabs" role="tablist">
             <button class="tab-button active" data-tab="overview" role="tab" aria-label="${this._label('Overview', 'Przegląd')}">${this._label('Overview', 'Przegląd')}</button>
-            <button class="tab-button" data-tab="addons" role="tab" aria-label="${this._label('Addons and Integrations', 'Dodatki i integracje')}">${this._label('Addons & Integrations', 'Dodatki i integracje')}</button>
+            <button class="tab-button" data-tab="addons" role="tab" aria-label="${this._label('Addons and Integrations', 'Dodatki (aplikacje) i integracje')}">${this._label('Addons & Integrations', 'Dodatki (aplikacje) i integracje')}</button>
             <button class="tab-button" data-tab="backups" role="tab" aria-label="${this._label('Backups', 'Kopie zapasowe')}">${this._label('Backups', 'Kopie zapasowe')}</button>
             <button class="tab-button" data-tab="files" role="tab" aria-label="${this._copy('resources')}">${this._copy('resources')}</button>
             <button class="tab-button" data-tab="trend" role="tab" aria-label="${this._label('Measured history', 'Zmierzona historia')}">${this._label('Measured history', 'Zmierzona historia')}</button>
@@ -5664,7 +5702,7 @@ ${STORAGE_PRESENTATION_CSS}
   _doUpdateContent() {
     this._syncRefreshIndicator(); this._syncEntry();
     if (this._storageData?.source === 'local_fs_samples' && (!Number.isFinite(this._storageData.measuredAt) ||
-        this._storageData.measuredAt > Date.now() + SMON_CLOCK_SKEW_MS || Date.now() - this._storageData.measuredAt > 3600000)) {
+        this._storageData.measuredAt > this._now() + SMON_CLOCK_SKEW_MS || this._now() - this._storageData.measuredAt > 3600000)) {
       this._storageData = {...this._storageData, diskUsed:null,diskTotal:null,diskFree:null,diskReserved:null,usedPercent:null};
     }
     this._publishFullView(); this._syncDashboardPlacementV53(); this._syncNativeSurface();
@@ -5975,7 +6013,7 @@ ${STORAGE_PRESENTATION_CSS}
             <th>Status</th>
           </tr></thead>
           <tbody>
-            ${sortedInts.slice(0, 60).map(i => {
+            ${sortedInts.slice(0, 60).map(row => ({...row, source: row.source && this._word(row.source)})).map(i => {
               return `
               <tr>
                 <td>${_esc(i.title || i.domain)}</td>
@@ -5996,7 +6034,12 @@ ${STORAGE_PRESENTATION_CSS}
   _na(kind = 'read') {
     return this._lang === 'pl' ? (kind === 'size' ? 'Nie zmierzono' : kind === 'short' ? '—' : 'Nie odczytano') : 'N/A';
   }
-  _rawState(state) { return state || this._label('unknown', 'nieznany'); }
+  // Supervisor and Home Assistant answer with codes: words for them, never snake_case.
+  _rawState(state) { return this._word(state || 'unknown'); }
+  _word(code) {
+    const words = SMON_CODE_WORDS[code];
+    return words && this._lang === 'pl' ? words : String(code).replace(/_/g, ' ');
+  }
   // 5.4.6: the noun form a count needs (Polish: 1 dzień, 2 dni, 1 dodatek,
   // 2 dodatki, 5 dodatków; a fraction takes the "other" form, 1,5 dnia).
   // forms: {en: [one, other], pl: {one, few, many, other}}.
@@ -6056,7 +6099,7 @@ ${STORAGE_PRESENTATION_CSS}
             <th>${this._label('Visualization', 'Wykres')}</th>
           </tr></thead>
           <tbody>
-            ${d.backups.map(b => `
+            ${d.backups.map(row => ({...row, type: row.type && this._word(row.type)})).map(b => `
               <tr>
                 <td title="${_esc(b.slug)}">${_esc(b.name)}</td>
                 <td>${b.measured === false ? this._na('size') : this._fmtSize(b.size)}</td>
@@ -6306,7 +6349,11 @@ ${STORAGE_PRESENTATION_CSS}
     // HA can reparent this instance after editing without assigning hass again.
     // Discarded measurements stay discarded; reconnect rechecks current authority
     // and starts a fresh request using the framework's existing hass reference.
-    if (!this._detached && !this._deferredInitialRead) return;
+    if (!this._detached && !this._deferredInitialRead) {
+      // `hass` often arrives before the card is on the page and may not change for long after.
+      if (this._hass) this._updateContent();
+      return;
+    }
     this._deferredInitialRead = false;
     this._detached = false;
     if (this._hass) this.hass = this._hass;
@@ -6385,7 +6432,7 @@ class HaStorageMonitorEditor extends HTMLElement {
     const form = this.shadowRoot.querySelector('#smon-layout-form ha-form');
     if (form) form.hass = hass;
     this._nativeEditorGuard?.observe();
-    if (this._nativeEditorStatus && Date.now() - this._nativeEditorStatus.readAt > 3600000) { this._nativeEditorStatus = null; this._render(); }
+    if (this._nativeEditorStatus && Date.now() + (this._clockSkew || 0) - this._nativeEditorStatus.readAt > 3600000) { this._nativeEditorStatus = null; this._render(); }
     this.classList.toggle('bento-dark', hass?.themes?.darkMode === true);
     createUiV3({language}).applyTheme(this);
     const sourceKey = JSON.stringify([hass?.user?.id, hass?.user?.is_admin === true, hass?.user?.is_active !== false, this._editorHistorySources().map(([id, state]) => [id, state.attributes.unit_of_measurement])]);
@@ -6416,7 +6463,8 @@ class HaStorageMonitorEditor extends HTMLElement {
         const {raw, entryId} = await smonAskBackend(this._hass, message => guard.call(token, message, true),
           'ha_storage_monitor/status', this._config.backend_entry_id);
         if (!this.isConnected || !guard.current(token, true)) return;
-        this._nativeEditorStatus = _StorageBackend.validateStatus(raw, {entryId, nowMs: Date.now()});
+        this._clockSkew = smonClockSkew(this._hass, raw?.read_at);
+        this._nativeEditorStatus = _StorageBackend.validateStatus(raw, {entryId, nowMs: Date.now() + this._clockSkew});
       } catch (error) {
         if (this.isConnected && guard.current(token, true)) { this._nativeEditorStatus = null; this._nativeEditorError = smonBackendErrorKey(error) || true; }
       } finally {

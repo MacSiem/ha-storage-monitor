@@ -408,3 +408,47 @@ test('native read clearly from the future (1 h ahead) is still refused', async (
   try { f.mount(); await f.card._loadStorageData(); assert.equal(f.card._nativeError, 'error'); assert.equal(f.card._storageData, null); }
   finally { f.close(); }
 });
+
+// 5.4.7: every time of a reading is on Home Assistant's clock, so a phone whose
+// clock is hours off must not call a fresh reading old or broken.
+const shiftServer = seconds => status => { const item = status.sources[0];
+  status.read_at += seconds; item.current.measured_at += seconds; item.forecast.calculated_at += seconds;
+  item.forecast.measured_at += seconds; item.forecast.window.start += seconds; item.forecast.window.end += seconds; };
+for (const [phone, serverOffset] of [['2 h ahead', -7200], ['2 h behind', 7200]]) for (const variant of ['full', 'compact']) {
+  test(`${variant}: a phone clock ${phone} still shows the measurement and its age`, async () => {
+    const f = fixture({variant, statusTransform: shiftServer(serverOffset)});
+    // What tells a slow phone from a broken answer: HA's states carry the same time.
+    f.hass.states = {'sun.sun': {state: 'above_horizon', attributes: {}, last_updated: new Date(Date.now() + serverOffset * 1000).toISOString()}};
+    try {
+      f.mount(); await f.card._loadStorageData(); f.card._doUpdateContent();
+      assert.equal(f.card._nativeError, null);
+      assert.equal(f.card._storageData?.diskUsed, 94);
+      assert.equal(f.card._smallState().pct, 94);
+      assert.match(f.card._nativeReason(), /Measurement from less than a minute ago/);
+      assert.match(f.card._nativeForecastHtml(), /unknown/);
+      assert.doesNotMatch(f.card.shadowRoot.textContent, /too old|measurement is unavailable|more than an hour old/);
+    } finally { f.close(); }
+  });
+}
+test('a reading that is old on Home Assistant\'s own clock stays old whatever the phone says', async () => {
+  const f = fixture({statusTransform: status => { shiftServer(-7200)(status); status.read_at += 7200; }});
+  try {
+    f.mount(); await f.card._loadStorageData(); f.card._doUpdateContent();
+    assert.equal(f.card._storageData.diskUsed, null);
+    assert.match(f.card._nativeReason(), /too old/);
+  } finally { f.close(); }
+});
+
+test('the profile\'s formats are built once, not with every state change', async () => {
+  const f = fixture({variant: 'compact'});
+  try {
+    f.mount(); await f.card._loadStorageData(); f.card._doUpdateContent();
+    const Intl = f.dom.window.Intl, Original = Intl.DateTimeFormat.prototype.resolvedOptions;
+    let built = 0;
+    Intl.DateTimeFormat.prototype.resolvedOptions = function (...args) { built++; return Original.apply(this, args); };
+    try {
+      for (let i = 0; i < 20; i++) f.card.hass = {...f.hass, states: {'sun.sun': {state: String(i), attributes: {}}}};
+      assert.equal(built, 0);
+    } finally { Intl.DateTimeFormat.prototype.resolvedOptions = Original; }
+  } finally { f.close(); }
+});

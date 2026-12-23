@@ -46,9 +46,8 @@ class _SourceSensor(CoordinatorEntity, SensorEntity):
 
     def _item(self):
         try:
-            return next(item for item in self.coordinator.engine.status()["sources"]
-                        if item["source"]["source_uuid"] == self._source_uuid)
-        except (RuntimeUnavailable, StopIteration):
+            return next(iter(self.coordinator.engine.status(self._source_uuid)["sources"]), None)
+        except RuntimeUnavailable:
             return None
 
     @property

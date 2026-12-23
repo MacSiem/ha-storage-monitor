@@ -728,3 +728,39 @@ test('without a chosen disk the full card asks for it and says nothing about a f
     } finally { f.close(); }
   }
 });
+
+// The frontend hands `hass` to a card before it is on the page, and a quiet
+// Home Assistant may not change it again for long.
+for (const language of ['en', 'pl']) for (const variant of SIZES) {
+  test(`a household member's card opened while the integration is disabled never says "not set up" (${language}, ${variant})`, async () => {
+    let answer;
+    const f = bare({ language, admin: false, config: { variant } }, new Promise(resolve => { answer = resolve; }));
+    f.hass.config = { ...f.hass.config, components: [] };
+    // A card as the frontend builds it: never connected before it gets `hass`.
+    f.card.remove(); f.calls.length = 0;
+    const card = f.dom.window.document.createElement('ha-storage-monitor');
+    card.setConfig({ show_support: false, backend_entry_id: 'entry-1', backend_source: 'auto', variant });
+    card.hass = f.hass; f.dom.window.document.body.append(card); f.card = card;
+    const root = () => card.shadowRoot;
+    const text = () => (root().querySelector('#content') || root().querySelector('.hat-l')).textContent.replace(/\s+/g, ' ').trim();
+    const label = () => root().getElementById('storage-open-full')?.getAttribute('aria-label') || '';
+    const frame = () => new Promise(resolve => f.dom.window.requestAnimationFrame(() => resolve()));
+    await f.settle(); await frame(); await frame();
+    try {
+      const notSetUp = /not set up|nie skonfigurowano|Integracja nieskonfigurowana/;
+      assert.equal(entryReads(f), 1, 'asked as soon as the card is on the page');
+      assert.doesNotMatch(text() + label(), notSetUp, 'nothing is claimed before the answer');
+      answer([{ ...ENTRY, disabled_by: 'user' }]); await f.settle(); await frame();
+      assert.match(text(), language === 'pl' ? /Storage Monitor jest wyłączony/ : /Storage Monitor is disabled/);
+      if (variant === 'full') assert.match(text(), language === 'pl' ? /Poproś administratora/ : /Ask an administrator/);
+    } finally { f.close(); }
+  });
+}
+test('a household member without an answer about the integration is not told that it is not set up', async () => {
+  const f = bare({ admin: false }, new Error('offline'));
+  f.hass.config = { ...f.hass.config, components: [] }; await f.mount(); await f.settle(); f.card._doUpdateContent();
+  try {
+    assert.doesNotMatch(shown(f), /not set up/);
+    assert.match(shown(f), /Ask an administrator to check the integration/);
+  } finally { f.close(); }
+});
