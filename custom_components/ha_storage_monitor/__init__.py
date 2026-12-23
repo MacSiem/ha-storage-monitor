@@ -20,7 +20,7 @@ from .const import DOMAIN, SERVICE_REFRESH, SERVICE_TEST_NOTIFICATION
 from .coordinator import StorageCoordinator
 from .health import used_percent
 from .issues import ISSUE_DATABASE, ISSUE_HISTORY, report_history_unavailable
-from .notifications import async_send_test, async_withdraw
+from .notifications import async_forget, async_send_test, async_withdraw
 from .persistence import NewerStoreError, PersistenceError
 from .runtime import RuntimeUnavailable
 
@@ -193,6 +193,7 @@ async def async_remove_entry(hass, entry):
     from homeassistant.helpers.storage import Store  # noqa: PLC0415
 
     _withdraw(hass)
+    async_forget(hass)
     try:
         await Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.notifications").async_remove()
     except Exception:  # noqa: BLE001 - removal must not fail on a small memory file

@@ -293,8 +293,9 @@ Each disk and each problem has its own notification, so it is never duplicated,
 and it disappears by itself when the problem is gone: for a disk, when less than
 88 % is used and it is not expected to be full within 33 days. An unknown forecast
 or an unplugged disk alone does not end it; while the forecast is unknown, the last one
-is recalculated for the space that is free now, so a clean-up or a bigger disk ends it. After a restart an ongoing problem returns to
-Home Assistant silently, without phones; a notification you closed stays closed
+is recalculated for the space that is free now (the text says so), so a clean-up or a
+bigger disk ends it. After a restart an ongoing problem returns to Home Assistant
+silently, without phones; a notification you closed stays closed
 until the problem ends (for a backup: until one succeeds, also when the next one
 fails too). Turning the notification off, or disabling or removing
 the integration, takes it down. The text follows the Home Assistant language

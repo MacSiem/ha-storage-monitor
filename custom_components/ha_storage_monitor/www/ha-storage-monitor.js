@@ -2770,6 +2770,20 @@ const SMON_BACKEND_ERRORS = {
 };
 const smonBackendErrorKey = error => error?.translation_key === 'not_loaded' ? 'not_loaded' :
   Object.hasOwn(SMON_BACKEND_ERRORS, error?.translation_key || '') ? error.translation_key : null;
+// Reads from the integration with the entry id the card knows. After the
+// integration was removed and added again that id is gone; when Home Assistant
+// has exactly one entry of it, that one is read instead.
+const smonAskBackend = async (hass, ask, type, entryId) => {
+  const read = async id => ({raw: await ask({type, ...(id ? {entry_id: id} : {})}), entryId: id});
+  try { return await read(entryId); }
+  catch (error) {
+    if (!entryId || smonStarting(hass) || smonBackendErrorKey(error) !== 'not_loaded') throw error;
+    const list = await ask({type: 'config_entries/get', domain: SMON_DOMAIN}).catch(() => null);
+    const own = Array.isArray(list) ? list.filter(item => item?.domain === SMON_DOMAIN && item.source !== 'ignore') : [];
+    if (own.length !== 1 || typeof own[0].entry_id !== 'string' || !own[0].entry_id || own[0].entry_id === entryId) throw error;
+    return read(own[0].entry_id);
+  }
+};
 const smonBackendErrorText = (hass, key, pl) => key === 'not_loaded' ? smonNotLoadedText(hass, pl) : SMON_BACKEND_ERRORS[key]?.[pl ? 1 : 0] || '';
 const _smonLive = state => state && !['unavailable', 'unknown', ''].includes(state.state) ? state : null;
 // Recorder database size in MiB, or null when the integration has not measured it.
@@ -2973,9 +2987,6 @@ class HAStorageMonitor extends HTMLElement {
     this._lastRenderTime = 0;
     this._renderScheduled = false;
     this._firstHassRender = false;
-    // --- Pagination ---
-    this._currentPage = {};
-    this._pageSize = 15;
     this._hass = null;
     this._config = {};
     this._activeTab = 'overview';
@@ -3076,6 +3087,8 @@ class HAStorageMonitor extends HTMLElement {
     const changed = (before === 'live' && entities !== 'live') || (before === 'restored' && entities === 'live') || this._backAgain(entities === 'live', now);
     if (this._firstHassRender && (changed && this._usesNativeStorage() || started)) {
       this._lastDataFetch = now;
+      // An error from the time Home Assistant was starting says nothing about now.
+      if (started) this._nativeError = null;
       this._loadStorageData({ background: true });
       this._render(); this._doUpdateContent();
       return;
@@ -3301,9 +3314,11 @@ class HAStorageMonitor extends HTMLElement {
   // The integration's entities are live but its last answer was "not loaded"
   // (it was being added or enabled): read again at once, then ever more rarely.
   _backAgain(live, now) {
-    if (!live || !this._backendMissing() || !this._usesNativeStorage()) { this._backTries = 0; this._backAt = 0; return false; }
-    if (this._nativeWire || now < this._backAt) return false;
-    const delay = Math.min(120000, 5000 * 2 ** this._backTries++);
+    if (!live || !this._usesNativeStorage()) { this._backTries = 0; this._backAt = 0; return false; }
+    // Only a successful read starts the counting again (_loadNativeStorageData).
+    if (this._nativeWire || !this._backendMissing() || now < (this._backAt || 0)) return false;
+    this._backTries = (this._backTries || 0) + 1;
+    const delay = Math.min(120000, 5000 * 2 ** (this._backTries - 1));
     this._backAt = now + delay; this._wakeAfter(delay);
     return true;
   }
@@ -3372,11 +3387,19 @@ class HAStorageMonitor extends HTMLElement {
   }
 
   _nativeEntryId() {
-    return this._config.backend_entry_id || this._nativeStatus?.entryId || undefined;
+    return this._replacedEntryId() || this._config.backend_entry_id || this._nativeStatus?.entryId || undefined;
+  }
+
+  // The entry found in place of the one in the card's settings (smonAskBackend).
+  _replacedEntryId() {
+    const configured = this._config.backend_entry_id;
+    return configured && this._replacedEntry?.configured === configured ? this._replacedEntry.entryId : undefined;
   }
 
   _nativeSourceChoice() {
     const choice = this._nativeSourceUuid || this._config.backend_source;
+    // An integration added again gives its disks new ids: the saved choice means nothing there.
+    if (this._replacedEntryId() && this._nativeStatus && !this._nativeStatus.sources.some(item => item.source.source_uuid === choice)) return undefined;
     return choice && choice !== 'auto' ? choice : undefined;
   }
 
@@ -3508,7 +3531,8 @@ class HAStorageMonitor extends HTMLElement {
       this._hass.user.is_active !== false && this._storageOnline() && this._storageContextKey() === key;
     // Same stale-while-revalidate rule as the Supervisor read: the spinner only
     // appears before the first view, and the periodic refresh keeps the result.
-    const keepView = this._storageData != null;
+    // A repeated read after an error leaves that error on screen until it is answered.
+    const keepView = this._storageData != null || (background && this._nativeError != null);
     this._loading = !keepView;
     if (!background || !keepView) this._storageResult = 'not_checked';
     if (!keepView) this._nativeError = null;
@@ -3520,16 +3544,20 @@ class HAStorageMonitor extends HTMLElement {
     }, this._trendDeadlineMs);
     const pending = Promise.resolve().then(async () => {
       if (!current()) return;
-      const request = {type: 'ha_storage_monitor/status'};
-      const entry = this._nativeEntryId(); if (entry) request.entry_id = entry;
-      const raw = await hass.callWS(request);
+      const {raw, entryId: entry} = await smonAskBackend(hass, message => {
+        if (!current()) throw new Error('storage_read_superseded');
+        return Promise.resolve(hass.callWS(message));
+      }, 'ha_storage_monitor/status', this._nativeEntryId());
       if (!current()) return;
       const checked = _StorageBackend.validateStatus(raw, {entryId: entry, nowMs: Date.now()});
       if (!checked.entryId) throw new Error('missing_backend_entry_identity');
+      const configured = this._config.backend_entry_id;
+      this._replacedEntry = configured && entry !== configured ? {configured, entryId: entry} : null;
+      this._nativeStatus = checked;
+      this._backTries = 0; this._backAt = 0;
       let item = null, selectionError = null;
       try { item = _StorageBackend.selectSource(checked, {sourceUuid: this._nativeSourceChoice()}); }
       catch (error) { selectionError = error.message.split(':').at(-1); }
-      this._nativeStatus = checked;
       this._nativeError = selectionError;
       this._storageData = item ? {..._StorageBackend.capacitySnapshot(item, {readAt: checked.readAt}),
         forecastView: _StorageBackend.forecastView(item, {nowMs: Date.now()})} : null;
@@ -3545,6 +3573,8 @@ class HAStorageMonitor extends HTMLElement {
         error?.code === 'unauthorized' ? 'access_denied' : smonBackendErrorKey(error) || 'error';
       this._storageResult = 'error';
       this._storageContext = key = this._storageContextKey();
+      // The wake-up may have come while this answer was on its way.
+      if (this._backendMissing() && this._backAt) this._wakeAfter(Math.max(0, this._backAt - Date.now()));
     }).finally(() => {
       clearTimeout(timer);
       if (this._nativeWire !== pending) return;
@@ -4664,24 +4694,6 @@ class HAStorageMonitor extends HTMLElement {
     this._updateContent();
   }
 
-  _parseSizeGB(str) {
-    if (!str) return 0;
-    if (typeof str === 'number') return str;
-    const n = parseFloat(str);
-    if (str.includes('TB')) return n * 1024;
-    if (str.includes('MB')) return n / 1024;
-    return n;
-  }
-
-  _parseSizeMB(str) {
-    if (!str) return 0;
-    if (typeof str === 'number') return str;
-    const n = parseFloat(str);
-    if (str.includes('GB')) return n * 1024;
-    if (str.includes('KB')) return n / 1024;
-    return n;
-  }
-
   _fmtSize(mib) {
     // Supervisor byte adapters store these inventory values in MiB.
     return this._categorySize(mib);
@@ -4712,6 +4724,7 @@ class HAStorageMonitor extends HTMLElement {
     const nativeAllowed = source._hass === this._hass && this._hass?.user?.is_admin === true && this._hass.user.is_active !== false && source._storageOnline();
     this._nativeStatus = nativeAllowed ? source._nativeStatus : null;
     this._nativeSourceUuid = nativeAllowed ? source._nativeSourceUuid : undefined;
+    this._replacedEntry = nativeAllowed ? source._replacedEntry : null;
     this._nativeError = nativeAllowed ? source._nativeError : null;
     const allowed = source._hass === this._hass && this._hass?.user?.is_admin === true &&
       this._hass.user.is_active !== false && source._storageOnline() &&
@@ -6279,51 +6292,6 @@ ${STORAGE_PRESENTATION_CSS}
   }
 
 // --- Pagination helper ---
-  _renderPagination(tabName, totalItems) {
-    if (!this._currentPage[tabName]) this._currentPage[tabName] = 1;
-    const pageSize = this._pageSize;
-    const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
-    const page = Math.min(this._currentPage[tabName], totalPages);
-    this._currentPage[tabName] = page;
-    return `
-      <div class="pagination">
-        <button class="pagination-btn" data-page-tab="${tabName}" data-page="${page - 1}" ${page <= 1 ? 'disabled' : ''} aria-label="Previous page">&#8249; Prev</button>
-        <span class="pagination-info">${page} / ${totalPages} (${totalItems})</span>
-        <button class="pagination-btn" data-page-tab="${tabName}" data-page="${page + 1}" ${page >= totalPages ? 'disabled' : ''} aria-label="Next page">Next &#8250;</button>
-        <select class="page-size-select" aria-label="${this._label('Rows per page', 'Wiersze na stronę')}" data-page-tab="${tabName}" data-action="page-size">
-          ${[10,15,25,50].map(s => `<option value="${s}" ${s === pageSize ? 'selected' : ''}>${s}/page</option>`).join('')}
-        </select>
-      </div>`;
-  }
-
-  _paginateItems(items, tabName) {
-    if (!this._currentPage[tabName]) this._currentPage[tabName] = 1;
-    const start = (this._currentPage[tabName] - 1) * this._pageSize;
-    return items.slice(start, start + this._pageSize);
-  }
-
-  _setupPaginationListeners() {
-    if (!this.shadowRoot) return;
-    this.shadowRoot.querySelectorAll('.pagination-btn:not([disabled])').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        const tab = e.target.dataset.pageTab;
-        const page = parseInt(e.target.dataset.page);
-        if (tab && page > 0) {
-          this._currentPage[tab] = page;
-          this._render ? this._render() : (this.render ? this.render() : this.renderCard());
-        }
-      });
-    });
-    this.shadowRoot.querySelectorAll('.page-size-select').forEach(sel => {
-      sel.addEventListener('change', (e) => {
-        this._pageSize = parseInt(e.target.value);
-        // Reset all pages to 1
-        Object.keys(this._currentPage).forEach(k => this._currentPage[k] = 1);
-        this._render ? this._render() : (this.render ? this.render() : this.renderCard());
-      });
-    });
-  }
-
   connectedCallback() {
     if (this._hass) this._applyTheme(this._hass);
     this._syncTrendContext();
@@ -6438,11 +6406,10 @@ class HaStorageMonitorEditor extends HTMLElement {
     this._nativeEditorError = false;
     const work = (async () => {
       try {
-        const result = await guard.call(token, {type: 'ha_storage_monitor/status',
-          ...(this._config.backend_entry_id ? {entry_id: this._config.backend_entry_id} : {})}, true);
+        const {raw, entryId} = await smonAskBackend(this._hass, message => guard.call(token, message, true),
+          'ha_storage_monitor/status', this._config.backend_entry_id);
         if (!this.isConnected || !guard.current(token, true)) return;
-        this._nativeEditorStatus = _StorageBackend.validateStatus(result,
-          {entryId: this._config.backend_entry_id, nowMs: Date.now()});
+        this._nativeEditorStatus = _StorageBackend.validateStatus(raw, {entryId, nowMs: Date.now()});
       } catch (error) {
         if (this.isConnected && guard.current(token, true)) { this._nativeEditorStatus = null; this._nativeEditorError = smonBackendErrorKey(error) || true; }
       } finally {
@@ -6459,11 +6426,11 @@ class HaStorageMonitorEditor extends HTMLElement {
     if (!this.isConnected || !guard.current(token, true) || guard.occupied()) return;
     this._systemMonitorSuggestions = null; this._systemMonitorSelection = null; this._systemMonitorError = false;
     try {
-      const result = await guard.call(token, {type: 'ha_storage_monitor/sources',
-        ...(this._config.backend_entry_id ? {entry_id: this._config.backend_entry_id} : {})}, true);
+      const {raw: result, entryId} = await smonAskBackend(this._hass, message => guard.call(token, message, true),
+        'ha_storage_monitor/sources', this._config.backend_entry_id);
       if (!this.isConnected || !guard.current(token, true)) return;
       if (result?.schema_version !== 1 || !Array.isArray(result.sources) ||
-          (this._config.backend_entry_id && result.entry_id !== this._config.backend_entry_id)) throw new Error('Invalid sources');
+          (entryId && result.entry_id !== entryId)) throw new Error('Invalid sources');
       const candidates = result.sources.filter(item => typeof item.mountpoint === 'string' && item.mountpoint &&
         item.system_monitor?.reason === 'matched' && item.system_monitor.entity_ids?.used && item.system_monitor.entity_ids?.free)
         .map(item => ({scope: item.mountpoint, used: item.system_monitor.entity_ids.used, free: item.system_monitor.entity_ids.free}));

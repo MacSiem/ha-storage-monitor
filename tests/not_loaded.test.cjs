@@ -251,6 +251,160 @@ test('live entities with a lasting "not loaded" answer do not cause a flood of r
   } finally { f.dom.window.Date.now = now; f.close(); }
 });
 
+// Home Assistant changes something every few milliseconds, also while an answer is on its way.
+async function busy(f, ms, look = () => {}) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) { f.card.hass = { ...f.hass }; look(shown(f)); await new Promise(resolve => setTimeout(resolve, 4)); }
+}
+const slowly = async (ms = 30) => new Promise(resolve => setTimeout(resolve, ms));
+
+for (const variant of SIZES) test(`a slow "not loaded" answer in a busy Home Assistant: no flood and the reason stays on screen (${variant})`, async () => {
+  const f = await setup({ language: 'pl', config: { variant }, ws: async () => { await slowly(); throw notLoaded(); } }).mount();
+  const now = f.dom.window.Date.now; let ahead = 0;
+  try {
+    f.dom.window.Date.now = () => now() + ahead;
+    await busy(f, 300); // the first answer and the read right after it
+    const before = statusReads(f), texts = new Set();
+    await busy(f, 400, text => texts.add(text));
+    assert.ok(statusReads(f) - before <= 1, `${statusReads(f) - before} reads`);
+    for (const step of [6000, 11000, 21000, 41000]) {
+      const reads = statusReads(f); ahead += step; await busy(f, 200, text => texts.add(text));
+      assert.equal(statusReads(f) - reads, 1, `one read after ${step} ms`);
+      ahead += step / 4; await busy(f, 60, text => texts.add(text));
+      assert.equal(statusReads(f) - reads, 1, 'and each pause is longer');
+    }
+    assert.equal(texts.size, 1, [...texts].join(' | '));
+    assert.match([...texts][0], /nie jest załadowany/);
+  } finally { f.dom.window.Date.now = now; f.close(); }
+});
+
+for (const variant of SIZES) for (const admin of [true, false]) test(`a slow answer about the entry in a busy Home Assistant is asked for once (${variant}, ${admin ? 'administrator' : 'household'})`, async () => {
+  for (const fails of [true, false]) {
+    const f = setup({ language: 'pl', admin, states: {}, config: { variant, backend_entry_id: undefined }, ws: async message => {
+      await slowly();
+      if (message.type !== 'config_entries/get') throw notLoaded();
+      if (fails) throw new Error('offline'); return [{ ...ENTRY, disabled_by: 'user' }]; } });
+    f.hass.entities = {}; await f.mount();
+    try {
+      await busy(f, 100);
+      const texts = new Set(); await busy(f, 200, text => texts.add(text));
+      assert.equal(entryReads(f), 1); assert.ok(statusReads(f) <= 1);
+      assert.equal(texts.size, 1, [...texts].join(' | '));
+      if (!fails) assert.match([...texts][0], /jest wyłączony/);
+    } finally { f.close(); }
+  }
+});
+
+test('another error between two "not loaded" answers does not start the pauses again', async () => {
+  let error = notLoaded();
+  const f = await setup({ ws: async () => { throw error; } }).mount();
+  const now = f.dom.window.Date.now; let ahead = 0;
+  f.dom.window.Date.now = () => now() + ahead;
+  const change = async () => { f.card.hass = { ...f.hass }; await f.settle(); };
+  try {
+    for (const step of [0, 6000, 11000, 21000]) { ahead += step; await change(); }
+    error = Object.assign(new Error('x'), { code: 'unavailable', translation_key: 'read_failed' });
+    await f.card._loadStorageData({ background: true }); await change();
+    error = notLoaded(); await f.card._loadStorageData({ background: true });
+    const reads = statusReads(f); ahead += 10000; await change();
+    assert.equal(statusReads(f), reads, 'the 40 s pause still counts');
+  } finally { f.dom.window.Date.now = now; f.close(); }
+});
+
+for (const variant of SIZES) test(`the first read after the start is not announced as "not loaded" (${variant})`, async () => {
+  let loaded = false;
+  const f = setup({ config: { variant }, ws: async () => { await slowly(); if (!loaded) throw notLoaded(); return status(); } });
+  f.hass.config = { ...f.hass.config, state: 'STARTING' }; await f.mount(); await busy(f, 200);
+  try {
+    assert.match(shown(f), /Home Assistant is starting/);
+    loaded = true; f.hass.config = { ...f.hass.config, state: 'RUNNING' };
+    await busy(f, 200, text => assert.doesNotMatch(text, /not loaded/));
+    assert.match(shown(f), /40/);
+  } finally { f.close(); }
+});
+
+test('an answer slower than the pause between two tries does not end the trying', async () => {
+  let loaded = false;
+  const f = setup({ ws: async () => { await slowly(); if (!loaded) throw notLoaded(); return status(); } });
+  const timers = [], real = f.dom.window.setTimeout, now = f.dom.window.Date.now; let ahead = 0;
+  f.dom.window.setTimeout = (action, delay) => { timers.push([delay, action]); return delay > 1000 || delay === 50 ? timers.length : real(action, delay); };
+  f.dom.window.Date.now = () => now() + ahead;
+  await f.mount(); await slowly(200);
+  try {
+    f.card.hass = { ...f.hass }; ahead += 6000; // the pause is over before the answer
+    timers.filter(([delay]) => delay === 5050).at(-1)[1](); await slowly(200);
+    loaded = true; const wake = timers.filter(([delay]) => delay === 50).at(-1);
+    assert.ok(wake, 'a new wake-up after the answer'); wake[1](); await slowly(200);
+    assert.match(shown(f), /40/);
+  } finally { f.dom.window.Date.now = now; f.close(); }
+});
+
+// The integration was removed and added again: a new entry with new disk ids.
+function readded({ disks = ['disk-new'], entries = [{ ...ENTRY, state: 'loaded', entry_id: 'entry-2' }], ...options } = {}) {
+  const asked = [];
+  const f = setup({ ...options, config: { backend_source: 'disk-old', ...options.config }, ws: async message => {
+    asked.push(message);
+    if (message.type === 'config_entries/get') { if (entries instanceof Error) throw entries; return entries; }
+    if (message.entry_id !== 'entry-2') throw notLoaded();
+    if (message.type.endsWith('/history')) throw Object.assign(new Error('x'), { code: 'unavailable', translation_key: 'read_failed' });
+    const answer = status(), [one] = answer.sources; answer.entry_id = 'entry-2';
+    answer.sources = disks.map(id => ({ ...one, source: { ...one.source, source_uuid: id, label: id }, forecast: { ...one.forecast, source_uuid: id } }));
+    return answer; } });
+  return Object.assign(f, { asked });
+}
+
+for (const variant of SIZES) test(`a card set to an entry that was removed and added again uses the new one (${variant})`, async () => {
+  const f = await readded({ config: { variant } }).mount();
+  try {
+    assert.match(shown(f), /40/); assert.doesNotMatch(shown(f), /not loaded/);
+    f.asked.length = 0; await f.card._loadStorageData({ background: true }); await f.settle();
+    assert.deepEqual(f.asked.map(m => [m.type, m.entry_id]), [['ha_storage_monitor/status', 'entry-2']], 'remembered');
+    for (let i = 0; i < 20; i++) await f.set(live());
+    assert.equal(f.asked.length, 1, 'and stable');
+  } finally { f.close(); }
+});
+
+test('an entry added again: its history, the window of a small card, the editor and a placed card use it too', async () => {
+  const f = await readded({ config: { default_tab: 'trend' } }).mount();
+  try {
+    await f.card._loadStorageHistory(); await f.settle();
+    assert.equal(f.asked.filter(m => m.type.endsWith('/history')).at(-1).entry_id, 'entry-2');
+    assert.equal(f.asked.filter(m => m.type.endsWith('/history')).at(-1).source_uuid, 'disk-new');
+    const placed = f.card._placementConfigV53();
+    assert.deepEqual([placed.backend_entry_id, placed.backend_source], ['entry-2', 'auto']);
+    const editor = f.dom.window.document.createElement('ha-storage-monitor-editor');
+    editor.setConfig({ backend_entry_id: 'entry-1', backend_source: 'disk-old' });
+    f.dom.window.document.body.append(editor); editor.hass = f.hass; await f.settle();
+    await editor._loadNativeEditorSources(); await f.settle();
+    assert.equal(editor._nativeEditorError, false); assert.equal(editor._nativeEditorStatus.entryId, 'entry-2');
+  } finally { f.close(); }
+  const small = await readded({ config: { variant: 'tile' } }).mount();
+  small.dom.window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  try {
+    small.root().getElementById('storage-open-full').click(); await small.settle();
+    const view = small.card._fullView?._card; assert.ok(view, 'the window is open');
+    assert.equal(view._nativeEntryId(), 'entry-2');
+    assert.match(view.shadowRoot.querySelector('#content').textContent, /40/);
+  } finally { small.close(); }
+});
+
+for (const language of ['en', 'pl']) test(`an entry that cannot be found gives a reason that says what to do (${language})`, async () => {
+  const pl = language === 'pl', check = async (options, expected, live = true) => {
+    const f = readded({ language, ...options }); if (!live) { f.hass.entities = {}; f.hass.states = {}; }
+    await f.mount(); await f.settle(); f.card._doUpdateContent();
+    try { assert.match(shown(f), expected); } finally { f.close(); }
+  };
+  await check({ disks: ['disk-new', 'disk-two'] }, pl ? /Wybierz system plików do wyświetlenia/ : /Choose the filesystem to display/);
+  await check({ entries: [] }, pl ? /nie jest skonfigurowany\. W menu/ : /is not set up\. In Settings/, false);
+  await check({ entries: [{ ...ENTRY, entry_id: 'entry-3', state: 'setup_error' }] }, pl ? /nie jest załadowany\. W menu/ : /is not loaded\. In Settings/);
+  await check({ entries: new Error('offline') }, pl ? /nie jest załadowany\. W menu/ : /is not loaded\. In Settings/);
+});
+
+test('an entry that exists and is only not loaded is never replaced', async () => {
+  const f = await readded({ entries: [{ ...ENTRY, entry_id: 'entry-1' }] }).mount();
+  try { assert.match(shown(f), /not loaded/); assert.deepEqual(f.asked.map(m => m.entry_id), ['entry-1', undefined], 'nor read twice'); } finally { f.close(); }
+});
+
 test('the next try does not wait for a change in Home Assistant', async () => {
   let loaded = false;
   const f = setup({ ws: async () => { if (!loaded) throw notLoaded(); return status(); } });

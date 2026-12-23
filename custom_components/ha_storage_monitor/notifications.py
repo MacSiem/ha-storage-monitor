@@ -50,6 +50,10 @@ SHOWN = f"{DOMAIN}_notifications_shown"
 # reload does not interrupt them: the next run takes over the result.
 SENDING = f"{DOMAIN}_notifications_sending"
 
+# hass.data: the notification memory as it is now, in the form of the Store. A
+# reload reads it first: on a full disk the Store may hold an older one.
+MEMORY = f"{DOMAIN}_notifications_memory"
+
 TEXT = {
     "en": {
         "disk_critical": (
@@ -74,7 +78,7 @@ TEXT = {
             "Notifications work. This is where Storage Monitor reports a nearly full disk or a failed "
             "automatic backup."),
         "days": ", expected to be full in about {days_text}",
-        "days_last": " (no estimate at the moment; the last one was about {days_text})",
+        "days_last": " (no new estimate at the moment; at the last measured growth full in about {days_text})",
         "never": "none yet",
         "disk": "disk",
     },
@@ -101,7 +105,7 @@ TEXT = {
             "Powiadomienia działają. Tak Storage Monitor zgłosi prawie pełny dysk albo nieudaną automatyczną "
             "kopię zapasową."),
         "days": ", zapełni się za około {days_text}",
-        "days_last": " (teraz brak prognozy; ostatnia: około {days_text})",
+        "days_last": " (teraz brak nowej prognozy; przy ostatnim zmierzonym przyroście zapełni się za około {days_text})",
         "never": "jeszcze żadnej",
         "disk": "dysk",
     },
@@ -305,7 +309,7 @@ def texts(event, details, lang, config=None):
     days = details.get("days")
     last_days = details.get("last_days")
     shown_days = days if _is_number(days) else last_days
-    if event == "full_soon" and not _is_number(days) and _is_number(details.get("projected")):
+    if not _is_number(days) and _is_number(details.get("projected")):
         shown_days = details["projected"]
     if event != "backup_failed" and not (_is_number(details.get("percent")) and _is_number(details.get("free"))):
         return None
@@ -390,6 +394,11 @@ def _take_down(hass, key):
         _persistent().async_dismiss(hass, notification_id(key))
 
 
+def async_forget(hass):
+    """Removed: an integration added again starts with an empty memory."""
+    hass.data.pop(MEMORY, None)
+
+
 def async_withdraw(hass):
     """Disabled or removed: nothing measures any more, so nothing stays on screen."""
     for key in list(_shown(hass)):
@@ -432,18 +441,22 @@ class ProblemNotifier:
         self._lock = asyncio.Lock()
         self._task = None
         self._again = False
+        self._unsaved = False
         self._source = None
         self._unsubscribe = []
         self._cancel_retry = None
         self._reported = set()
 
     async def async_load(self):
-        try:
-            data = await self._store.async_load()
-        except Exception:  # noqa: BLE001 - worst case one problem is announced again
-            _LOGGER.warning("Storage Monitor: notification memory unreadable; starting empty")
-            data = None
-        self._records, self._legacy = _clean_memory(data)
+        data = self.hass.data.get(MEMORY)
+        # Home Assistant does not say that a file was not written, so save once more.
+        self._unsaved = data is not None
+        if data is None:
+            try:
+                data = await self._store.async_load()
+            except Exception:  # noqa: BLE001 - worst case one problem is announced again
+                _LOGGER.warning("Storage Monitor: notification memory unreadable; starting empty")
+        self._records, self._legacy = _clean_memory(copy.deepcopy(data))
         if SHOWN not in self.hass.data:
             # Home Assistant started again, so every notify service went away and came back.
             self._forget_failures(lambda _service, state: state["failures"] > len(RETRY_AFTER))
@@ -493,6 +506,7 @@ class ProblemNotifier:
             if key in self._records:
                 self._records[key]["dismissed"] = changed = True
         if changed:
+            self._remember()
             # At once: a restart may come before the next measurement.
             self.hass.async_create_task(self._save(), f"{DOMAIN}_notification_closed")
 
@@ -543,11 +557,25 @@ class ProblemNotifier:
             except BaseException:  # noqa: BLE001 - cancelled on unload
                 pass
 
-    async def _save(self):
+    def _remember(self):
         data = {"version": STORE_VERSION, "active": copy.deepcopy(self._records)}
         if self._legacy:
             data["legacy"] = dict(self._legacy)  # not matched to a disk yet
-        await self._store.async_save(data)
+        self.hass.data[MEMORY] = data
+        return data
+
+    async def _save(self):
+        """A full disk must not stop the notifications: kept in memory, saved with the next check."""
+        data = self._remember()
+        try:
+            await self._store.async_save(data)
+        except Exception as err:  # noqa: BLE001 - any storage error
+            if not self._unsaved:
+                _LOGGER.warning("Storage Monitor: notification memory could not be saved (%s); trying again with "
+                                "the next check", type(err).__name__)
+            self._unsaved = True
+        else:
+            self._unsaved = False
 
     def _drop(self, key):
         self._records.pop(key, None)
@@ -560,7 +588,7 @@ class ProblemNotifier:
             events = evaluate(status, backup, labels, self.config["full_soon_days"], self._records,
                               self.config["events"]["disk_critical"])
             self._update(status, events)
-            if self._records != before:
+            if self._records != before or self._unsaved:
                 await self._save()
             self._show()
             await self._send_pending()
@@ -667,9 +695,10 @@ class ProblemNotifier:
             _LOGGER.warning("Storage Monitor: notify.%s did not accept the message (%s) %s times; not trying again "
                             "for this problem", service, error, failures + 1)
             record["pending"][service] = {"failures": failures + 1, "at": None}
-        await self._save()
-        # Only now: a run stopped before this point leaves the result to the next one.
+        # In memory at once, so a run stopped while saving does not leave the result to be counted again.
+        self._remember()
         sending.pop(item, None)
+        await self._save()
 
     def _report(self, service, what):
         if service not in self._reported:

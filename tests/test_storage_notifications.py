@@ -85,7 +85,7 @@ class FakeHass:
 
 class FakeStore:
     def __init__(self, data=None, broken=False):
-        self.data, self.broken, self.saves = copy.deepcopy(data), broken, 0
+        self.data, self.broken, self.saves, self.full = copy.deepcopy(data), broken, 0, None
 
     async def async_load(self):
         if self.broken:
@@ -94,6 +94,10 @@ class FakeStore:
 
     async def async_save(self, data):
         self.saves += 1
+        if self.full == "raises":
+            raise OSError(28, "No space left on device")
+        if self.full == "silent":
+            return  # Home Assistant logs a failed write and tells nobody
         self.data = copy.deepcopy(data)
 
 
@@ -220,8 +224,11 @@ class TextTest(unittest.TestCase):
         _, message = n.texts("disk_critical", {**details, "days": 29.7}, "en")
         self.assertIn("in about 29 days", message, "below the 30-day limit never reads 30")
         self.assertIn("below 88% and not expected to be full within 33 days", message, "when it really disappears")
-        _, message = n.texts("disk_critical", {**details, "days": None, "last_days": 12.4}, "pl")
-        self.assertIn("(teraz brak prognozy; ostatnia: około 12 dni)", message)
+        unknown = {**details, "days": None, "last_days": 12.4, "projected": 6.2}
+        self.assertIn("(teraz brak nowej prognozy; przy ostatnim zmierzonym przyroście zapełni się za około 6 dni)",
+                      n.texts("disk_critical", unknown, "pl")[1])
+        self.assertIn("(no new estimate at the moment; at the last measured growth full in about 6 days)",
+                      n.texts("disk_critical", unknown, "en")[1])
         for event in ("disk_critical", "backup_failed"):
             self.assertIn("w menu Ustawienia → System → Kopie zapasowe", n.texts(event, details, "pl")[1].replace("W menu", "w menu"))
 
@@ -415,6 +422,83 @@ class NotifierTest(unittest.IsolatedAsyncioTestCase):
             again = await self.started(hass, store)
             await again.async_evaluate(status(source(93)), None, {})
             self.assertEqual(hass.notifications, {})
+
+    async def test_a_full_disk_and_a_reload_neither_send_again_nor_bring_back_a_closed_notification(self):
+        for full in ("raises", "silent"):
+            hass, store, options = FakeHass(services=("phone",)), FakeStore(), {"notify_services": ["phone"]}
+            store.full = full
+            with patch.dict(sys.modules, ha_modules(hass)), self.assertLogs(n._LOGGER, "WARNING") as logs:
+                n._LOGGER.warning("assertLogs needs one line")
+                first = await self.started(hass, store, options)
+                await first.async_evaluate(status(source(99)), BACKUP_FAILED, {})
+                self.assertEqual(set(hass.notifications), {DISK, BACKUP}, "shown although nothing can be saved")
+                self.assertEqual(len(hass.calls), 2, full)
+                hass.close(DISK)
+                await first.async_stop()  # before the save of the closing had a turn
+                again = await self.started(hass, store, options)
+                await again.async_evaluate(status(source(99)), BACKUP_FAILED, {})
+                self.assertEqual((set(hass.notifications), len(hass.calls)), ({BACKUP}, 2), full)
+                self.assertIsNone(store.data)
+                store.full = None
+                await again.async_evaluate(status(source(99)), BACKUP_FAILED, {})
+                if full == "silent":  # nobody told: saved with the next reload at the latest
+                    await again.async_stop()
+                    again = await self.started(hass, store, options)
+                    await again.async_evaluate(status(source(99)), BACKUP_FAILED, {})
+                self.assertTrue(store.data["active"]["disk_critical:a"]["dismissed"], "saved when there is space")
+                saves = store.saves
+                await again.async_evaluate(status(source(99)), BACKUP_FAILED, {})
+                self.assertEqual(store.saves, saves, "and then not without a change")
+                await again.async_stop()
+                hass.restart()
+                restarted = await self.started(hass, store, options)
+                await restarted.async_evaluate(status(source(99)), BACKUP_FAILED, {})
+                self.assertEqual((set(hass.notifications), len(hass.calls)), ({BACKUP}, 2), full)
+            self.assertEqual(len([line for line in logs.output if "could not be saved" in line]), full == "raises")
+
+    async def test_a_reload_during_a_slow_save_counts_a_failed_try_once(self):
+        hass, store, options = FakeHass(services=("phone",)), FakeStore(), {"notify_services": ["phone"]}
+        hass.fail.add("phone")
+        save, gate = store.async_save, asyncio.Event()
+
+        async def slow(data):
+            if data["active"]["disk_critical:a"]["pending"]["phone"]["failures"]:
+                await gate.wait()
+            await save(data)
+
+        store.async_save = slow
+        with patch.dict(sys.modules, ha_modules(hass)), self.assertLogs(n._LOGGER, "WARNING"):
+            first = await self.started(hass, store, options)
+            first.schedule(lambda: (status(source(92)), None, {}))
+            await asyncio.sleep(0.01)
+            await first.async_stop()
+            gate.set()
+            again = await self.started(hass, store, options)
+            await again.async_evaluate(status(source(92)), None, {})
+        self.assertEqual(len(hass.calls), 1)
+        self.assertEqual(store.data["active"]["disk_critical:a"]["pending"]["phone"]["failures"], 1)
+
+    async def test_a_removed_integration_leaves_no_memory(self):
+        hass = FakeHass()
+        with patch.dict(sys.modules, ha_modules(hass)):
+            first = await self.started(hass, FakeStore())
+            await first.async_evaluate(status(source(99)), None, {})
+            hass.close(DISK)
+            await asyncio.sleep(0)
+            await first.async_stop()
+            n.async_withdraw(hass)
+            n.async_forget(hass)
+            added = await self.started(hass, FakeStore())
+            await added.async_evaluate(status(source(99)), None, {})
+            self.assertEqual(set(hass.notifications), {DISK})
+
+    async def test_the_critical_text_recalculates_a_lost_estimate_for_the_free_space(self):
+        hass = FakeHass()
+        with patch.dict(sys.modules, ha_modules(hass)):
+            notifier = await self.started(hass, FakeStore())
+            await notifier.async_evaluate(status(source(80, days=20)), None, {})
+            await notifier.async_evaluate(status(source(90, reason="insufficient_samples")), None, {})
+            self.assertIn("at the last measured growth full in about 10 days", hass.notifications[DISK][1])
 
     async def test_disabling_or_removing_takes_everything_down_and_is_not_the_user(self):
         hass, store = FakeHass(), FakeStore()

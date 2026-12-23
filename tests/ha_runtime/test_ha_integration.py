@@ -1176,6 +1176,59 @@ async def _create_entry_with_phone(hass, service):
     return entry
 
 
+async def test_a_full_disk_and_a_reload_neither_send_again_nor_bring_back_a_closed_notification(hass, disk):
+    """Home Assistant only logs a failed write, so the memory of this run decides."""
+    from homeassistant.components import persistent_notification as pn
+    from homeassistant.helpers.storage import Store
+    from homeassistant.util.file import WriteError
+    disk.used_bytes = 94 * 10**9
+    assert await async_setup_component(hass, "lovelace", {})
+    sent = []
+    hass.services.async_register("notify", "phone", lambda call: sent.append(call.data))
+    write = Store._async_write_data
+
+    async def full(self, *args):
+        if self.key.endswith(".notifications"):
+            raise WriteError("No space left on device")
+        await write(self, *args)
+
+    with patch.object(Store, "_async_write_data", full):
+        entry = await _create_entry_with_phone(hass, "phone")
+        await hass.async_block_till_done()
+        shown = _shown_disks(hass)
+        assert (len(shown), len(sent)) == (1, 1)
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        assert (_shown_disks(hass), len(sent)) == (shown, 1)
+        pn.async_dismiss(hass, shown[0])
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        assert (_shown_disks(hass), len(sent)) == ([], 1)
+    await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert not any("notifications_memory" in str(key) for key in hass.data)
+
+
+async def test_what_the_card_asks_after_the_integration_was_removed_and_added_again(hass, disk, hass_ws_client):
+    assert await async_setup_component(hass, "lovelace", {})
+    assert await async_setup_component(hass, "config", {})
+    old = await _create_entry(hass, mountpoints=["/config"])
+    await hass.config_entries.async_remove(old.entry_id)
+    await hass.async_block_till_done()
+    new = await _create_entry(hass, mountpoints=["/config"])
+    client = await hass_ws_client(hass)
+
+    async def ask(**message):
+        await client.send_json_auto_id(message)
+        return await client.receive_json()
+
+    answer = await ask(type=f"{DOMAIN}/status", entry_id=old.entry_id)
+    assert answer["error"]["translation_key"] == "not_loaded"
+    entries = (await ask(type="config_entries/get", domain=DOMAIN))["result"]
+    assert [item["entry_id"] for item in entries] == [new.entry_id] != [old.entry_id]
+    assert (await ask(type=f"{DOMAIN}/status", entry_id=new.entry_id))["result"]["entry_id"] == new.entry_id
+
+
 @pytest.mark.parametrize("admin", [True, False])
 async def test_every_user_may_ask_whether_the_integration_is_disabled(
         hass, disk, hass_ws_client, hass_read_only_access_token, hass_access_token, admin):
