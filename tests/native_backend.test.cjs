@@ -101,7 +101,7 @@ test('native current read keeps the wire occupied and purges late replies after 
     await Promise.resolve();
     f.card.hass = {...f.hass, user: {id: 'household', is_admin: false, is_active: true}};
     release?.(); await Promise.all([one, two]);
-    assert.equal(f.calls.length, 1);
+    assert.equal(f.calls.filter(msg => msg.type !== 'config_entries/get').length, 1);
     assert.equal(f.card._nativeStatus ?? null, null);
     assert.ok(!f.card._storageData || f.card._storageData.permissionDenied);
     assert.doesNotMatch(f.card.shadowRoot.textContent, /QA local filesystem|94\.0 GB/);

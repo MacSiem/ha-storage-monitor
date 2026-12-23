@@ -2731,18 +2731,35 @@ function smonEntityLabel(hass, id, key, pl) {
 const smonRoundDown = value => Math.floor(value * 10 + 1e-9) / 10;
 // Home Assistant marks the entities of an integration that is not loaded as
 // restored; a disk that cannot be read is only unavailable.
-function smonNotLoaded(hass) {
+// 'none' (Home Assistant has none of them), 'restored' or 'live' (at least one is provided now).
+function smonEntitiesState(hass) {
   const ids = smonEntityIds(hass), own = [...ids.used_percent, ...ids.full_in_days, ids.database_size, ids.last_backup, ids.problem, ids.refresh]
-    .filter(Boolean).map(id => hass?.states?.[id]);
-  return own.some(Boolean) && own.every(state => !state || (state.state === 'unavailable' && state.attributes?.restored === true));
+    .filter(Boolean).map(id => hass?.states?.[id]).filter(Boolean);
+  return !own.length ? 'none' : own.every(state => state.state === 'unavailable' && state.attributes?.restored === true) ? 'restored' : 'live';
 }
-function smonNotLoadedText(hass, pl) {
-  if (hass?.user?.is_admin === true && hass.user.is_active !== false) return pl
+const smonNotLoaded = hass => smonEntitiesState(hass) === 'restored';
+// Integrations are still being set up: a missing one is not a fault yet.
+const smonStarting = hass => ['NOT_RUNNING', 'STARTING'].includes(hass?.config?.state);
+const smonStartingText = pl => pl ? 'Home Assistant się uruchamia' : 'Home Assistant is starting';
+// Why the integration gives nothing: 'starting', 'disabled', 'absent' (not set up) or 'not_loaded'.
+function smonStateText(hass, state, pl) {
+  const admin = hass?.user?.is_admin === true && hass.user.is_active !== false;
+  if (state === 'starting') return smonStartingText(pl);
+  if (state === 'disabled') return admin
+    ? (pl ? 'Storage Monitor jest wyłączony. W menu Ustawienia → Urządzenia oraz usługi włącz integrację „Storage Monitor”.'
+      : 'Storage Monitor is disabled. In Settings → Devices & services, enable “Storage Monitor”.')
+    : (pl ? 'Storage Monitor jest wyłączony. Poproś administratora o włączenie integracji.' : 'Storage Monitor is disabled. Ask an administrator to enable the integration.');
+  if (state === 'absent') return admin
+    ? (pl ? 'Storage Monitor nie jest skonfigurowany. W menu Ustawienia → Urządzenia oraz usługi dodaj integrację „Storage Monitor”.'
+      : 'Storage Monitor is not set up. In Settings → Devices & services, add “Storage Monitor”.')
+    : (pl ? 'Storage Monitor nie jest skonfigurowany. Poproś administratora o dodanie integracji.' : 'Storage Monitor is not set up. Ask an administrator to add the integration.');
+  if (admin) return pl
     ? 'Storage Monitor nie jest załadowany. W menu Ustawienia → Urządzenia oraz usługi znajdź integrację „Storage Monitor” i dodaj ją, włącz albo przeładuj.'
     : 'Storage Monitor is not loaded. In Settings → Devices & services, find “Storage Monitor” and add, enable or reload it.';
   return pl ? 'Storage Monitor nie jest załadowany. Poproś administratora o sprawdzenie integracji.'
     : 'Storage Monitor is not loaded. Ask an administrator to check the integration.';
 }
+const smonNotLoadedText = (hass, pl) => smonStateText(hass, smonStarting(hass) ? 'starting' : 'not_loaded', pl);
 // The integration's error keys (exceptions in its translations) in the user's language.
 const SMON_BACKEND_ERRORS = {
   admin_required: ['Only an administrator can read this data.', 'Te dane może odczytać tylko administrator.'],
@@ -2898,15 +2915,20 @@ function smonExplainUnknown(hass, key, state, now = Date.now()) {
 // One summary for the button, tile and compact sizes, e.g. "Disk · 72.4% · Backups OK, last 05:12".
 // `snapshot` is the administrator's own measurement; without it the entities are used.
 // Thresholds are the full card's: error at 90 % or full within 30 days, warning at 80 % or 60 days.
-function smonSummary(hass, config = {}, snapshot = null) {
+// `state`: why the integration gives nothing (see smonStateText), or 'asking' while that is being read.
+function smonSummary(hass, config = {}, snapshot = null, state = null) {
   const pl = String(hass?.locale?.language || hass?.language || '').startsWith('pl');
   const t = (en, polish) => pl ? polish : en;
   const title = typeof config?.title === 'number' ? String(config.title) : typeof config?.title === 'string' ? config.title.trim() : '';
   const name = title && title !== 'Storage Monitor' ? title : t('Disk', 'Dysk');
   const format = createFormatUi.forHass(hass);
   const data = snapshot || smonEntitySnapshot(hass);
-  if (data.notLoaded) return {icon:'mdi:harddisk-remove', name, value:t('Unavailable', 'Niedostępna'),
-    secondary:t('Storage Monitor is not loaded', 'Storage Monitor nie jest załadowany'), state:'error', actions:[]};
+  const why = state || (data.notLoaded ? smonStarting(hass) ? 'starting' : 'not_loaded' : null);
+  if (why === 'starting' || why === 'asking') return {icon:'mdi:harddisk', name, value:why === 'starting' ? smonStartingText(pl) : t('Loading…', 'Wczytywanie…'),
+    secondary:'', state:'idle', actions:[]};
+  if (why === 'absent') return {icon:'mdi:harddisk', name, value:t('No data', 'Brak danych'), secondary:t('Integration not set up', 'Integracja nieskonfigurowana'), state:'idle', actions:[]};
+  if (why) return {icon:'mdi:harddisk-remove', name, value:t('Unavailable', 'Niedostępna'), secondary:why === 'disabled' ? t('Storage Monitor is disabled', 'Storage Monitor jest wyłączony')
+    : t('Storage Monitor is not loaded', 'Storage Monitor nie jest załadowany'), state:'error', actions:[]};
   const backup = smonBackup(hass);
   const pct = Number.isFinite(data.pct) ? data.pct : null, days = Number.isFinite(data.forecastDays) ? data.forecastDays : null;
   let secondary = '';
@@ -2919,7 +2941,7 @@ function smonSummary(hass, config = {}, snapshot = null) {
   else if (data.reason) secondary = data.reason;
   const error = (pct !== null && pct >= 90) || (days !== null && days < 30) || backup?.failed === true || data.critical === true;
   const warn = (pct !== null && pct >= 80) || (days !== null && days < 60);
-  const state = error ? 'error' : warn ? 'warn' : pct === null ? 'idle' : 'ok';
+  const level = error ? 'error' : warn ? 'warn' : pct === null ? 'idle' : 'ok';
   let value;
   if (pct !== null) value = format.number(pct) + '%';
   else if (data.value) value = data.value;
@@ -2929,7 +2951,7 @@ function smonSummary(hass, config = {}, snapshot = null) {
   }
   else if (!snapshot && !data.integration) { value = t('No access', 'Brak dostępu'); secondary ||= t('Administrator only', 'Tylko dla administratora'); }
   else value = t('Waiting for a measurement', 'Oczekiwanie na pomiar');
-  return {icon:'mdi:harddisk', name, value, secondary, state, actions:Array.isArray(data.actions) ? data.actions : []};
+  return {icon:'mdi:harddisk', name, value, secondary, state:level, actions:Array.isArray(data.actions) ? data.actions : []};
 }
 
 class HAStorageMonitor extends HTMLElement {
@@ -3047,10 +3069,12 @@ class HAStorageMonitor extends HTMLElement {
       this._deferredInitialRead = true; this._firstHassRender = false; this._render(); return;
     }
     const now = Date.now();
-    // 5.4.7: the integration was unloaded or is back: show it at once, not at the next check.
-    const gone = smonNotLoaded(hass), changed = this._notLoadedSeen !== undefined && this._notLoadedSeen !== gone;
-    this._notLoadedSeen = gone;
-    if (this._firstHassRender && changed && this._usesNativeStorage()) {
+    // 5.4.7: the integration was unloaded or is back, or Home Assistant has
+    // finished starting: show it at once, not at the next check.
+    const entities = smonEntitiesState(hass), before = this._entitiesSeen, started = this._startingSeen && !smonStarting(hass);
+    this._entitiesSeen = entities; this._startingSeen = smonStarting(hass);
+    const changed = (before === 'live' && entities !== 'live') || (before === 'restored' && entities === 'live') || this._backAgain(entities === 'live', now);
+    if (this._firstHassRender && (changed && this._usesNativeStorage() || started)) {
       this._lastDataFetch = now;
       this._loadStorageData({ background: true });
       this._render(); this._doUpdateContent();
@@ -3088,7 +3112,7 @@ class HAStorageMonitor extends HTMLElement {
     this._lastRenderTime = now;
     this._render();
     } finally {
-      this._publishFullView(); this._syncDashboardPlacementV53();
+      this._syncEntry(); this._publishFullView(); this._syncDashboardPlacementV53();
       if (this._hass && !this._detached && this._variant() !== 'full') this._renderSmall();
     }
   }
@@ -3272,10 +3296,73 @@ class HAStorageMonitor extends HTMLElement {
       (!this._hasCapacitySelection() && components.includes('ha_storage_monitor') && !components.includes('hassio'));
   }
 
-  // Measurements come from the integration and it is not loaded (removed from
-  // memory, disabled, or its start failed): no control here can work.
-  _integrationNotLoaded() {
-    return this._usesNativeStorage() && this._storageOnline() && (['not_loaded', 'integration_required'].includes(this._nativeError) || smonNotLoaded(this._hass));
+  _backendMissing() { return ['not_loaded', 'integration_required'].includes(this._nativeError); }
+
+  // The integration's entities are live but its last answer was "not loaded"
+  // (it was being added or enabled): read again at once, then ever more rarely.
+  _backAgain(live, now) {
+    if (!live || !this._backendMissing() || !this._usesNativeStorage()) { this._backTries = 0; this._backAt = 0; return false; }
+    if (this._nativeWire || now < this._backAt) return false;
+    const delay = Math.min(120000, 5000 * 2 ** this._backTries++);
+    this._backAt = now + delay; this._wakeAfter(delay);
+    return true;
+  }
+
+  // Home Assistant may be quiet, so the next try does not wait for its next change.
+  _wakeAfter(delay) {
+    clearTimeout(this._wakeTimer);
+    this._wakeTimer = setTimeout(() => {
+      if (this.isConnected && !this._detached && this._hass && (this._backendMissing() || this._entry?.failures)) this.hass = this._hass;
+    }, delay + 50);
+  }
+
+  // Why the integration gives nothing here: 'starting', 'disabled', 'absent',
+  // 'not_loaded', 'asking' (a household member's first question is on its way)
+  // or null. Then no control that needs the integration can work.
+  _integrationState() {
+    const hass = this._hass, admin = this._isAdmin(), none = smonEntitiesState(hass) === 'none';
+    if (!hass || (admin && !this._storageOnline())) return null;
+    const broken = admin ? this._usesNativeStorage() && (this._backendMissing() || smonNotLoaded(hass)) : smonNotLoaded(hass);
+    const bare = admin ? !!this._storageData?.noSupervisor && this._needsIntegration() : none;
+    if (!broken && !bare) return null;
+    if (smonStarting(hass)) return 'starting';
+    const entry = this._sourceCard ? this._sourceCard._entry : this._entry;
+    const known = none && entry?.connection === hass.connection && entry?.userId === hass.user?.id ? entry : null;
+    if (known?.value === 'disabled' || known?.value === 'not_loaded') return known.value;
+    if (known?.value === 'absent') return admin && !broken ? null : 'absent';
+    if (broken) return 'not_loaded';
+    return !admin && known?.wire && !known.failures && !known.value ? 'asking' : null;
+  }
+
+  // A disabled integration has no entities after a restart, exactly like one that
+  // was never set up, so its entry is asked for; every user may read that list.
+  _syncEntry() {
+    const hass = this._hass;
+    if (this._sourceCard || this._detached || !this.isConnected || !hass) return;
+    if (smonEntitiesState(hass) !== 'none') { this._entry = null; return; }
+    if (smonStarting(hass) || hass.connection?.connected !== true || typeof hass.callWS !== 'function' || !hass.user || hass.user.is_active === false) return;
+    if (this._isAdmin() && !(this._usesNativeStorage() && this._backendMissing()) && !(this._storageData?.noSupervisor && this._needsIntegration())) return;
+    if (this._entry?.connection !== hass.connection || this._entry.userId !== hass.user.id) {
+      this._entry = {connection: hass.connection, userId: hass.user.id, value: null, failures: 0, next: 0, wire: null};
+    }
+    const entry = this._entry;
+    if (entry.wire || Date.now() < entry.next) return;
+    let timer;
+    const deadline = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('entry_timeout')), 10000); });
+    entry.wire = Promise.race([Promise.resolve().then(() => hass.callWS({type: 'config_entries/get', domain: SMON_DOMAIN})), deadline]).then(list => {
+      if (!Array.isArray(list)) throw new Error('invalid_entries');
+      const own = list.filter(item => item?.domain === SMON_DOMAIN && item.source !== 'ignore');
+      entry.value = !own.length ? 'absent' : own.every(item => item.disabled_by) ? 'disabled' : own.some(item => item.state === 'loaded') ? 'loaded' : 'not_loaded';
+      entry.failures = 0; entry.next = Date.now() + 120000;
+    }).catch(() => {
+      // Not known: the card stays as it was and asks again, ever more rarely.
+      const delay = Math.min(120000, 5000 * 2 ** entry.failures++);
+      entry.next = Date.now() + delay;
+      if (this._entry === entry) this._wakeAfter(delay);
+    }).finally(() => {
+      clearTimeout(timer); entry.wire = null;
+      if (this._entry === entry && this.isConnected && !this._detached) this._doUpdateContent();
+    });
   }
 
   // The full card in a small card's window reads the Integration itself when
@@ -3373,7 +3460,7 @@ class HAStorageMonitor extends HTMLElement {
     const root = this.shadowRoot, target = root.querySelector('.card');
     let surface = root.querySelector('[data-storage-native-surface]');
     if (!target || !this._usesNativeStorage() || !this._storageOnline() || this._variant() !== 'full' ||
-        this._hass?.user?.is_admin !== true || this._hass.user.is_active === false || this._integrationNotLoaded()) { surface?.remove(); return; }
+        this._hass?.user?.is_admin !== true || this._hass.user.is_active === false || this._integrationState()) { surface?.remove(); return; }
     if (!surface) {
       surface = this.ownerDocument.createElement('section');
       surface.dataset.storageNativeSurface = '';
@@ -4094,7 +4181,7 @@ class HAStorageMonitor extends HTMLElement {
 
   _paintTrend() {
     const content = this.shadowRoot.getElementById('content');
-    if (!content || this._activeTab !== 'trend' || this._cleanupOpen || !this._isAdmin() || this._integrationNotLoaded()) return;
+    if (!content || this._activeTab !== 'trend' || this._cleanupOpen || !this._isAdmin() || this._integrationState()) return;
     const active = this.shadowRoot.activeElement;
     const focus = active?.dataset?.trendRow !== undefined ? `[data-trend-row="${active.dataset.trendRow}"]` :
       active?.dataset?.trendView ? `[data-trend-view="${active.dataset.trendView}"]` :
@@ -4782,7 +4869,6 @@ class HAStorageMonitor extends HTMLElement {
   // chosen sensors). Before the first read the entities' last known values are used.
   _smallSnapshot() {
     if (!this._isAdmin()) return null;
-    if (this._integrationNotLoaded()) return {pct: null, notLoaded: true, actions: []};
     const s = this._smallState(), pl = this._lang === 'pl';
     const actions = [{id: 'refresh', label: pl ? 'Odśwież teraz' : 'Refresh now', icon: 'mdi:refresh',
       disabled: !this._storageOnline() || this._storageRefreshBusy()}];
@@ -4831,8 +4917,8 @@ class HAStorageMonitor extends HTMLElement {
       surface = root.getElementById('storage-small-surface');
       this._smallHtml = null;
     }
-    const admin = this._isAdmin(), summary = smonSummary(this._hass, this._raw || {}, this._smallSnapshot());
-    const notLoaded = summary.icon === 'mdi:harddisk-remove', missing = this._missingEntityNotice();
+    const admin = this._isAdmin(), why = this._integrationState(), summary = smonSummary(this._hass, this._raw || {}, this._smallSnapshot(), why);
+    const notLoaded = !!why, missing = this._missingEntityNotice();
     // An entity from this card's own YAML that no longer exists: the compact card
     // has room for the whole notice; a button or tile gets a short line and the rest in its tooltip.
     if (missing && this._variant() === 'compact') summary.notice = missing.long;
@@ -4841,7 +4927,7 @@ class HAStorageMonitor extends HTMLElement {
     let label = '';
     if (notLoaded) {
       label = [(typeof this._layout?.name === 'string' && this._layout.name) || summary.name, summary.value,
-        smonNotLoadedText(this._hass, this._lang === 'pl'), admin ? this._copy('openFull') : ''].filter(Boolean).join('. ');
+        why === 'starting' || why === 'asking' ? '' : smonStateText(this._hass, why, this._lang === 'pl'), admin ? this._copy('openFull') : ''].filter(Boolean).join('. ');
     } else if (admin) {
       // The administrator's label keeps the 5.3 detail: source, used, free, quality, forecast and exact times.
       const s = this._smallState(), pct = s.pct === null ? this._copy('noData') : this._formatUi().number(s.pct) + '%';
@@ -4913,7 +4999,6 @@ class HAStorageMonitor extends HTMLElement {
     const name = id => smonEntityLabel(hass, id, ['used_percent', 'full_in_days'].find(key => ids[key].includes(id)) ||
       ['database_size', 'last_backup', 'problem'].find(key => ids[key] === id), this._lang === 'pl');
     const number = id => { const state = _smonLive(states[id]), value = state ? Number(state.state) : NaN; return Number.isFinite(value) ? value : null; };
-    if (smonNotLoaded(hass)) return `<div class="error" role="status" data-smon-not-loaded>${_esc(smonNotLoadedText(hass, this._lang === 'pl'))}</div>`;
     const rows = [];
     const row = (id, value, level, bar = null, why = '') => rows.push('<li><button type="button" data-smon-entity="' + _esc(id) + '" data-level="' + level + '">' +
       '<span class="smon-h-name">' + _esc(name(id)) + (why ? '<small class="smon-h-why" data-smon-why>' + _esc(why) + '</small>' : '') + '</span>' +
@@ -4943,7 +5028,7 @@ class HAStorageMonitor extends HTMLElement {
     if (problem) row(ids.problem, problem.state === 'on' ? this._label('Problem', 'Problem') : this._label('OK', 'OK'), problem.state === 'on' ? 'error' : 'ok',
       null, smonExplainUnknown(hass, 'problem', problem)?.why || '');
     else if (ids.problem) explained(ids.problem, 'problem');
-    if (!rows.length && smonCardOnly(hass) && !hass.config.components.includes('hassio')) {
+    if (!rows.length && (this._integrationState() === 'absent' || smonCardOnly(hass) && !hass.config.components.includes('hassio'))) {
       // Card-only without Supervisor: an administrator account would not show data either.
       return `<div data-smon-card-only style="text-align:center;padding:48px 24px;color:var(--bento-text-secondary,#64748B)">
         <div style="font-size:48px;margin-bottom:16px">\u{1F4E6}</div>
@@ -5556,7 +5641,7 @@ ${STORAGE_PRESENTATION_CSS}
   }
 
   _doUpdateContent() {
-    this._syncRefreshIndicator();
+    this._syncRefreshIndicator(); this._syncEntry();
     if (this._storageData?.source === 'local_fs_samples' && (!Number.isFinite(this._storageData.measuredAt) ||
         this._storageData.measuredAt > Date.now() + SMON_CLOCK_SKEW_MS || Date.now() - this._storageData.measuredAt > 3600000)) {
       this._storageData = {...this._storageData, diskUsed:null,diskTotal:null,diskFree:null,diskReserved:null,usedPercent:null};
@@ -5566,11 +5651,14 @@ ${STORAGE_PRESENTATION_CSS}
     const content = this.shadowRoot.getElementById('content');
     if (!content) return;
     this._syncMissingEntity(content);
-    const notLoaded = this._isAdmin() && this._integrationNotLoaded();
-    this._syncNotLoadedControls(notLoaded);
-    if (notLoaded) {
+    const why = this._integrationState();
+    this._syncNotLoadedControls(!!why);
+    // Household members without the integration read the longer note below.
+    if (why && (why !== 'absent' || this._isAdmin())) {
       content._storageTrendHtml = null;
-      this._paintContent(content, `<div class="error" role="status" data-smon-not-loaded>${_esc(smonNotLoadedText(this._hass, this._lang === 'pl'))}</div>`);
+      this._paintContent(content, why === 'asking' ? `<div class="loading"><div class="spinner"></div>${this._t.loading}</div>`
+        : why === 'starting' ? `<div class="loading" role="status" data-smon-starting>${smonStartingText(this._lang === 'pl')}</div>`
+        : `<div class="error" role="status" data-smon-not-loaded>${_esc(smonStateText(this._hass, why, this._lang === 'pl'))}</div>`);
       return;
     }
     if (!this._isAdmin()) { content._storageTrendHtml = null; this._paintContent(content, this._householdHtml()); return; }
@@ -6251,6 +6339,7 @@ ${STORAGE_PRESENTATION_CSS}
 
   disconnectedCallback() {
     this._stopPlacementV53();
+    clearTimeout(this._wakeTimer); this._entry = null; this._entitiesSeen = undefined; this._startingSeen = false;
     this._closeFullView(false);
     _disconnectFamilyNavigation(this);
     this._familyNavWidth = null;

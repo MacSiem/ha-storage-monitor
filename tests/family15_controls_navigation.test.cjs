@@ -270,7 +270,7 @@ test('a small card opens the full card in the shared modal dialog; Escape closes
   assert.equal(view._card.tagName,'HA-STORAGE-MONITOR');assert.equal(view._card._sourceCard,f.card);
   view.shadowRoot.querySelector('dialog').dispatchEvent(new f.dom.window.Event('cancel',{cancelable:true}));
   assert.equal(f.card._fullView,null);assert.equal(view.isConnected,false);assert.equal(f.root.activeElement.id,'storage-open-full');
-  assert.equal(f.requests.length,0,'Viewer cannot obtain data by opening Full');
+  assert.equal(f.requests.filter(m=>m.type!=='config_entries/get').length,0,'Viewer cannot obtain data by opening Full');
  }finally{f.dom.window.close();}
 });
 test('browser back closes the full-card dialog without leaving the dashboard',async()=>{
@@ -284,6 +284,6 @@ test('browser back closes the full-card dialog without leaving the dashboard',as
   const popped=new Promise(r=>f.dom.window.addEventListener('popstate',()=>setTimeout(r,0),{once:true}));
   f.dom.window.history.back();await popped;
   assert.equal(view.isConnected,false);assert.equal(f.card._fullView,null);assert.equal(f.dom.window.location.pathname,'/');
-  assert.equal(f.requests.length,0);
+  assert.equal(f.requests.filter(m=>m.type!=='config_entries/get').length,0);
  }finally{f.dom.window.close();}
 });

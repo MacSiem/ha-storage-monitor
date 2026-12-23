@@ -99,11 +99,11 @@ test('household tile is read from entities without administrator WebSocket calls
  }finally{f.dom.window.close();}
 });
 
-test('household member without the integration sees no access instead of data',async()=>{
+test('household member without the integration reads that it is not set up',async()=>{
  const f=setup({admin:false,states:{},entities:{}});try{
   await f.mount({variant:'button'});
-  assert.match(surface(f).textContent,/No access/);assert.match(surface(f).textContent,/Administrator only/);
-  assert.equal(surface(f).dataset.state,'idle');assert.deepEqual(f.calls,[]);
+  assert.match(surface(f).textContent,/No data.*Integration not set up/);
+  assert.equal(surface(f).dataset.state,'idle');assert.deepEqual(f.calls,['config_entries/get']);
  }finally{f.dom.window.close();}
 });
 

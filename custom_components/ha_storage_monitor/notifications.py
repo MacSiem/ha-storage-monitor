@@ -39,14 +39,16 @@ STORE_VERSION = 2
 # A problem starts at the limit and ends only past these margins.
 DISK_CLEAR_PERCENT = DISK_ERROR_PERCENT - 2
 CLEAR_DAYS_MARGIN = 3
-# A phone that answered with an error is tried again after these seconds, then at the last interval.
+# A phone that answered with an error is tried again after these seconds, and
+# then no more for this problem, until its service goes away and comes back.
 RETRY_AFTER = (300, 900, 3600)
 SEND_TIMEOUT = 30
 # hass.data: our notifications on screen, {key: (title, message)}. Outlives a
 # reload, not a restart, as Home Assistant's notifications do.
 SHOWN = f"{DOMAIN}_notifications_shown"
-# The disk is already in the more serious notification.
-COVERED = object()
+# hass.data: messages on their way to a phone, {(key, service, since): task}. A
+# reload does not interrupt them: the next run takes over the result.
+SENDING = f"{DOMAIN}_notifications_sending"
 
 TEXT = {
     "en": {
@@ -74,6 +76,7 @@ TEXT = {
         "days": ", expected to be full in about {days_text}",
         "days_last": " (no estimate at the moment; the last one was about {days_text})",
         "never": "none yet",
+        "disk": "disk",
     },
     "pl": {
         "disk_critical": (
@@ -100,6 +103,7 @@ TEXT = {
         "days": ", zapełni się za około {days_text}",
         "days_last": " (teraz brak prognozy; ostatnia: około {days_text})",
         "never": "jeszcze żadnej",
+        "disk": "dysk",
     },
 }
 
@@ -156,8 +160,6 @@ def days_text(value, lang, digits=0):
 
 
 def _size(value, lang):
-    if not isinstance(value, (int, float)):
-        return "?"
     for unit, power in (("TiB", 40), ("GiB", 30), ("MiB", 20)):
         if value >= 2**power:
             return f"{_number(value / 2**power, lang)} {unit}"
@@ -190,7 +192,7 @@ def _rows(status, labels):
         days = forecast.get("full_in_days")
         rows.append({
             "uuid": source.get("source_uuid"),
-            "label": labels.get(source.get("source_uuid")) or source.get("label") or "?",
+            "label": labels.get(source.get("source_uuid")) or source.get("label"),
             "percent": used_percent(current), "free": (current or {}).get("free_bytes"),
             "days": days if isinstance(days, (int, float)) and not isinstance(days, bool) else None,
             "reason": forecast.get("reason")})
@@ -205,34 +207,60 @@ def _details(row, causes, record):
     details = {"label": row["label"], "percent": row["percent"], "free": row["free"], "days": row["days"]}
     if row["days"] is None and "days" in causes:
         # Still a problem because of an estimate that is unknown now: say the last one.
-        last = (record or {}).get("details") or {}
-        details["last_days"] = last.get("days") if last.get("days") is not None else last.get("last_days")
+        details["last_days"], details["last_free"] = _last_estimate(record)
+        details["projected"] = _projected_days(row, record)
     return {**details, "causes": sorted(causes)}
 
 
-def _days_hold(row, held, limit):
+def _last_estimate(record):
+    """(days until full, free bytes at that time) of the last known estimate."""
+    last = (record or {}).get("details") or {}
+    names = ("days", "free") if _is_number(last.get("days")) else ("last_days", "last_free")
+    return tuple(last.get(name) if _is_number(last.get(name)) else None for name in names)
+
+
+def _projected_days(row, record):
+    """The last estimate at the same growth with the space that is free now.
+
+    A bigger disk or a clean-up ends the problem although the new estimate
+    needs a day of samples. None: nothing to calculate from.
+    """
+    days, free = _last_estimate(record)
+    if days is None or free is None or not _is_number(row["free"]):
+        return None
+    if free <= 0:
+        return float("inf") if row["free"] > 0 else 0
+    return days * row["free"] / free
+
+
+def _days_hold(row, record, limit):
     """The estimate is below the limit, or was and has not passed the margin since."""
+    held = "days" in _held(record)
     if row["days"] is not None:
-        return row["days"] < (limit + CLEAR_DAYS_MARGIN if "days" in held else limit)
-    return "days" in held and row["reason"] != "nonpositive_growth"
+        return row["days"] < (limit + CLEAR_DAYS_MARGIN if held else limit)
+    if not held or row["reason"] == "nonpositive_growth":
+        return False
+    days = _projected_days(row, record)
+    return days is None or days < limit + CLEAR_DAYS_MARGIN
 
 
 def _critical(row, record):
     held, causes = _held(record), set()
     if row["percent"] >= (DISK_CLEAR_PERCENT if "percent" in held else DISK_ERROR_PERCENT):
         causes.add("percent")
-    if _days_hold(row, held, FULL_ERROR_DAYS):
+    if _days_hold(row, record, FULL_ERROR_DAYS):
         causes.add("days")
     return _details(row, causes, record) if causes else False
 
 
-def evaluate(status, backup, labels, full_soon_days, records=None):
+def evaluate(status, backup, labels, full_soon_days, records=None, critical_on=True):
     """Per problem key: details while it lasts, False when it is gone, None when unknown.
 
     Unknown (no measurement, Recorder or backup integration missing, a backup
     still running) never clears a notification and never creates one. records
     are the known problems: a lasting one ends only past the margins, and an
-    unknown estimate does not end it.
+    unknown estimate alone does not end it. The early warning is "covered" while
+    the critical notification shows the disk, so only when that one is switched on.
     """
     records, result = records or {}, {}
     # The fullest disk first: it also takes over the 5.4.6 record without a disk.
@@ -243,8 +271,8 @@ def evaluate(status, backup, labels, full_soon_days, records=None):
             continue
         critical = result[critical_key] = _critical(row, records.get(critical_key))
         record = records.get(soon_key)
-        if _days_hold(row, _held(record), full_soon_days):
-            result[soon_key] = COVERED if critical else _details(row, {"days"}, record)
+        if _days_hold(row, record, full_soon_days):
+            result[soon_key] = {**_details(row, {"days"}, record), "covered": bool(critical) and critical_on}
         elif row["days"] is not None or row["reason"] == "nonpositive_growth" or record or critical:
             result[soon_key] = False
         else:
@@ -269,25 +297,32 @@ def _backup_event(backup):
 
 
 def texts(event, details, lang, config=None):
+    """(title, message), or None while a value the message needs is not known."""
     config = config or notification_config({})
     words = TEXT[lang]
     title, message = words[event]
     details = details or {}
     days = details.get("days")
     last_days = details.get("last_days")
-    shown_days = days if isinstance(days, (int, float)) else last_days
+    shown_days = days if _is_number(days) else last_days
+    if event == "full_soon" and not _is_number(days) and _is_number(details.get("projected")):
+        shown_days = details["projected"]
+    if event != "backup_failed" and not (_is_number(details.get("percent")) and _is_number(details.get("free"))):
+        return None
+    if event == "full_soon" and not _is_number(shown_days):
+        return None
     values = {
-        "label": details.get("label", "?"),
-        "percent": _number(details["percent"], lang) if isinstance(details.get("percent"), (int, float)) else "?",
-        "free": _size(details.get("free"), lang),
+        "label": details.get("label") or words["disk"],
+        "percent": _number(details.get("percent") or 0, lang),
+        "free": _size(details.get("free") or 0, lang),
         # Whole phrases with the noun: the same placeholders in every language.
-        "days_text": days_text(shown_days, lang) if isinstance(shown_days, (int, float)) else "?",
+        "days_text": days_text(shown_days, lang) if _is_number(shown_days) else "",
         # The values at which the notification really goes.
         "limit": DISK_CLEAR_PERCENT, "error_days_text": days_text(FULL_ERROR_DAYS + CLEAR_DAYS_MARGIN, lang),
         "warn_days_text": days_text(config["full_soon_days"] + CLEAR_DAYS_MARGIN, lang),
         "attempted": _when(details.get("attempted"), lang), "completed": _when(details.get("completed"), lang),
     }
-    phrase = "days" if isinstance(days, (int, float)) else "days_last" if isinstance(last_days, (int, float)) else None
+    phrase = "days" if _is_number(days) else "days_last" if _is_number(last_days) else None
     values["days"] = words[phrase].format(**values) if phrase else ""
     return title.format(**values), message.format(**values)
 
@@ -409,6 +444,9 @@ class ProblemNotifier:
             _LOGGER.warning("Storage Monitor: notification memory unreadable; starting empty")
             data = None
         self._records, self._legacy = _clean_memory(data)
+        if SHOWN not in self.hass.data:
+            # Home Assistant started again, so every notify service went away and came back.
+            self._forget_failures(lambda _service, state: state["failures"] > len(RETRY_AFTER))
         self._listen()
 
     def _listen(self):
@@ -430,7 +468,20 @@ class ProblemNotifier:
                     event.data.get("service") in record["pending"] for record in self._records.values()):
                 self._reschedule()
 
+        @callback
+        def _on_service_removed(event):
+            if event.data.get("domain") == "notify":
+                self._forget_failures(lambda service, _state: service == event.data.get("service"))
+
         self._unsubscribe.append(self.hass.bus.async_listen("service_registered", _on_service))
+        self._unsubscribe.append(self.hass.bus.async_listen("service_removed", _on_service_removed))
+
+    def _forget_failures(self, which):
+        """A notify service that comes back is tried from the beginning."""
+        for record in self._records.values():
+            for service, state in record["pending"].items():
+                if which(service, state):
+                    record["pending"][service] = {"failures": 0, "at": None}
 
     def _closed(self, notification_ids):
         """Closed on screen by the user; Home Assistant clearing up while it stops is not that."""
@@ -506,7 +557,8 @@ class ProblemNotifier:
         async with self._lock:
             before = copy.deepcopy(self._records)
             self._notice_closed_during_reload()
-            events = evaluate(status, backup, labels, self.config["full_soon_days"], self._records)
+            events = evaluate(status, backup, labels, self.config["full_soon_days"], self._records,
+                              self.config["events"]["disk_critical"])
             self._update(status, events)
             if self._records != before:
                 await self._save()
@@ -531,15 +583,15 @@ class ProblemNotifier:
             if record is None:
                 record = self._records[key] = {"since": float(self._clock()), "dismissed": False, "covered": False,
                                                "causes": [], "details": None, "pending": {}}
-                if details is not COVERED and self._legacy.pop(event, None) is None:
+                if not details.get("covered") and self._legacy.pop(event, None) is None:
                     record["pending"] = {name: {"failures": 0, "at": None} for name in self.config["notify_services"]}
-            record["covered"] = details is COVERED
-            if details is COVERED:
-                record["causes"], record["pending"] = ["days"], {}
-                _take_down(self.hass, key)
-                continue
+            record["covered"] = details.get("covered", False)
             record["causes"] = details.get("causes", [])
-            record["details"] = {name: value for name, value in details.items() if name != "causes"}
+            record["details"] = {name: value for name, value in details.items() if name not in ("causes", "covered")}
+            if record["covered"]:
+                # The disk is already in the more serious notification.
+                record["pending"] = {}
+                _take_down(self.hass, key)
         for event in list(self._legacy):
             known = [value for key, value in events.items() if key.split(":", 1)[0] == event]
             if known and not any(value is None for value in known):
@@ -555,37 +607,69 @@ class ProblemNotifier:
             if record["dismissed"] or record["covered"] or record["details"] is None:
                 continue
             text = texts(key.split(":", 1)[0], record["details"], lang, self.config)
-            if shown.get(key) != text:
+            if text is not None and shown.get(key) != text:
                 shown[key] = text
                 _persistent().async_create(self.hass, text[1], title=text[0], notification_id=notification_id(key))
 
     async def _send_pending(self):
         """Only phones that have not got the message; the record is saved before and after."""
-        lang = language(self.hass)
+        lang, sending = language(self.hass), self.hass.data.setdefault(SENDING, {})
+        wanted = {(key, service, record["since"]) for key, record in self._records.items() for service in record["pending"]}
+        for item in [item for item, task in sending.items() if task.done() and item not in wanted]:
+            del sending[item]
         for key, record in list(self._records.items()):
-            if record["details"] is None:
+            text = record["details"] and texts(key.split(":", 1)[0], record["details"], lang, self.config)
+            if not text:
                 continue
-            title, message = texts(key.split(":", 1)[0], record["details"], lang, self.config)
             for service, state in list(record["pending"].items()):
-                now = self._clock()
+                now, item = self._clock(), (key, service, record["since"])
+                task = sending.get(item)
+                if task is not None and not task.cancelled():
+                    # The run before a reload already sent it; its result decides.
+                    await self._settle(item, record, state)
+                    continue
+                if state["failures"] > len(RETRY_AFTER):
+                    if not self.hass.services.has_service("notify", service):
+                        record["pending"][service] = {"failures": 0, "at": None}
+                        await self._save()
+                    continue
                 if state["at"] is not None and now < state["at"] <= now + RETRY_AFTER[-1]:
                     continue
                 if not self.hass.services.has_service("notify", service):
                     self._report(service, "is not available yet; it gets the message when it is back")
                     continue
-                try:
-                    async with asyncio.timeout(SEND_TIMEOUT):
-                        await self.hass.services.async_call(
-                            "notify", service, {"title": title, "message": message}, blocking=True)
-                except Exception as err:  # noqa: BLE001 - one phone must not stop the others
-                    self._report(service, f"did not accept the message ({type(err).__name__}); trying again later")
-                    delay = RETRY_AFTER[min(state["failures"], len(RETRY_AFTER) - 1)]
-                    record["pending"][service] = {"failures": state["failures"] + 1, "at": now + delay}
-                else:
-                    self._reported.discard(service)
-                    record["pending"].pop(service, None)
-                await self._save()
+                sending[item] = self.hass.async_create_task(
+                    self._send(service, *text), f"{DOMAIN}_notification_send")
+                await self._settle(item, record, state)
         self._plan_retry()
+
+    async def _send(self, service, title, message):
+        """The name of the error, or None when the phone took the message."""
+        try:
+            async with asyncio.timeout(SEND_TIMEOUT):
+                await self.hass.services.async_call(
+                    "notify", service, {"title": title, "message": message}, blocking=True)
+        except Exception as err:  # noqa: BLE001 - one phone must not stop the others
+            return type(err).__name__
+        return None
+
+    async def _settle(self, item, record, state):
+        """Wait for the result; an unload stops the waiting, not the message."""
+        service, sending = item[1], self.hass.data[SENDING]
+        error, failures = await asyncio.shield(sending[item]), state["failures"]
+        if error is None:
+            self._reported.discard(service)
+            record["pending"].pop(service, None)
+        elif failures < len(RETRY_AFTER):
+            self._report(service, f"did not accept the message ({error}); trying again later")
+            record["pending"][service] = {"failures": failures + 1, "at": self._clock() + RETRY_AFTER[failures]}
+        else:
+            _LOGGER.warning("Storage Monitor: notify.%s did not accept the message (%s) %s times; not trying again "
+                            "for this problem", service, error, failures + 1)
+            record["pending"][service] = {"failures": failures + 1, "at": None}
+        await self._save()
+        # Only now: a run stopped before this point leaves the result to the next one.
+        sending.pop(item, None)
 
     def _report(self, service, what):
         if service not in self._reported:

@@ -196,7 +196,7 @@ for(const reason of ['role','inactive','identity','groups','instance','connectio
 });
 test('a late Recorder result cannot repopulate a full view closed after role loss',async()=>{
  const f=await smallWithSelectedSource();let release,requests=0;try{
-  const current={...f.h,callWS:()=>{requests++;return new Promise(resolve=>{release=resolve;});}};
+  const current={...f.h,callWS:m=>{if(m.type==='config_entries/get')return Promise.resolve([]);requests++;return new Promise(resolve=>{release=resolve;});}};
   f.card.hass=current;f.card._openFullView();const full=f.card._fullView._card;
   full.setActiveTab('trend');const pending=full._loadStorageHistory();await Promise.resolve();
   assert.equal(requests,1);

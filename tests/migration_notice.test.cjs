@@ -149,21 +149,20 @@ test('card only with Supervisor and with the integration keep their messages', a
   } finally { dom.window.close(); }
 });
 
-test('household members without the integration are not told to sign in as administrator', () => {
+test('household members without the integration are not told to sign in as administrator', async () => {
   for (const [components, pattern, absent] of [
     [['lovelace'], /No storage data yet.*not set up yet/s, /Administrator access required/],
-    [['lovelace', 'hassio'], /Administrator access required/, /not set up yet/],
+    [['lovelace', 'hassio'], /No storage data yet.*not set up yet/s, /Administrator access required/],
   ]) {
-    const { dom, mount } = current({ components, user: MEMBER });
+    const { dom, mount } = current({ components, user: MEMBER, callWS: async () => [] });
     try {
-      const full = mount(); full._doUpdateContent();
+      const full = mount(); await new Promise(resolve => setTimeout(resolve, 0)); full._doUpdateContent();
       const text = full.shadowRoot.getElementById('content').textContent;
       assert.match(text, pattern); assert.doesNotMatch(text, absent);
       assert.doesNotMatch(text, /Requires Home Assistant OS|No capacity source|Migrating from the Dashboard/);
-      const small = mount({ variant: 'tile' }); small._doUpdateContent();
+      const small = mount({ variant: 'tile' }); await new Promise(resolve => setTimeout(resolve, 0)); small._doUpdateContent();
       const surface = small.shadowRoot.getElementById('storage-small-surface').textContent;
-      if (components.includes('hassio')) assert.match(surface, /No access/);
-      else { assert.match(surface, /No data/); assert.match(surface, /Integration not set up/); assert.doesNotMatch(surface, /Administrator only/); }
+      assert.match(surface, /No data/); assert.match(surface, /Integration not set up/); assert.doesNotMatch(surface, /No access|Administrator only/);
     } finally { dom.window.close(); }
   }
 });

@@ -106,7 +106,8 @@ test('without the Integration a household member gets the access note, still wit
     assert.match(f.root.getElementById('content').textContent, /Wymagane uprawnienia administratora/);
     assert.equal(f.root.querySelector('#content [data-smon-entity]'), null);
     assert.equal(f.root.querySelectorAll('button').length, 0);
-    assert.deepEqual(f.calls, []);
+    // Its answer is unusable here, so the note stays as it was.
+    assert.deepEqual(f.calls, [['ws', 'config_entries/get', undefined]]);
   } finally { f.dom.window.close(); }
 });
 
@@ -182,6 +183,6 @@ test('a household member whose small card opens the full card (no Integration) g
     const c = adminControls(full.shadowRoot);
     assert.equal(c.refresh, null); assert.equal(c.cleanup, null); assert.equal(c.tabs, null); assert.equal(c.disabled, 0);
     await f.settle();
-    assert.deepEqual(f.calls, []);
+    assert.deepEqual(f.calls, [['ws', 'config_entries/get', undefined]], 'the small card asks, not both');
   } finally { f.dom.window.close(); }
 });

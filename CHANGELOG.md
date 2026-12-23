@@ -11,12 +11,12 @@
 - After the integration is unloaded, the card's requests answer that Storage Monitor is not loaded and what to do, also in Polish. The two actions give the same advice.
 - A full disk no longer stops the measurements: Storage Monitor keeps measuring, tries to save again every 30 minutes and with Refresh, and a Repair says that the history cannot be saved and to free space. It disappears when saving works again.
 - When the Home Assistant clock is behind the saved history at start, the integration waits and starts by itself once the clock is right. History saved by a newer version is kept unchanged and has its own Repair.
-- When the integration is not loaded, every card size says so and what to do (household members: ask an administrator), without buttons that cannot work. The card file is also served when the setup failed.
-- Each disk has its own notification, so a second full disk is announced too. A disk notification ends below 88 % used and at 33 days or more until full, not at every small change around the limit; an unknown forecast does not end it.
+- When the integration is not loaded, disabled or not set up, every card size says which it is and what to do (household members: ask an administrator), without buttons that cannot work. While Home Assistant is starting the card says only that, and it shows the data by itself as soon as the integration is ready. The card file is also served when the setup failed.
+- Each disk has its own notification, so a second full disk is announced too. A disk notification ends below 88 % used and at 33 days or more until full, not at every small change around the limit; an unknown forecast alone does not end it, but freed space or a bigger disk does. With *disk almost full* switched off, the early warning stays also below 30 days.
 - After a restart an ongoing problem returns to the Home Assistant notifications silently. A notification you closed stays closed until the problem ends. Turning the notification off, or disabling or removing the integration, takes it down.
-- A phone that was not available gets the message later (after 5, 15 and 60 minutes, or when its notify service appears); the other phones are not notified again.
+- A phone that does not accept the message is tried again after 5, 15 and 60 minutes, then no more for that problem until its notify service goes away and comes back. A phone whose service is missing gets the message when it appears. The other phones are not notified again, and a reload during a slow message does not send it twice.
 - The options can be saved while a selected disk is unplugged: it stays selected, marked *(not available now)*, and keeps its history. A network disk that does not answer is given up after 10 seconds and no longer holds up the other disks or the unloading.
-- Percentages and days until full are rounded down to one decimal everywhere, so the card, the sensors and the notification agree and never show a limit that has not been reached.
+- Percentages and days until full are always rounded down, so no text shows a limit that has not been reached. Percentages have one decimal everywhere. Days have one decimal in the sensor and in the administrator's card; the notification and the household list show whole days (one decimal below one day).
 - An entity named in the card's YAML (for a tap, hold or double tap) that no longer exists is named on the card with how to fix it.
 - Every error of the integration has its own sentence in the card, in English and Polish. Household members no longer read instructions that only an administrator can follow, and Polish texts name pages as *w menu Ustawienia → …*.
 - The small sizes use the warning and error tint of the shared card layout, so their text stays readable.
@@ -25,6 +25,7 @@
 
 **Changed**
 
+- Going back to 5.4.6: it cannot read the new notification memory, so a problem that still lasts is sent to phones once more.
 - The *custom_components* folder is now described as *Custom integrations* (before: *HACS Components*).
 - Updated the card sizes: warning and error states tint the card background, the compact size keeps its height, and a cut-off name shows in full on hover.
 

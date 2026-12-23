@@ -292,9 +292,11 @@ in the sidebar) when:
 Each disk and each problem has its own notification, so it is never duplicated,
 and it disappears by itself when the problem is gone: for a disk, when less than
 88 % is used and it is not expected to be full within 33 days. An unknown forecast
-or an unplugged disk does not end it. After a restart an ongoing problem returns to
+or an unplugged disk alone does not end it; while the forecast is unknown, the last one
+is recalculated for the space that is free now, so a clean-up or a bigger disk ends it. After a restart an ongoing problem returns to
 Home Assistant silently, without phones; a notification you closed stays closed
-until the problem ends. Turning the notification off, or disabling or removing
+until the problem ends (for a backup: until one succeeds, also when the next one
+fails too). Turning the notification off, or disabling or removing
 the integration, takes it down. The text follows the Home Assistant language
 (English or Polish) and says what to do.
 
@@ -308,8 +310,11 @@ administrator can:
 - switch on an earlier warning, *the disk will fill up within N days* (off by
   default, N = 60, from 31 to 365);
 - choose notify services such as `notify.mobile_app_…` to get the same message
-  on phones. A phone that is not available gets the message later: after 5, 15
-  and 60 minutes, or when its service appears. The other phones are not notified again;
+  on phones. When a phone does not accept the message, it is tried again after 5, 15
+  and 60 minutes and then no more for this problem, until its notify service goes
+  away and comes back (also with a restart of Home Assistant). A phone without a
+  service gets the message when the service appears. The other phones are not
+  notified again;
 - tick *Send a test notification after saving*.
 
 The action `ha_storage_monitor.send_test_notification` (administrators only)
@@ -339,9 +344,12 @@ nie liczy). Powiadomienie podaje zmierzone wartości i co zrobić, nie powtarza
 się po restarcie i znika samo, gdy problem minie: dla dysku, gdy zajęte jest mniej
 niż 88 % i nie zapełni się on w ciągu 33 dni. Każdy dysk ma osobne powiadomienie.
 Po restarcie trwający problem wraca w Home Assistant po cichu, bez telefonów,
-a zamknięte powiadomienie nie wraca, dopóki problem się nie skończy. Telefon,
-który był niedostępny, dostaje wiadomość później (po 5, 15 i 60 minutach albo gdy
-pojawi się jego usługa). Powiadomienia Home Assistant widzi każdy zalogowany
+a zamknięte powiadomienie nie wraca, dopóki problem się nie skończy (przy kopii:
+dopóki kolejna się nie uda). Gdy prognoza jest nieznana, ostatnia jest przeliczana
+na obecne wolne miejsce, więc porządki lub większy dysk kończą problem. Gdy telefon
+nie przyjmie wiadomości, próby są po 5, 15 i 60 minutach, a potem już nie dla tego
+problemu, aż jego usługa zniknie i wróci (także po restarcie Home Assistant).
+Telefon bez usługi dostaje wiadomość, gdy usługa się pojawi. Powiadomienia Home Assistant widzi każdy zalogowany
 użytkownik, także domownik, razem z nazwą lub ścieżką dysku.
 W menu **Ustawienia → Urządzenia
 oraz usługi → Storage Monitor → Konfiguruj** administrator włącza lub wyłącza

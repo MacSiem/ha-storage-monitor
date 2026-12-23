@@ -1110,3 +1110,97 @@ def test_the_forecast_sensor_is_rounded_down_like_the_card():
     for days, shown in ((29.97, 29.9), (8.6667, 8.6), (30.0, 30.0), (0, 0), (None, None)):
         entity = SimpleNamespace(_item=lambda days=days: {"forecast": {"full_in_days": days}})
         assert StorageForecastSensor.native_value.fget(entity) == shown
+
+
+@pytest.mark.parametrize("change", ["resize", "clean", "nothing"])
+async def test_a_critical_estimate_ends_with_more_space_also_before_the_next_estimate(hass, disk, wall_clock, change):
+    """5.4.7: 77% and 12 days, then a new disk size or a clean-up while Home Assistant was off."""
+    gb, disk_state = 10**9, {"total": 100 * 10**9, "used": 75 * 10**9}
+
+    def sample(_binding):
+        used, total = disk_state["used"], disk_state["total"]
+        return {"timestamp": disk.clock(), "identity": "i", "total_bytes": total, "used_bytes": used,
+                "free_bytes": total - used, "reserved_bytes": 0, "free_semantics": "available_to_process",
+                "scope": "ha_process_filesystem"}
+
+    assert await async_setup_component(hass, "lovelace", {})
+    with patch.object(coordinator_module, "sample_source", sample):
+        entry = await _create_entry(hass, mountpoints=["/config"])
+        for _ in range(50):
+            disk_state["used"] += gb // 25
+            await _pass_half_hour(hass, disk, entry)
+        assert len(_shown_disks(hass)) == 1
+        if change == "resize":
+            disk_state["total"] = 1000 * gb
+        elif change == "clean":
+            disk_state["used"] = 10 * gb
+        disk.shift += 7200
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        assert hass.states.get("binary_sensor.storage_monitor_problem").state == "off", "no estimate yet"
+        assert len(_shown_disks(hass)) == (1 if change == "nothing" else 0)
+        await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_a_reload_during_a_slow_message_sends_it_once(hass, disk):
+    import asyncio
+    gate, calls = asyncio.Event(), []
+
+    async def slow(call):
+        calls.append(call.data["title"])
+        await gate.wait()
+
+    hass.services.async_register("notify", "slow", slow)
+    disk.used_bytes = 95 * 10**9
+    assert await async_setup_component(hass, "lovelace", {})
+    entry = await _create_entry_with_phone(hass, "slow")
+    while not calls:
+        await asyncio.sleep(0)
+    assert await asyncio.wait_for(hass.config_entries.async_reload(entry.entry_id), 5)
+    gate.set()
+    await hass.async_block_till_done()
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    assert len(calls) == 1
+    assert [record["pending"] for record in entry.runtime_data.notifier._records.values()] == [{}]
+
+
+async def _create_entry_with_phone(hass, service):
+    """The options are set before the first start, which must not wait for the phone."""
+    with patch("custom_components.ha_storage_monitor.async_setup_entry", return_value=True):
+        entry = await _create_entry(hass, mountpoints=["/config"])
+        with patch("custom_components.ha_storage_monitor.async_unload_entry", return_value=True):
+            assert await hass.config_entries.async_unload(entry.entry_id)
+    hass.config_entries.async_update_entry(entry, options={**entry.options, "notify_services": [service]})
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    return entry
+
+
+@pytest.mark.parametrize("admin", [True, False])
+async def test_every_user_may_ask_whether_the_integration_is_disabled(
+        hass, disk, hass_ws_client, hass_read_only_access_token, hass_access_token, admin):
+    """What the card asks when Home Assistant has none of the integration's entities."""
+    from homeassistant.config_entries import ConfigEntryDisabler
+    assert await async_setup_component(hass, "lovelace", {})
+    assert await async_setup_component(hass, "config", {})
+    entry = await _create_entry(hass, mountpoints=["/config"])
+    client = await hass_ws_client(hass, hass_access_token if admin else hass_read_only_access_token)
+
+    async def ask():
+        await client.send_json_auto_id({"type": "config_entries/get", "domain": DOMAIN})
+        return [(item["state"], item["disabled_by"]) for item in (await client.receive_json())["result"]]
+
+    async def listed():
+        await client.send_json_auto_id({"type": "config/entity_registry/list_for_display"})
+        return [item["ei"] for item in (await client.receive_json())["result"]["entities"] if item.get("pl") == DOMAIN]
+
+    assert await ask() == [("loaded", None)]
+    assert await listed() != []
+    await hass.config_entries.async_set_disabled_by(entry.entry_id, ConfigEntryDisabler.USER)
+    await hass.async_block_till_done()
+    assert await ask() == [("not_loaded", "user")]
+    # The registry list the card gets has none of its entities, so nothing else says so.
+    assert await listed() == []
+    await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert await ask() == []

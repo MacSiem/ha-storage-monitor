@@ -207,3 +207,155 @@ test('the card adds no tint of its own over the shared card layout', () => {
   assert.ok(css.length > 50);
   assert.doesNotMatch(css, /data-state=(?:warn|error)/);
 });
+
+// ---- 5.4.7, second round: a new, enabled, disabled or never added integration ----
+const SIZES = ['full', 'button', 'tile', 'compact'];
+const shown = f => (f.root().querySelector('#content') || f.root().querySelector('.hat-l')).textContent.replace(/\s+/g, ' ').trim();
+const openLabel = f => f.root().getElementById('storage-open-full')?.getAttribute('aria-label') || '';
+const statusReads = f => f.calls.filter(type => type === 'ha_storage_monitor/status').length;
+const entryReads = f => f.calls.filter(type => type === 'config_entries/get').length;
+// Home Assistant has none of the integration's entities.
+function bare(options, entries) {
+  const f = setup({ states: {}, ...options, ws: async message => {
+    if (message.type === 'config_entries/get') { if (entries instanceof Error) throw entries; return entries; }
+    throw Object.assign(new Error('Unknown command.'), { code: 'unknown_command' });
+  } });
+  f.registry = f.hass.entities; f.hass.entities = {};
+  return f;
+}
+
+test('a newly added or enabled integration is read as soon as one entity is live', async () => {
+  let loaded = false;
+  const f = setup({ states: {}, ws: async message => { if (message.type === 'config_entries/get') return []; if (!loaded) throw notLoaded(); return status(); } });
+  const registry = f.hass.entities; f.hass.entities = {};
+  await f.mount();
+  try {
+    assert.ok(f.root().querySelector('[data-smon-not-loaded]'));
+    loaded = true; f.hass.entities = registry;
+    await f.set({ [KEYS.problem]: live()[KEYS.problem] });
+    assert.equal(f.root().querySelector('[data-smon-not-loaded]'), null);
+    assert.match(shown(f), /40/);
+  } finally { f.close(); }
+});
+
+test('live entities with a lasting "not loaded" answer do not cause a flood of reads', async () => {
+  const f = await setup({ ws: async () => { throw notLoaded(); } }).mount();
+  const now = f.dom.window.Date.now, start = now();
+  try {
+    let at = start;
+    f.dom.window.Date.now = () => at;
+    const before = statusReads(f);
+    for (let second = 0; second < 600; second++) { at = start + second * 1000; f.card.hass = { ...f.hass }; if (second % 5 === 0) await f.settle(); }
+    const reads = statusReads(f) - before;
+    assert.ok(reads >= 4 && reads <= 12, `${reads} reads in 10 minutes`);
+  } finally { f.dom.window.Date.now = now; f.close(); }
+});
+
+test('the next try does not wait for a change in Home Assistant', async () => {
+  let loaded = false;
+  const f = setup({ ws: async () => { if (!loaded) throw notLoaded(); return status(); } });
+  const timers = [];
+  f.dom.window.setTimeout = (action, delay) => { timers.push([delay, action]); return timers.length; };
+  await f.mount(); await f.set(live());
+  try {
+    assert.ok(f.root().querySelector('[data-smon-not-loaded]'));
+    loaded = true;
+    const real = f.dom.window.Date.now; f.dom.window.Date.now = () => real() + 6000;
+    timers.filter(([delay]) => delay === 5050).at(-1)[1]();
+    await f.settle(); f.card._doUpdateContent();
+    assert.equal(f.root().querySelector('[data-smon-not-loaded]'), null);
+  } finally { f.close(); }
+});
+
+for (const language of ['en', 'pl']) for (const admin of [true, false]) test(`while Home Assistant starts no size gives an alarm (${language}, ${admin ? 'administrator' : 'household'})`, async () => {
+  const words = language === 'pl' ? 'Home Assistant się uruchamia' : 'Home Assistant is starting';
+  for (const variant of SIZES) for (const states of [gone(), {}]) {
+    let loaded = false;
+    const f = setup({ language, admin, states, config: { variant }, ws: async () => { if (!loaded) throw notLoaded(); return status(); } });
+    const registry = f.hass.entities;
+    if (!Object.keys(states).length) f.hass.entities = {};
+    f.hass.config = { ...f.hass.config, state: 'NOT_RUNNING' };
+    await f.mount();
+    try {
+      assert.ok(shown(f).includes(words), `${variant}: ${shown(f)}`);
+      assert.doesNotMatch(shown(f) + openLabel(f), /not loaded|nie jest załadowany|Unavailable|Niedostępna|Settings →|Ustawienia →|dministrator/);
+      if (variant !== 'full') assert.equal(f.root().querySelector('.hat-l').dataset.state, 'idle');
+      assert.equal(entryReads(f), 0);
+      loaded = true; f.hass.entities = registry; f.hass.config = { ...f.hass.config, state: 'RUNNING' };
+      await f.set(live());
+      assert.ok(!shown(f).includes(words)); assert.match(shown(f), /40/, `${variant}: data by itself`);
+    } finally { f.close(); }
+  }
+  const f = setup({ language, admin, states: gone(), ws: async () => { throw notLoaded(); } });
+  f.hass.config = { ...f.hass.config, state: 'STARTING' }; await f.mount();
+  try {
+    f.hass.config = { ...f.hass.config, state: 'RUNNING' }; await f.set(gone());
+    assert.equal(shown(f), TEXT[language][admin ? 'admin' : 'member'], 'started and still not loaded');
+  } finally { f.close(); }
+});
+
+const ENTRY = { domain: 'ha_storage_monitor', source: 'user', state: 'not_loaded', disabled_by: null };
+const WHY = [
+  ['disabled', [{ ...ENTRY, disabled_by: 'user' }], { en: [/Storage Monitor is disabled\. In Settings → Devices & services, enable/, /Storage Monitor is disabled\. Ask an administrator to enable/, /Storage Monitor is disabled/],
+    pl: [/Storage Monitor jest wyłączony\. W menu Ustawienia → Urządzenia oraz usługi włącz/, /Storage Monitor jest wyłączony\. Poproś administratora o włączenie/, /Storage Monitor jest wyłączony/] }],
+  ['not loaded', [{ ...ENTRY, state: 'setup_error' }], { en: [/is not loaded\. In Settings/, /is not loaded\. Ask an administrator/, /is not loaded/],
+    pl: [/nie jest załadowany\. W menu Ustawienia/, /nie jest załadowany\. Poproś administratora/, /nie jest załadowany/] }],
+  ['not set up', [], { en: [/is not set up\. In Settings → Devices & services, add/, /not set up yet\. An administrator can add it/, /Integration not set up/],
+    pl: [/nie jest skonfigurowany\. W menu Ustawienia → Urządzenia oraz usługi dodaj/, /jeszcze nie skonfigurowano\. Może ją dodać administrator/, /Integracja nieskonfigurowana/] }],
+];
+for (const [name, entries, words] of WHY) for (const language of ['en', 'pl']) for (const admin of [true, false]) {
+  test(`without entities the card says that the integration is ${name} (${language}, ${admin ? 'administrator' : 'household'})`, async () => {
+    for (const components of [['ha_storage_monitor'], ['hassio'], []]) for (const variant of SIZES) {
+      const f = bare({ language, admin, config: { variant } }, entries);
+      f.hass.config = { ...f.hass.config, components }; await f.mount(); await f.settle(); f.card._doUpdateContent();
+      try {
+        const text = shown(f);
+        assert.match(text, words[language][variant === 'full' ? (admin ? 0 : 1) : 2], `${components} ${variant}`);
+        assert.doesNotMatch(text + openLabel(f), /No access|Brak dostępu|Sign in with|Zaloguj się|Administrator only|Tylko dla administratora/);
+        assert.equal(entryReads(f), 1, 'one question');
+        for (let i = 0; i < 20; i++) await f.set({ 'sun.sun': { state: String(i), attributes: {} } });
+        assert.equal(entryReads(f), 1, 'not repeated with every change');
+      } finally { f.close(); }
+    }
+  });
+}
+
+test('the question about the entry: a failed answer keeps the card as it was and is repeated ever more rarely', async () => {
+  const f = bare({ admin: false }, new Error('offline'));
+  f.hass.config = { ...f.hass.config, components: ['hassio'] }; await f.mount(); await f.settle();
+  const now = f.dom.window.Date.now, start = now();
+  try {
+    assert.match(shown(f), /Administrator access required/);
+    let at = start; f.dom.window.Date.now = () => at;
+    for (let second = 0; second < 600; second++) { at = start + second * 1000; f.card.hass = { ...f.hass }; if (second % 5 === 0) await f.settle(); }
+    assert.ok(entryReads(f) >= 4 && entryReads(f) <= 12, `${entryReads(f)} questions in 10 minutes`);
+  } finally { f.dom.window.Date.now = now; f.close(); }
+});
+
+test('disabling a running integration is said at once, and with the integration nobody asks about it', async () => {
+  let disabled = false;
+  const f = setup({ language: 'pl', ws: async message => { if (message.type === 'config_entries/get') return [{ ...ENTRY, disabled_by: 'user' }];
+    if (disabled) throw notLoaded(); return status(); } });
+  const registry = f.hass.entities; await f.mount();
+  try {
+    assert.equal(entryReads(f), 0);
+    disabled = true; f.hass.entities = {}; await f.set({});
+    assert.match(shown(f), /Storage Monitor jest wyłączony\. W menu/);
+    disabled = false; f.hass.entities = registry; await f.set(live());
+    assert.match(shown(f), /40/);
+  } finally { f.close(); }
+});
+
+test('what was not ready while Home Assistant was starting is read again when it has started', async () => {
+  let ready = false;
+  const f = setup({ states: {}, config: { backend_entry_id: undefined, backend_source: undefined }, ws: async message => {
+    if (!ready) throw Object.assign(new Error('Unknown command.'), { code: 'unknown_command' });
+    return message.endpoint === '/host/info' ? { disk_total: 100, disk_used: 40, disk_free: 60 } : {}; } });
+  f.hass.entities = {}; f.hass.config = { ...f.hass.config, components: ['lovelace'], state: 'STARTING' };
+  await f.mount();
+  try {
+    assert.equal(shown(f), 'Home Assistant is starting');
+    ready = true; f.hass.config = { ...f.hass.config, state: 'RUNNING' }; await f.set({});
+    assert.match(shown(f), /40/);
+  } finally { f.close(); }
+});
