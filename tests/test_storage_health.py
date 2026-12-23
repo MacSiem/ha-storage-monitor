@@ -21,6 +21,8 @@ def source(used, total=100, days=None):
 class HealthTest(unittest.TestCase):
     def test_used_percent_has_one_decimal_and_needs_a_sample(self):
         self.assertEqual(health.used_percent({"used_bytes": 72_345, "total_bytes": 100_000}), 72.3)
+        self.assertEqual(health.used_percent({"used_bytes": 89_960, "total_bytes": 100_000}), 89.9, "not 90.0")
+        self.assertEqual(health.used_percent({"used_bytes": 9 * 10**12, "total_bytes": 10**13}), 90)
         self.assertIsNone(health.used_percent(None))
         self.assertIsNone(health.used_percent({"used_bytes": 1, "total_bytes": 0}))
 

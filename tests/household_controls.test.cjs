@@ -82,7 +82,7 @@ test('a household member sees the Integration entities, each opening its details
     assert.deepEqual(rows.map(row => row.dataset.smonEntity), ['sensor.storage_monitor_config_used_percent',
       'sensor.storage_monitor_database_size', 'sensor.storage_monitor_last_backup', 'binary_sensor.storage_monitor_problem']);
     assert.equal(rows[0].querySelector('.smon-h-name').textContent, 'Configuration — used', 'device name prefix left out, card label');
-    assert.equal(rows[0].querySelector('.smon-h-value').textContent, '84%');
+    assert.equal(rows[0].querySelector('.smon-h-value').textContent, '84.4%');
     assert.equal(rows[0].dataset.level, 'warn');
     assert.match(rows[1].querySelector('.smon-h-value').textContent, /512/);
     assert.equal(rows[3].querySelector('.smon-h-value').textContent, 'OK');

@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import threading
+import time
 from unittest.mock import patch
 
 import pytest
@@ -39,6 +40,10 @@ class FakeDisk:
         self.threads = []
         self.samples = 0
         self.used_bytes = 40 * 10**9
+        self.shift = 0
+
+    def clock(self):
+        return time.time() + self.shift
 
     def inventory(self):
         self.threads.append(threading.current_thread())
@@ -48,8 +53,7 @@ class FakeDisk:
     def sample(self, binding):
         self.threads.append(threading.current_thread())
         self.samples += 1
-        import time
-        return {"timestamp": time.time(), "identity": "id-" + binding["mountpoint"],
+        return {"timestamp": self.clock(), "identity": "id-" + binding["mountpoint"],
                 "total_bytes": 100 * 10**9, "used_bytes": self.used_bytes,
                 "free_bytes": 95 * 10**9 - self.used_bytes,
                 "reserved_bytes": 5 * 10**9, "free_semantics": "available_to_process",
@@ -638,12 +642,12 @@ async def test_a_critically_full_disk_gets_one_notification_also_after_a_reload(
     with patcher:
         entry = await _create_entry(hass, mountpoints=["/config"])
         await hass.async_block_till_done()
-        disk_ids = [item for item in created if item[0] == "ha_storage_monitor_disk_critical"]
+        disk_ids = [item for item in created if item[0].startswith("ha_storage_monitor_disk_critical")]
         assert len(disk_ids) == 1, created
         assert "/config" in disk_ids[0][1] and "%" in disk_ids[0][2]
         assert await hass.config_entries.async_reload(entry.entry_id)
         await hass.async_block_till_done()
-        assert len([item for item in created if item[0] == "ha_storage_monitor_disk_critical"]) == 1
+        assert len([item for item in created if item[0].startswith("ha_storage_monitor_disk_critical")]) == 1
         assert hass.states.get("binary_sensor.storage_monitor_problem").attributes["reasons"] == ["disk_critical"]
         assert await hass.config_entries.async_unload(entry.entry_id)
 
@@ -751,7 +755,17 @@ def test_not_loaded_text_is_one_text_in_every_place():
     assert api.NOT_LOADED == NOT_LOADED_EN
     for name in ("strings.json", "translations/en.json", "translations/pl.json"):
         message = json.loads((component / name).read_text(encoding="utf-8"))["exceptions"]["not_loaded"]["message"]
-        assert message == NOT_LOADED_EN or name.endswith("pl.json") and "Urządzenia oraz usługi" in message
+        assert message == NOT_LOADED_EN or name.endswith("pl.json") and "w menu Ustawienia → Urządzenia oraz usługi" in message
+
+
+def test_every_backend_error_has_its_sentence_in_english_and_polish():
+    from custom_components.ha_storage_monitor import websocket_api as api
+    component = Path(api.__file__).parent
+    for name in ("strings.json", "translations/en.json", "translations/pl.json"):
+        texts = json.loads((component / name).read_text(encoding="utf-8"))["exceptions"]
+        assert {*api.ERRORS, "clock_behind", "refresh_failed"} == set(texts)
+        if not name.endswith("pl.json"):
+            assert {key: texts[key]["message"] for key in api.ERRORS} == api.ERRORS
 
 
 async def test_actions_and_api_answer_without_a_loaded_entry(hass, disk, hass_ws_client):
@@ -865,3 +879,234 @@ async def test_a_failed_setup_releases_its_listeners_and_tasks(hass, disk):
         assert coordinator._cancel_timer is None and coordinator._cancel_backup is None
     assert stop_listeners() == settled, "a failed attempt leaves no stop listener"
     assert not entry.update_listeners
+
+
+HISTORY_ISSUE = "stored_history_unavailable"
+
+
+def _history_issue(hass):
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, HISTORY_ISSUE)
+    return issue.translation_key if issue else None
+
+
+def _shown_disks(hass):
+    from homeassistant.components import persistent_notification as pn
+    return sorted(key for key in pn._async_get_or_create_notifications(hass) if "disk_critical" in key)
+
+
+@pytest.fixture
+def wall_clock(disk):
+    """The clock of the measuring engine and of the fake disk, moved by disk.shift seconds."""
+    from custom_components.ha_storage_monitor.runtime import StorageRuntime
+    with patch.dict(StorageRuntime.__init__.__kwdefaults__, clock=disk.clock):
+        yield disk
+
+
+async def _pass_half_hour(hass, disk, entry):
+    disk.shift += 1860
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+
+
+async def test_a_disk_without_space_keeps_measuring_with_a_repair_that_goes_by_itself(hass, disk, wall_clock):
+    """The history file cannot be written exactly when the disk is full."""
+    disk.used_bytes = 95 * 10**9
+    assert await async_setup_component(hass, "lovelace", {})
+    entry = await _create_entry(hass, mountpoints=["/config"])
+    write = coordinator_module.StorageCoordinator._async_save
+    path = Path(hass.config.path(".storage", f"{DOMAIN}.{entry.entry_id}"))
+    before = path.read_text(encoding="utf-8")
+
+    full = [True]
+
+    async def logs_only(self, payload):
+        """What Store does with OSError: a log line and no exception."""
+        if not full[0]:
+            await write(self, payload)
+
+    with patch.object(coordinator_module.StorageCoordinator, "_async_save", logs_only):
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await _pass_half_hour(hass, disk, entry)
+        assert entry.state is ConfigEntryState.LOADED
+        assert hass.states.get("sensor.storage_monitor_config_used_percent").state == "95.0"
+        assert _history_issue(hass) == "stored_history_not_saved"
+        assert path.read_text(encoding="utf-8") == before
+        samples = disk.samples
+        await _pass_half_hour(hass, disk, entry)
+        assert disk.samples == samples + 1
+        full[0] = False
+        await _pass_half_hour(hass, disk, entry)
+    assert _history_issue(hass) is None
+    rows = next(iter(json.loads(path.read_text(encoding="utf-8"))["data"]["history"]["sources"].values()))["samples"]
+    assert len(rows) == 5, "samples taken meanwhile are saved too"
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_a_clock_behind_at_start_waits_and_starts_by_itself(hass, disk, wall_clock):
+    from datetime import timedelta
+    assert await async_setup_component(hass, "lovelace", {})
+    entry = await _create_entry(hass, mountpoints=["/config"])
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    disk.shift = -30 * 86400
+    assert not await hass.config_entries.async_setup(entry.entry_id)
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert _history_issue(hass) is None, "nothing is wrong with the file"
+    disk.shift = 1
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=5))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert entry.state is ConfigEntryState.LOADED
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_a_history_file_of_a_newer_version_has_its_own_repair(hass, disk):
+    assert await async_setup_component(hass, "lovelace", {})
+    entry = await _create_entry(hass, mountpoints=["/config"])
+    path = Path(hass.config.path(".storage", f"{DOMAIN}.{entry.entry_id}"))
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    newer = json.dumps({**json.loads(path.read_text(encoding="utf-8")), "version": 2})
+    path.write_text(newer, encoding="utf-8")
+    assert not await hass.config_entries.async_setup(entry.entry_id)
+    assert _history_issue(hass) == "stored_history_newer"
+    assert path.read_text(encoding="utf-8") == newer
+    # Disabled while it is not loaded: no unload step runs, the Repair goes anyway.
+    from homeassistant.config_entries import ConfigEntryDisabler
+    await hass.config_entries.async_set_disabled_by(entry.entry_id, ConfigEntryDisabler.USER)
+    await hass.async_block_till_done()
+    assert _history_issue(hass) is None
+
+
+async def test_the_card_file_is_served_also_after_a_failed_start(hass, disk, hass_client):
+    assert await async_setup_component(hass, "lovelace", {})
+    entry = MockConfigEntry(domain=DOMAIN, data={"bindings": [
+        {**MOUNTS["/config"], "source_uuid": "a", "binding_revision": "1", "label": "/config"}]})
+    entry.add_to_hass(hass)
+    path = Path(hass.config.path(".storage", f"{DOMAIN}.{entry.entry_id}"))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{not json", encoding="utf-8")
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    response = await (await hass_client()).get(CARD_URL)
+    assert response.status == 200
+
+
+async def test_closing_disabling_and_removing_the_notification(hass, disk):
+    from homeassistant.components import persistent_notification as pn
+    from homeassistant.config_entries import ConfigEntryDisabler
+    disk.used_bytes = 92 * 10**9
+    assert await async_setup_component(hass, "lovelace", {})
+    entry = await _create_entry(hass, mountpoints=["/config"])
+    shown = _shown_disks(hass)
+    assert len(shown) == 1
+    await hass.config_entries.async_set_disabled_by(entry.entry_id, ConfigEntryDisabler.USER)
+    await hass.async_block_till_done()
+    assert _shown_disks(hass) == []
+    await hass.config_entries.async_set_disabled_by(entry.entry_id, None)
+    await hass.async_block_till_done()
+    assert _shown_disks(hass) == shown, "the problem still lasts"
+    pn.async_dismiss(hass, shown[0])
+    await hass.async_block_till_done()
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert _shown_disks(hass) == [], "closed by the user"
+    second = await hass.config_entries.async_remove(entry.entry_id)
+    assert second is not None
+    entry = await _create_entry(hass, mountpoints=["/config"])
+    assert len(_shown_disks(hass)) == 1
+    await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert _shown_disks(hass) == []
+
+
+async def test_options_keep_an_unplugged_disk_with_its_history(hass, disk):
+    assert await async_setup_component(hass, "lovelace", {})
+    hass.config.language = "pl"
+    entry = await _create_entry(hass, mountpoints=["/config", "/media"])
+    before = entry.data["bindings"]
+    inventory = disk.inventory
+    for present in (["/config"], []):
+        with patch("custom_components.ha_storage_monitor.config_flow.enumerate_sources",
+                   lambda present=present: [item for item in inventory() if item["mountpoint"] in present]):
+            form = await hass.config_entries.options.async_init(entry.entry_id)
+            assert form["type"] == "form", form
+            key = next(key for key in form["data_schema"].schema if str(key) == "mountpoints")
+            assert key.default() == ["/config", "/media"]
+            labels = {item["value"]: item["label"] for item in form["data_schema"].schema[key].config["options"]}
+            assert labels["/media"] == "/media (niedostępny teraz)"
+            result = await hass.config_entries.options.async_configure(form["flow_id"], {
+                "mountpoints": key.default(), "show_panel": True, "native_forecast": False})
+            assert result["type"] == "create_entry", result
+            await hass.async_block_till_done()
+        assert entry.options["bindings"] == before
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_a_disk_that_does_not_answer_blocks_neither_measuring_nor_unloading(hass, disk):
+    import asyncio
+
+    from custom_components.ha_storage_monitor import disk_reads
+    release, hung = threading.Event(), []
+    sample = disk.sample
+
+    def hanging(binding):
+        if binding["mountpoint"] == "/media":
+            hung.append(1)
+            release.wait(20)
+        return sample(binding)
+
+    assert await async_setup_component(hass, "lovelace", {})
+    try:
+        with patch.object(coordinator_module, "sample_source", hanging), patch.object(disk_reads, "READ_TIMEOUT", 0.2):
+            result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
+            result = await hass.config_entries.flow.async_configure(
+                result["flow_id"], {"mountpoints": ["/config", "/media"]})
+            entry = result["result"]
+            async with asyncio.timeout(5):
+                while entry.state is not ConfigEntryState.LOADED:
+                    await asyncio.sleep(0.02)
+            assert hass.states.get("sensor.storage_monitor_config_used_percent").state == "40.0"
+            assert hass.states.get("sensor.storage_monitor_media_used_percent").state == "unavailable"
+            assert await hass.config_entries.async_reload(entry.entry_id)
+            assert len(hung) == 1, "no second thread for a disk that still hangs"
+        with patch.object(coordinator_module, "sample_source", hanging), patch.object(disk_reads, "READ_TIMEOUT", 15):
+            hass.data[disk_reads._PENDING].clear()
+            reload = hass.async_create_task(entry.runtime_data._async_sample({"mountpoint": "/media"}))
+            while len(hung) < 2:
+                await asyncio.sleep(0.02)
+            started = time.monotonic()
+            assert await hass.config_entries.async_unload(entry.entry_id)
+            assert time.monotonic() - started < 3
+            with pytest.raises(Exception, match="source_read_timeout"):
+                await reload
+    finally:
+        release.set()
+    await hass.async_block_till_done()
+
+
+async def test_unloading_takes_the_database_repair_down(hass, disk):
+    """5.4.7: nothing measures the database any more, so its Repair must not stay."""
+    unsupported = {"bytes": None, "engine": "oracle", "reason": "engine_unsupported", "measured_at": None}
+
+    async def _unsupported(_hass, **_kwargs):
+        return dict(unsupported)
+
+    with patch.object(coordinator_module, "async_measure_database", _unsupported):
+        entry = await _create_entry(hass, mountpoints=["/config"])
+        await hass.async_block_till_done()
+        assert _issues(hass) != []
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+    assert _issues(hass) == []
+    # What the card reads as "not loaded": Home Assistant's own mark on every entity.
+    for state in (hass.states.get("sensor.storage_monitor_config_used_percent"),
+                  hass.states.get("binary_sensor.storage_monitor_problem")):
+        assert (state.state, state.attributes["restored"]) == ("unavailable", True)
+
+
+def test_the_forecast_sensor_is_rounded_down_like_the_card():
+    from types import SimpleNamespace
+
+    from custom_components.ha_storage_monitor.sensor import StorageForecastSensor
+    for days, shown in ((29.97, 29.9), (8.6667, 8.6), (30.0, 30.0), (0, 0), (None, None)):
+        entity = SimpleNamespace(_item=lambda days=days: {"forecast": {"full_in_days": days}})
+        assert StorageForecastSensor.native_value.fget(entity) == shown

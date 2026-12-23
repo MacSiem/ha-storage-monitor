@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from datetime import datetime
 import logging
+import math
 import time
 from urllib.parse import urlparse
 
@@ -116,11 +117,19 @@ def backup_status(hass):
             "last_attempt_failed": failed}
 
 
+def round_down(value, digits=0):
+    """Rounded down, so a shown value never reaches a limit the measured one has not reached."""
+    return math.floor(value * 10**digits + 1e-9) / 10**digits
+
+
 def used_percent(current):
-    """Used share of the filesystem total, one decimal, or None without a sample."""
+    """Used share of the filesystem total, one decimal (rounded down), or None without a sample.
+
+    89.96% is 89.9, not 90.0: what is shown and what counts as a problem agree.
+    """
     if not current or not current.get("total_bytes"):
         return None
-    return round(current["used_bytes"] / current["total_bytes"] * 100, 1)
+    return round_down(current["used_bytes"] * 100 / current["total_bytes"], 1)
 
 
 def problems(status, backup):

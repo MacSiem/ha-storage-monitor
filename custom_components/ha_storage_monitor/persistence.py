@@ -21,6 +21,14 @@ class PersistenceError(Exception):
     """A sanitized failure; preserve disk and prohibit this runtime's later saves."""
 
 
+class NewerStoreError(PersistenceError):
+    """The file was written by a newer version; it is kept as it is."""
+
+
+class StoreWriteFailed(PersistenceError):
+    """Nothing was written (for example no free space): the previous file is intact, try again later."""
+
+
 def _pairs(items):
     result = {}
     for key, value in items:
@@ -32,6 +40,11 @@ def _pairs(items):
 
 def _constant(value):
     raise ValueError("nonfinite_number")
+
+
+def _versions(parsed):
+    data = parsed.get("data")
+    return (parsed.get("version"), parsed.get("minor_version"), data.get("version") if isinstance(data, dict) else None)
 
 
 def _snapshot(path: Path, key: str):
@@ -50,6 +63,9 @@ def _snapshot(path: Path, key: str):
                     or before.st_mtime_ns != after.st_mtime_ns):
                 raise ValueError("store_changed_during_read")
         parsed = json.loads(raw, object_pairs_hook=_pairs, parse_constant=_constant)
+        if isinstance(parsed, dict) and parsed.get("key") == key and any(
+                type(value) is int and value > 1 for value in _versions(parsed)):
+            raise NewerStoreError("stored_file_newer")
         if (not isinstance(parsed, dict)
                 or set(parsed) != {"version", "minor_version", "key", "data"}
                 or type(parsed["version"]) is not int or parsed["version"] != 1
@@ -79,6 +95,9 @@ class VerifiedStore:
             payload, self._identity = await self._executor(_snapshot, self._path, self._key)
             self._loaded = True
             return payload, self._identity is not None
+        except NewerStoreError:
+            self._failed = True
+            raise
         except Exception as err:
             self._failed = True
             raise PersistenceError("stored_file_rejected") from err
@@ -101,8 +120,18 @@ class VerifiedStore:
                     raise PersistenceError("store_external_change")
 
                 async def write_and_readback():
-                    await self._writer(expected)
+                    try:
+                        await self._writer(expected)
+                    except Exception as err:
+                        # Only a file that is still the previous one may be tried again.
+                        _, identity = await self._executor(_snapshot, self._path, self._key)
+                        if identity == self._identity:
+                            raise StoreWriteFailed("store_write_failed") from err
+                        raise
                     actual, identity = await self._executor(_snapshot, self._path, self._key)
+                    if identity == self._identity and actual != expected:
+                        # Home Assistant only logs a failed write (no space, read-only disk).
+                        raise StoreWriteFailed("store_write_failed")
                     if actual != expected or identity is None:
                         raise PersistenceError("store_write_not_confirmed")
                     self._identity = identity
@@ -120,6 +149,8 @@ class VerifiedStore:
                 task.result()
                 if cancelled:
                     raise asyncio.CancelledError
+            except StoreWriteFailed:
+                raise
             except BaseException:
                 self._failed = True
                 raise

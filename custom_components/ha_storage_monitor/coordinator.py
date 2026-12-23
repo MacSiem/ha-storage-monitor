@@ -1,6 +1,7 @@
 """HA scheduling and executor glue for the tested Storage engine."""
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
 import logging
 
@@ -11,9 +12,10 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import CONF_BINDINGS, DOMAIN
+from .disk_reads import async_read
 from .filesystem import sample_source
 from .health import async_measure_database, backup_status
-from .issues import DatabaseIssue, clear_history_unavailable, report_history_unavailable
+from .issues import DatabaseIssue, clear_history_unavailable, report_history_not_saved, report_history_unavailable
 from .notifications import ProblemNotifier
 from .persistence import VerifiedStore
 from .runtime import RuntimeUnavailable, StorageRuntime
@@ -38,6 +40,7 @@ class StorageCoordinator(DataUpdateCoordinator):
         self._cancel_listener = None
         self._database_task = None
         self.active = False
+        self._stopped = asyncio.Event()
         # 5.4.6: problem notifications (own small Store) and the database Repair.
         self.notifier = ProblemNotifier(
             hass, Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.notifications", private=True, atomic_writes=True),
@@ -48,7 +51,7 @@ class StorageCoordinator(DataUpdateCoordinator):
         self.backup = {"available": False, "last_completed": None, "last_attempted": None, "last_attempt_failed": False}
 
     async def _async_sample(self, binding):
-        return await self.hass.async_add_executor_job(sample_source, binding)
+        return await async_read(self.hass, binding["mountpoint"], sample_source, binding, stopped=self._stopped)
 
     async def _async_save(self, payload):
         # Config entries also set up during boot, before HA reaches running.
@@ -70,8 +73,6 @@ class StorageCoordinator(DataUpdateCoordinator):
             self.hass, self._async_tick, timedelta(minutes=30))
         self._cancel_stop = self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, self._async_hass_stop)
         self._subscribe_backup_events()
-        # The history file is readable again: an earlier Repair is settled.
-        clear_history_unavailable(self.hass)
         self._cancel_listener = self.async_add_listener(self._async_on_update)
         self._async_on_update()
         if self.database["reason"] == "recorder_starting":
@@ -150,12 +151,19 @@ class StorageCoordinator(DataUpdateCoordinator):
             if str(err) == "storage_error":
                 report_history_unavailable(self.hass, self.entry.entry_id)
             raise UpdateFailed(str(err)) from err
+        if not self.engine.unsaved:
+            # The history is readable and saved: an earlier Repair is settled.
+            clear_history_unavailable(self.hass)
+        elif not self.hass.is_stopping:
+            report_history_not_saved(self.hass, self.entry.entry_id)
         self.database = await async_measure_database(self.hass)
         self.backup = backup_status(self.hass)
         return status
 
     async def async_stop(self):
         self.active = False
+        # Nothing measures the database any more, so its Repair would never go.
+        self.database_issue.clear()
         if self._cancel_timer:
             self._cancel_timer()
             self._cancel_timer = None
@@ -175,4 +183,9 @@ class StorageCoordinator(DataUpdateCoordinator):
             self._database_task = None
         await self.async_shutdown()
         await self.notifier.async_stop()
-        await self.engine.stop()
+        # A disk that does not answer must not hold up the unload. The engine is
+        # inactive before its waiting read ends, so nothing is recorded as a failure.
+        stopping = asyncio.ensure_future(self.engine.stop())
+        await asyncio.sleep(0)
+        self._stopped.set()
+        await stopping

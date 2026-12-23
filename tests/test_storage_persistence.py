@@ -49,6 +49,50 @@ class FilePersistenceTests(unittest.IsolatedAsyncioTestCase):
             await store.save({"history": []})
         self.assertFalse(self.path.exists())
 
+    async def test_a_failed_write_keeps_the_old_file_and_can_be_tried_again(self):
+        await self.write({"history": [1]})
+        full = [True]
+        async def logs_only(data):
+            if not full[0]:
+                await self.write(data)
+        async def raises(data):
+            if full[0]:
+                raise OSError("no space left")
+            await self.write(data)
+        for writer in (logs_only, raises):
+            with self.subTest(writer=writer.__name__):
+                await self.write({"history": [1]})
+                full[0] = True
+                store = self.store(writer=writer)
+                await store.load()
+                for _ in range(2):
+                    with self.assertRaises(self.m.StoreWriteFailed):
+                        await store.save({"history": [1, 2]})
+                self.assertEqual(json.loads(self.path.read_text())["data"], {"history": [1]})
+                full[0] = False
+                await store.save({"history": [1, 2]})
+                self.assertEqual(json.loads(self.path.read_text())["data"], {"history": [1, 2]})
+
+    async def test_a_partly_written_file_is_not_tried_again(self):
+        async def torn(data):
+            self.path.write_text("{")
+            raise OSError("no space left")
+        await self.write({"history": [1]})
+        store = self.store(writer=torn)
+        await store.load()
+        for _ in range(2):
+            with self.assertRaises(self.m.PersistenceError) as caught:
+                await store.save({"history": [2]})
+            self.assertNotIsInstance(caught.exception, self.m.StoreWriteFailed)
+
+    async def test_a_file_of_a_newer_version_is_told_apart_and_kept(self):
+        for change in ({"version": 2}, {"minor_version": 2}, {"data": {"version": 2}}):
+            raw = json.dumps({**self.envelope({"version": 1}), **change})
+            self.path.write_text(raw)
+            with self.subTest(change=change), self.assertRaises(self.m.NewerStoreError):
+                await self.store().load()
+            self.assertEqual(self.path.read_text(), raw)
+
     async def test_corrupt_null_duplicates_and_foreign_envelope_preserved(self):
         for raw in ("broken", "null", '{"version":1,"version":1}',
                     json.dumps(dict(self.envelope({}), key="foreign")),

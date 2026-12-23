@@ -40,7 +40,7 @@
           "notify_backup_failed": "When an automatic backup has finished without success. A backup that is still running does not count. On by default.",
           "notify_full_soon": "An earlier warning based on the measured growth. Off by default.",
           "full_soon_days": "From 31 to 365 days. Used only for the warning above.",
-          "notify_services": "Services that no longer exist are skipped with a warning in the log.",
+          "notify_services": "A phone that is not available gets the message when it is back, as long as the problem lasts.",
           "send_test_notification": "Sends one test message to Home Assistant notifications and to the services chosen above."
         }
       }
@@ -129,12 +129,27 @@
     },
     "refresh_failed": {
       "message": "Storage history is unavailable; the refresh did not run."
+    },
+    "admin_required": {
+      "message": "Only an administrator can read this data."
+    },
+    "history_unavailable": {
+      "message": "The saved disk history cannot be used. Settings → System → Repairs says why and what to do."
+    },
+    "read_failed": {
+      "message": "The disk or its history could not be read. Try again in a moment."
+    },
+    "changed_during_read": {
+      "message": "Storage Monitor was reloaded during this read. Try again."
+    },
+    "clock_behind": {
+      "message": "The clock is behind the last saved measurement. Storage Monitor waits and starts by itself when the time is right. If the time is already right, move Storage Monitor's history file out of the .storage folder to start a new history."
     }
   },
   "issues": {
     "stored_history_unavailable": {
       "title": "Storage Monitor cannot use its saved history",
-      "description": "Storage Monitor could not read or save its measured history in `{file}`. The file is left unchanged, so nothing is lost, but measurements and forecasts are stopped.\n\nWhat to do: restore this file from a Home Assistant backup made before the problem, or move it out of the `.storage` folder to start a new history. Then restart Home Assistant or reload Storage Monitor. This message disappears when the history can be used again."
+      "description": "Storage Monitor could not use the measured history in the file `{file}`. The file is left as it is, so nothing is lost, but measuring and forecasts are paused.\n\nWhat to do: check that the disk has free space, then restore this file from a Home Assistant backup made before the problem, or move it out of the `.storage` folder to start a new history. Then restart Home Assistant or reload Storage Monitor. This message disappears when the history can be used again."
     },
     "database_engine_unsupported": {
       "title": "Database size cannot be measured",
@@ -143,6 +158,14 @@
     "database_query_failed": {
       "title": "Database size cannot be read",
       "description": "Storage Monitor asked the Recorder database (`{engine}`) for its size several times in a row and got no answer, so the Database size sensor is unknown.\n\nWhat to do: open Settings → System → Logs and look for Recorder or database errors. Check that the database is running and has free space. This message disappears after the next successful measurement."
+    },
+    "stored_history_newer": {
+      "title": "Storage Monitor history was saved by a newer version",
+      "description": "The file `{file}` was saved by a newer version of Storage Monitor, so this version leaves it as it is. Measuring and forecasts are paused.\n\nWhat to do: update Storage Monitor to the newer version and restart Home Assistant. To stay on this version, move the file out of the `.storage` folder and reload Storage Monitor; a new history then starts."
+    },
+    "stored_history_not_saved": {
+      "title": "Storage Monitor cannot save new measurements",
+      "description": "Measuring goes on, but the new measurements could not be saved to the file `{file}`. The earlier saved history is intact. Until a save succeeds, the new measurements would be lost in a restart.\n\nWhat to do: check the free space on the disk with the Home Assistant configuration and free some up, for example by deleting old backups. Storage Monitor tries again every 30 minutes and with Refresh; this message disappears after the first successful save."
     }
   }
 }

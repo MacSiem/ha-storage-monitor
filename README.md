@@ -143,7 +143,7 @@ pojemność z wybranej pary czujników zajętości i pojemności.
 
 **Nowa instalacja.** W HACS pobierz **Storage Monitor**. Gdy HACS pokazuje go
 jako **Integration**, uruchom Home Assistant ponownie i dodaj **Storage Monitor**
-w Ustawienia → Urządzenia oraz usługi. (Tam, gdzie HACS pokazuje go jeszcze jako
+w menu Ustawienia → Urządzenia oraz usługi. (Tam, gdzie HACS pokazuje go jeszcze jako
 **Dashboard**, karta działa samodzielnie po odświeżeniu przeglądarki, a
 integrację można dodać później, patrz koniec następnej sekcji.) Integracja sama dodaje kartę do
 dashboardów: odśwież przeglądarkę i dodaj `custom:ha-storage-monitor`.
@@ -289,10 +289,17 @@ in the sidebar) when:
 - an **automatic backup failed**: it names when it started and the last
   successful automatic backup. A backup that is still running does not count.
 
-Each problem gets one notification with a fixed ID, so it is never duplicated,
-and it disappears by itself when the problem is gone. A restart does not announce
-the same ongoing problem again. The text follows the Home Assistant language
+Each disk and each problem has its own notification, so it is never duplicated,
+and it disappears by itself when the problem is gone: for a disk, when less than
+88 % is used and it is not expected to be full within 33 days. An unknown forecast
+or an unplugged disk does not end it. After a restart an ongoing problem returns to
+Home Assistant silently, without phones; a notification you closed stays closed
+until the problem ends. Turning the notification off, or disabling or removing
+the integration, takes it down. The text follows the Home Assistant language
 (English or Polish) and says what to do.
+
+Home Assistant shows these notifications to every signed-in user, also to
+household members, including the name or path of the disk.
 
 In **Settings → Devices & services → Storage Monitor → Configure** an
 administrator can:
@@ -301,16 +308,19 @@ administrator can:
 - switch on an earlier warning, *the disk will fill up within N days* (off by
   default, N = 60, from 31 to 365);
 - choose notify services such as `notify.mobile_app_…` to get the same message
-  on phones. A service that no longer exists is skipped with a warning in the
-  log; an error from one phone does not stop the others;
+  on phones. A phone that is not available gets the message later: after 5, 15
+  and 60 minutes, or when its service appears. The other phones are not notified again;
 - tick *Send a test notification after saving*.
 
 The action `ha_storage_monitor.send_test_notification` (administrators only)
 sends the same test from a script.
 
 Settings → System → Repairs is used only when you have to act and the problem does not
-go away by itself: the saved history cannot be read or saved (the file is kept
-unchanged; restore it from a backup or move it aside), or the Recorder database
+go away by itself: the saved history cannot be read (the file is kept unchanged;
+restore it from a backup or move it aside), it was saved by a newer version of
+Storage Monitor (update the integration), it cannot be saved, for example
+because the disk is full (measuring goes on and saving is tried again every
+30 minutes; free some space), or the Recorder database
 size cannot be measured (an unsupported database, or the size query fails
 again and again). Each Repair says the cause and what to do.
 
@@ -326,13 +336,21 @@ Monitor tworzy jedno powiadomienie Home Assistant, gdy dysk jest **prawie
 pełny** (zajęte co najmniej 90 % albo zapełni się w ciągu 30 dni) lub gdy
 **automatyczna kopia zapasowa się nie udała** (kopia, która jeszcze trwa, się
 nie liczy). Powiadomienie podaje zmierzone wartości i co zrobić, nie powtarza
-się po restarcie i znika samo, gdy problem minie. W **Ustawienia → Urządzenia
+się po restarcie i znika samo, gdy problem minie: dla dysku, gdy zajęte jest mniej
+niż 88 % i nie zapełni się on w ciągu 33 dni. Każdy dysk ma osobne powiadomienie.
+Po restarcie trwający problem wraca w Home Assistant po cichu, bez telefonów,
+a zamknięte powiadomienie nie wraca, dopóki problem się nie skończy. Telefon,
+który był niedostępny, dostaje wiadomość później (po 5, 15 i 60 minutach albo gdy
+pojawi się jego usługa). Powiadomienia Home Assistant widzi każdy zalogowany
+użytkownik, także domownik, razem z nazwą lub ścieżką dysku.
+W menu **Ustawienia → Urządzenia
 oraz usługi → Storage Monitor → Konfiguruj** administrator włącza lub wyłącza
 każde powiadomienie, może włączyć wcześniejsze ostrzeżenie *dysk zapełni się
 w ciągu N dni* (domyślnie wyłączone), wybrać usługi notify (telefony) i wysłać
-powiadomienie testowe. W **Ustawienia → System → Problemy** wpis pojawia się
+powiadomienie testowe. W menu **Ustawienia → System → Problemy** wpis pojawia się
 tylko wtedy, gdy trzeba działać:
-zapisanej historii nie da się odczytać lub zapisać albo nie da się zmierzyć
+zapisanej historii nie da się odczytać, zapisała ją nowsza wersja, nie da się jej
+zapisać (np. brak miejsca; pomiary trwają dalej) albo nie da się zmierzyć
 rozmiaru bazy Recordera. Gdy wartość jest nieznana, karta mówi dlaczego.
 
 ## Automations
@@ -347,11 +365,11 @@ language; `config` is the slug of the measured filesystem):
 | `sensor.storage_monitor_config_used_percent` | Used share of each measured filesystem (%), sampled every 30 minutes. |
 | `sensor.storage_monitor_database_size` | Recorder database size, the same estimate as Settings → System → Repairs → System information (diagnostic). After a restart it keeps the last size until the Recorder has started. |
 | `sensor.storage_monitor_last_backup` | Time of the last successful automatic backup; attribute `last_attempt_failed`. |
-| `button.storage_monitor_refresh` | Measures now (diagnostic, administrators). |
+| `button.storage_monitor_refresh` | Reads the database size and the backup status now, and a disk only when its last sample is older than 30 minutes (diagnostic, administrators). |
 | `sensor.storage_monitor_config_full_in_days` | Optional *days until full* per filesystem (enable it in the Integration options). Attributes `reason` and, while data is collected, `collecting_since`; the first estimate needs 24 hours of regular samples. |
 
-The action `ha_storage_monitor.refresh` (administrators only) measures now
-without changing the 30-minute sampling and can return the current values:
+The action `ha_storage_monitor.refresh` (administrators only) does the same. It
+does not change the 30-minute sampling and can return the current values:
 
 ```yaml
 action: ha_storage_monitor.refresh
@@ -491,7 +509,7 @@ install links, which only open if you click them.
 | Legacy `top` | Saved key or `default_tab` | Opens Resources and folders with the measured ranking expanded. |
 | Legacy `cleanup` | Saved key or `default_tab` | Opens Overview with a notice about the cleanup review action. It performs no cleanup. |
 
-The small sizes show one summary, for example *Disk · 72% · Backups OK, last
+The small sizes show one summary, for example *Disk · 72.4% · Backups OK, last
 05:12*: the used share, then the last automatic backup (or free space without
 the Integration). The colour follows the Full card's thresholds: warning at
 80 % or a forecast below 60 days, error at 90 %, a forecast below 30 days or a
@@ -604,20 +622,20 @@ Kategorie z nieznanym rozmiarem mają opis „Nie zmierzono”. Przy mniej niż 
 dodatnich zmierzonych kategoriach widoczna jest lista danych. Zero i nieznane
 kategorie pozostają widoczne. Inwentarz obliczony z bajtów używa MiB lub GiB.
 Pomiary encji są pokazywane w dziesiętnych GB, a pomiar Supervisor w GiB.
-Ustawienia → System → Pamięć masowa liczy miejsce zarezerwowane przez system
+Strona Pamięć masowa (w menu Ustawienia → System) liczy miejsce zarezerwowane przez system
 plików jako zajęte i podaje rozmiary w GiB z etykietą GB; przegląd karty podaje
 tę rezerwę i liczby ze strony Home Assistant, aby dało się je porównać. Przy
 integracji status mówi, sprzed ilu minut jest pomiar i kiedy będzie następny
 (co 30 minut; Odśwież nie mierzy ponownie). Listy dodatków i kopii zapasowych
-pochodzą tylko z Supervisora; w innym trybie zakładki wskazują Ustawienia →
-Aplikacje (w starszych wersjach: Dodatki) oraz Ustawienia → System → Kopie
+pochodzą tylko z Supervisora; w innym trybie zakładki odsyłają do menu Ustawienia →
+Aplikacje (w starszych wersjach: Dodatki) oraz do menu Ustawienia → System → Kopie
 zapasowe, a *Spróbuj ponownie* pojawia się tylko po nieudanym odczycie Supervisora.
 
 Edytor integracji może zaproponować jednoznaczną aktywną parę zajęte / wolne z System Monitor dla danego systemu plików. Zastosowanie wymaga jawnego potwierdzenia; istniejące ręczne mapowanie ma pierwszeństwo. Para pokazuje oba pomiary, bez wyliczania pojemności, procentu ani historii. Brak, wyłączenie lub kolizja pozostają nieznane.
 
 Stary YAML bez `variant` zachowuje wariant `full`. Karta dodana z listy kart dostaje `compact`. Rozmiary
 `button`, `tile` i `compact` (z `appearance: card | flat | pill`) pokazują jedno
-podsumowanie, np. „Dysk · 72% · Kopie OK, ostatnia 05:12”; dotknięcie otwiera
+podsumowanie, np. „Dysk · 72,4% · Kopie OK, ostatnia 05:12”; dotknięcie otwiera
 pełną kartę w oknie. Okno zaczyna od Przeglądu z zajętością, którą pokazuje
 mała karta; z integracją czyta zmierzony system plików, jak panel boczny (także
 na HA OS). Jawne `default_tab` ma pierwszeństwo. Domownicy bez uprawnień administratora widzą to samo

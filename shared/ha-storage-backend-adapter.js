@@ -149,7 +149,7 @@
       readAt, freeComputed: false, freeSemantics: 'available_to_process',
       diskTotal: valid ? c.total_bytes / 1e9 : null, diskUsed: valid ? c.used_bytes / 1e9 : null,
       diskFree: valid ? c.free_bytes / 1e9 : null, diskReserved: valid ? c.reserved_bytes / 1e9 : null,
-      usedPercent: valid ? Math.round(c.used_bytes / c.total_bytes * 100) : null, categories,
+      usedPercent: valid ? Math.floor(c.used_bytes / c.total_bytes * 1000 + 1e-9) / 10 : null, categories,
       addons: [], backups: [], integrations: [], addonsAvailable: false, backupsAvailable: false,
       integrationsAvailable: false, dbSizeMB: 0, totalAddonsMB: 0, totalBackupsMB: 0,
       addonCount: null, intCount: null, hostname: s.label, osVersion: 'N/A',

@@ -14,7 +14,7 @@ from homeassistant.util import slugify
 
 from .const import CONF_NATIVE_FORECAST
 from .entity import StorageEntity, device_info
-from .health import used_percent
+from .health import round_down, used_percent
 from .runtime import RuntimeUnavailable
 
 
@@ -61,7 +61,7 @@ class StorageUsedSensor(_SourceSensor):
     _key = "used_percent"
     _attr_native_unit_of_measurement = PERCENTAGE
     _attr_state_class = SensorStateClass.MEASUREMENT
-    _attr_suggested_display_precision = 0
+    _attr_suggested_display_precision = 1
 
     @property
     def native_value(self):
@@ -77,6 +77,7 @@ class StorageUsedSensor(_SourceSensor):
 
 class StorageForecastSensor(_SourceSensor):
     _key = "full_in_days"
+    _attr_suggested_display_precision = 1
     _attr_device_class = SensorDeviceClass.DURATION
     _attr_native_unit_of_measurement = UnitOfTime.DAYS
     _attr_state_class = SensorStateClass.MEASUREMENT
@@ -84,7 +85,9 @@ class StorageForecastSensor(_SourceSensor):
     @property
     def native_value(self):
         item = self._item()
-        return item["forecast"]["full_in_days"] if item else None
+        # Rounded down like the card and the notification: 29.97 days never reads 30.
+        days = item["forecast"]["full_in_days"] if item else None
+        return None if days is None else round_down(days, 1)
 
     @property
     def extra_state_attributes(self):

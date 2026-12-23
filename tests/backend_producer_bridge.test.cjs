@@ -32,7 +32,7 @@ for (const language of ['en', 'pl']) for (const variant of ['full', 'compact', '
       assert.ok(Math.abs(card._storageData.forecastView.fullInDays - 52 / 6) < 1e-9);
       // Small sizes show the summary; the forecast detail is in the open target's accessible name.
       const detail = variant === 'full' ? card.shadowRoot.textContent : card.shadowRoot.querySelector('#storage-open-full').getAttribute('aria-label');
-      assert.match(detail, /8[.,]7/);
+      assert.match(detail, /8[.,]6 /, '8.67 days is rounded down');
       assert.match(detail, language === 'pl' ? /szacunek z ograniczeniami/ : /limited estimate/);
       if (variant !== 'full') assert.equal(card.shadowRoot.querySelector('.hat-l').dataset.state, 'error', 'Full within 30 days is the card error level');
       if (variant === 'full') {

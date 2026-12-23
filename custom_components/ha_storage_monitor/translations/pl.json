@@ -40,7 +40,7 @@
           "notify_backup_failed": "Gdy automatyczna kopia zapasowa zakończyła się bez powodzenia. Kopia, która jeszcze trwa, się nie liczy. Domyślnie włączone.",
           "notify_full_soon": "Wcześniejsze ostrzeżenie na podstawie zmierzonego przyrostu. Domyślnie wyłączone.",
           "full_soon_days": "Od 31 do 365 dni. Używane tylko dla ostrzeżenia powyżej.",
-          "notify_services": "Usługi, których już nie ma, są pomijane z ostrzeżeniem w logu.",
+          "notify_services": "Telefon, który jest niedostępny, dostanie wiadomość, gdy wróci, o ile problem nadal trwa.",
           "send_test_notification": "Wysyła jedną wiadomość testową do powiadomień Home Assistant i do usług wybranych powyżej."
         }
       }
@@ -125,16 +125,31 @@
   },
   "exceptions": {
     "not_loaded": {
-      "message": "Storage Monitor nie jest załadowany. Dodaj go lub włącz w Ustawienia → Urządzenia oraz usługi albo załaduj tam ponownie, a potem spróbuj jeszcze raz."
+      "message": "Storage Monitor nie jest załadowany. Dodaj go, włącz albo przeładuj w menu Ustawienia → Urządzenia oraz usługi, a potem spróbuj jeszcze raz."
     },
     "refresh_failed": {
       "message": "Historia dysku jest niedostępna; odświeżenie nie zostało wykonane."
+    },
+    "admin_required": {
+      "message": "Te dane może odczytać tylko administrator."
+    },
+    "history_unavailable": {
+      "message": "Zapisanej historii dysku nie da się użyć. Przyczynę i co zrobić znajdziesz w menu Ustawienia → System → Problemy."
+    },
+    "read_failed": {
+      "message": "Nie udało się odczytać dysku albo jego historii. Spróbuj ponownie za chwilę."
+    },
+    "changed_during_read": {
+      "message": "Storage Monitor został przeładowany w trakcie odczytu. Spróbuj ponownie."
+    },
+    "clock_behind": {
+      "message": "Zegar wskazuje czas wcześniejszy niż ostatni zapisany pomiar. Storage Monitor czeka i uruchomi się sam, gdy czas będzie prawidłowy. Jeśli czas już jest prawidłowy, przenieś plik historii Storage Monitora poza folder .storage, aby zacząć nową historię."
     }
   },
   "issues": {
     "stored_history_unavailable": {
       "title": "Storage Monitor nie może użyć zapisanej historii",
-      "description": "Storage Monitor nie mógł odczytać ani zapisać zmierzonej historii w pliku `{file}`. Plik zostaje bez zmian, więc nic nie ginie, ale pomiary i prognozy są wstrzymane.\n\nCo zrobić: przywróć ten plik z kopii zapasowej Home Assistant sprzed problemu albo przenieś go poza folder `.storage`, aby zacząć nową historię. Potem uruchom ponownie Home Assistant albo przeładuj Storage Monitor. Ten komunikat zniknie, gdy historii znów da się używać."
+      "description": "Storage Monitor nie mógł użyć zmierzonej historii z pliku `{file}`. Plik zostaje bez zmian, więc nic nie ginie, ale pomiary i prognozy są wstrzymane.\n\nCo zrobić: sprawdź, czy na dysku jest wolne miejsce, a potem przywróć ten plik z kopii zapasowej Home Assistant sprzed problemu albo przenieś go poza folder `.storage`, aby zacząć nową historię. Następnie uruchom ponownie Home Assistant albo przeładuj Storage Monitor. Ten komunikat zniknie, gdy historii znów da się używać."
     },
     "database_engine_unsupported": {
       "title": "Nie da się zmierzyć rozmiaru bazy danych",
@@ -142,7 +157,15 @@
     },
     "database_query_failed": {
       "title": "Nie da się odczytać rozmiaru bazy danych",
-      "description": "Storage Monitor kilka razy z rzędu pytał bazę Recordera (`{engine}`) o rozmiar i nie dostał odpowiedzi, więc sensor Rozmiar bazy danych jest nieznany.\n\nCo zrobić: otwórz Ustawienia → System → Logi i poszukaj błędów Recordera lub bazy danych. Sprawdź, czy baza działa i ma wolne miejsce. Ten komunikat zniknie po następnym udanym pomiarze."
+      "description": "Storage Monitor kilka razy z rzędu pytał bazę Recordera (`{engine}`) o rozmiar i nie dostał odpowiedzi, więc sensor Rozmiar bazy danych jest nieznany.\n\nCo zrobić: w menu Ustawienia → System → Logi poszukaj błędów Recordera lub bazy danych. Sprawdź, czy baza działa i ma wolne miejsce. Ten komunikat zniknie po następnym udanym pomiarze."
+    },
+    "stored_history_newer": {
+      "title": "Historię Storage Monitora zapisała nowsza wersja",
+      "description": "Plik `{file}` zapisała nowsza wersja Storage Monitora, więc ta wersja zostawia go bez zmian. Pomiary i prognozy są wstrzymane.\n\nCo zrobić: zaktualizuj Storage Monitor do nowszej wersji i uruchom ponownie Home Assistant. Aby zostać przy tej wersji, przenieś plik poza folder `.storage` i przeładuj Storage Monitor; zacznie się wtedy nowa historia."
+    },
+    "stored_history_not_saved": {
+      "title": "Storage Monitor nie może zapisać nowych pomiarów",
+      "description": "Pomiary trwają, ale nowych nie udało się zapisać w pliku `{file}`. Wcześniej zapisana historia jest nienaruszona. Do czasu udanego zapisu nowe pomiary przepadłyby przy ponownym uruchomieniu.\n\nCo zrobić: sprawdź wolne miejsce na dysku z konfiguracją Home Assistant i zwolnij je, na przykład usuwając stare kopie zapasowe. Storage Monitor próbuje ponownie co 30 minut i po użyciu Odśwież; ten komunikat zniknie po pierwszym udanym zapisie."
     }
   }
 }

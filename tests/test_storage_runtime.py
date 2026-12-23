@@ -203,6 +203,71 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         await e.stop()
         self.assertEqual((self.calls, len(self.saved)), (1, 1))
 
+    async def test_a_full_disk_keeps_measuring_and_saves_everything_when_there_is_space(self):
+        failed = importlib.import_module(f"{PKG}.persistence").StoreWriteFailed
+        full = [True]
+        async def save(payload):
+            if full[0]:
+                raise failed("store_write_failed")
+            await self.save(payload)
+        e = self.engine(save=save)
+        await e.start(None, file_exists=False)
+        for _ in range(3):
+            await e.refresh()
+            self.assertTrue(e.unsaved)
+            self.assertEqual(e.status()["sources"][0]["current"]["used_bytes"], 600)
+            self.now += 1800
+        self.now -= 1000  # Refresh soon after: no new sample, but the save is tried again.
+        full[0] = False
+        await e.refresh()
+        self.assertFalse(e.unsaved)
+        self.assertEqual(self.calls, 3)
+        self.assertEqual(len(self.saved[-1]["history"]["sources"]["disk-a"]["samples"]), 3)
+
+    async def test_a_clock_behind_the_history_at_start_is_not_corruption(self):
+        e = self.engine()
+        await e.start(None, file_exists=False)
+        await e.refresh()
+        self.error = OSError()
+        self.now += 1800
+        await e.refresh()
+        saved = self.saved[-1]
+        for back in (3600, 900):  # before the last sample, before the last failure
+            with self.subTest(back=back):
+                later, self.now = self.now, self.now - back
+                early = self.engine()
+                with self.assertRaises(self.m.RuntimeUnavailable) as caught:
+                    await early.start(saved, file_exists=True)
+                self.assertEqual(str(caught.exception), "future_clock")
+                self.now = later
+                await self.engine().start(saved, file_exists=True)
+        broken = copy.deepcopy(saved)
+        broken["history"]["sources"]["disk-a"]["samples"][0]["total_bytes"] = -1
+        self.now -= 3600
+        with self.assertRaises(self.m.RuntimeUnavailable) as caught:
+            await self.engine().start(broken, file_exists=True)
+        self.assertEqual(str(caught.exception), "storage_error", "real damage is still damage")
+
+    async def test_unselected_disks_never_stop_the_start(self):
+        e = self.engine()
+        await e.start(None, file_exists=False)
+        await e.refresh()
+        payload = copy.deepcopy(self.saved[-1])
+        row = payload["history"]["sources"]["disk-a"]["samples"][0]
+        for index in range(70):
+            name = f"old-{index}"
+            payload["history"]["sources"][name] = {"capped": False, "samples": [
+                {**row, "source_uuid": name, "measured_at": BASE - 1000 - index}]}
+            payload["failures"][name] = []
+        payload["history"]["sources"]["empty"] = {"capped": False, "samples": []}
+        self.now += 1800
+        again = self.engine()
+        await again.start(payload, file_exists=True)
+        await again.refresh()
+        kept = set(self.saved[-1]["history"]["sources"])
+        self.assertEqual(kept, {"disk-a", *(f"old-{index}" for index in range(63))}, "the newest ones stay")
+        self.assertEqual(set(self.saved[-1]["failures"]), kept)
+
     async def test_cancelled_save_propagates_and_latches_without_publishing(self):
         entered = asyncio.Event()
         async def delayed_save(payload):

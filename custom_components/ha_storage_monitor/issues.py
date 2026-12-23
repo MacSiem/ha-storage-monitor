@@ -11,6 +11,8 @@ from .const import DOMAIN
 
 ISSUE_HISTORY = "stored_history_unavailable"
 ISSUE_DATABASE = "database_size_unmeasured"
+# One Repair about the history file, with the text of its cause.
+HISTORY_REASONS = (ISSUE_HISTORY, "stored_history_newer", "stored_history_not_saved")
 # Reasons from health._unmeasured that need the administrator. recorder_starting
 # and no_data pass by themselves; without the Recorder the card explains it.
 DATABASE_REASONS = {"engine_unsupported": "database_engine_unsupported", "query_failed": "database_query_failed"}
@@ -31,11 +33,20 @@ def store_file(entry_id):
     return f".storage/{DOMAIN}.{entry_id}"
 
 
-def report_history_unavailable(hass, entry_id):
+def _report_history(hass, entry_id, translation_key, severity="ERROR"):
     ir = _ir()
     ir.async_create_issue(hass, DOMAIN, ISSUE_HISTORY, is_fixable=False, is_persistent=False,
-                          severity=ir.IssueSeverity.ERROR, translation_key=ISSUE_HISTORY,
+                          severity=getattr(ir.IssueSeverity, severity), translation_key=translation_key,
                           translation_placeholders={"file": store_file(entry_id)})
+
+
+def report_history_unavailable(hass, entry_id, *, newer=False):
+    _report_history(hass, entry_id, "stored_history_newer" if newer else ISSUE_HISTORY)
+
+
+def report_history_not_saved(hass, entry_id):
+    """Measuring goes on in memory; the same Repair entry with its own cause and advice."""
+    _report_history(hass, entry_id, "stored_history_not_saved", "WARNING")
 
 
 def clear_history_unavailable(hass):

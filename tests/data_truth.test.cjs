@@ -136,7 +136,7 @@ for(const [used,total,unit,totalUnit] of [
 });
 test('current capacity reuses exact binary/decimal normalization and preserves measured zero',async()=>{
  const {dom,card}=fixture();try{
-  selectCapacity(card,1,2,'GB','GiB');await card._loadStorageData();assert.equal(card._storageData.diskTotal,2*2**30/1e9);assert.equal(card._storageData.diskFree,(2*2**30-1e9)/1e9);assert.equal(card._storageData.usedPercent,47);
+  selectCapacity(card,1,2,'GB','GiB');await card._loadStorageData();assert.equal(card._storageData.diskTotal,2*2**30/1e9);assert.equal(card._storageData.diskFree,(2*2**30-1e9)/1e9);assert.equal(card._storageData.usedPercent,46.5);
   card._hass.states['sensor.qa_used']=capacityState(0);card.hass=card._hass;assert.equal(card._storageData.diskUsed,0);assert.equal(card._storageData.usedPercent,0);
   delete card._hass.states['sensor.qa_total'];card.hass=card._hass;assert.equal(card._storageData.diskTotal,null);
  }finally{dom.window.close();}

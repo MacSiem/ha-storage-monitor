@@ -29,9 +29,9 @@ const supervisor = { source: 'supervisor', unit: 'GiB', diskTotal: 457.7, diskUs
 for (const language of ['en', 'pl']) test(`list notes tell the real cause in ${language}`, () => {
   const pl = language === 'pl';
   for (const [components, kind, expected] of [
-    [['hassio'], 'addons', pl ? /Ta karta odczytuje tylko dysk z .+; nie wylicza dodatków\. Są w: Ustawienia → Aplikacje \(w starszych wersjach: Dodatki\)\./ : /This card reads only the disk from .+; it does not list add-ons\. They are in Settings → Apps \(Add-ons in older Home Assistant\)\./],
+    [['hassio'], 'addons', pl ? /Ta karta odczytuje tylko dysk z .+; nie wylicza dodatków\. Znajdziesz je w menu Ustawienia → Aplikacje \(w starszych wersjach: Dodatki\)\./ : /This card reads only the disk from .+; it does not list add-ons\. They are in Settings → Apps \(Add-ons in older Home Assistant\)\./],
     [[], 'addons', pl ? /Ta instalacja nie ma Supervisora/ : /This installation has no Supervisor/],
-    [['hassio'], 'backups', pl ? /; nie wylicza kopii zapasowych\. Kopie zapasowe są w: Ustawienia → System → Kopie zapasowe\./ : /; it does not list backups\. Your backups are in Settings → System → Backups\./],
+    [['hassio'], 'backups', pl ? /; nie wylicza kopii zapasowych\. Kopie zapasowe znajdziesz w menu Ustawienia → System → Kopie zapasowe\./ : /; it does not list backups\. Your backups are in Settings → System → Backups\./],
     [[], 'backups', pl ? /tylko z Supervisora .* Ustawienia → System → Kopie zapasowe\./ : /only from the Supervisor .* Settings → System → Backups\./],
   ]) {
     const { dom, el } = card(language, components);
@@ -89,7 +89,7 @@ for (const language of ['en', 'pl']) test(`the overview explains the numbers of 
     // This card: used 142.4 GB, 29 %; free 329.0 GB; reserved 20.0 GB.
     const n = text(el._haStorageComparison(native));
     assert.match(n, language === 'pl'
-      ? /^Ustawienia → System → Pamięć masowa w Home Assistant liczy 20,0 GB zarezerwowane dla systemu jako zajęte, więc pokazuje 33% zajętości\. Podaje też rozmiary w jednostkach binarnych: 329,0 GB wolne tutaj to tam 306,4 GB\.$/
+      ? /^W menu Ustawienia → System → Pamięć masowa Home Assistant liczy 20,0 GB zarezerwowane dla systemu jako zajęte, więc pokazuje 33% zajętości\. Podaje też rozmiary w jednostkach binarnych: 329,0 GB wolne tutaj to tam 306,4 GB\.$/
       : /^Settings → System → Storage in Home Assistant counts the 20\.0 GB reserved for the system as used, so it shows 33% used\. It also gives sizes in binary units: 329\.0 GB free here is 306\.4 GB there\.$/);
     const s = text(el._haStorageComparison(supervisor));
     assert.match(s, language === 'pl' ? /liczy 18,7 GiB zarezerwowane .* 33% zajętości\.$/ : /counts the 18\.7 GiB reserved .* 33% used\.$/);
@@ -174,7 +174,7 @@ test('the Polish Files tab reads naturally', () => {
   try {
     const files = text(dom, el._renderFiles({ ...supervisor, usedPercent: 29, ...unread }));
     assert.match(files, /Dane ograniczone do dostępnego API — to lista ścieżek, nie pomiar katalogów\./);
-    assert.match(files, /Nie udało się pobrać listy integracji\. Użyj Odśwież albo zobacz Ustawienia → Urządzenia oraz usługi/);
+    assert.match(files, /Nie udało się pobrać listy integracji\. Użyj Odśwież albo sprawdź ją w menu Ustawienia → Urządzenia oraz usługi/);
     assert.doesNotMatch(files, /integracji wykrytych|— [A-ZĄĆĘŁŃÓŚŹŻ]/);
     const counted = text(dom, el._renderFiles({ ...supervisorData, usedPercent: 29 }));
     assert.match(counted, /2 wykryte integracje/);
@@ -225,7 +225,7 @@ test('Polish counts agree with the number (1, 2, 5, 12, 22, 25)', () => {
 });
 
 test('the household view and the forecast use the day forms', () => {
-  assert.match(SOURCE, /format\.number\(Math\.round\(days\)\) \+ ' ' \+ this\._days\(Math\.round\(days\)\)/);
+  assert.match(SOURCE, /format\.number\(shown\) \+ ' ' \+ this\._days\(shown\)/);
   assert.match(SOURCE, /_esc\(value\) \+ ' ' \+ this\._days\(/);
   assert.doesNotMatch(SOURCE, /this\._label\('days', 'dni'\)|this\._label\(' days', ' dni'\)/, 'no fixed "dni" after a count');
 });
@@ -236,7 +236,7 @@ for (const language of ['en', 'pl']) test(`the Files tab says why it has no inte
     const pl = language === 'pl';
     for (const source of ['local_fs_samples', 'ha_entities']) {
       const shown = text(dom, el._renderFiles({ ...native, source, usedPercent: 29, ...unread }));
-      assert.match(shown, pl ? /Karta nie pobiera tu listy integracji\. Zobacz Ustawienia → Urządzenia oraz usługi/
+      assert.match(shown, pl ? /Karta nie pobiera tu listy integracji\. Znajdziesz ją w menu Ustawienia → Urządzenia oraz usługi/
         : /This card does not load the integration list here\. See Settings → Devices & services/);
       assert.doesNotMatch(shown, /wykrytych integracji|integrations detected|Użyj Odśwież|Use Refresh/);
     }
@@ -258,8 +258,8 @@ for (const language of ['en', 'pl']) test(`the custom_components folder is named
 for (const language of ['en', 'pl']) test(`missing add-on and integration lists say what happened and what to do in ${language}`, () => {
   const pl = language === 'pl';
   for (const [components, source, addons] of [
-    [['hassio'], 'supervisor', pl ? /Nie udało się pobrać listy dodatków\. Użyj Odśwież albo zobacz Ustawienia → Aplikacje/ : /The add-on list could not be loaded\. Use Refresh, or see Settings → Apps/],
-    [['hassio'], 'local_fs_samples', pl ? /Karta nie pobiera tu listy dodatków\. Zobacz Ustawienia → Aplikacje/ : /This card does not load the add-on list here\. See Settings → Apps/],
+    [['hassio'], 'supervisor', pl ? /Nie udało się pobrać listy dodatków\. Użyj Odśwież albo sprawdź ją w menu Ustawienia → Aplikacje/ : /The add-on list could not be loaded\. Use Refresh, or see Settings → Apps/],
+    [['hassio'], 'local_fs_samples', pl ? /Karta nie pobiera tu listy dodatków\. Znajdziesz ją w menu Ustawienia → Aplikacje/ : /This card does not load the add-on list here\. See Settings → Apps/],
     [[], 'local_fs_samples', pl ? /Ta instalacja nie ma Supervisora, więc nie ma dodatków/ : /This installation has no Supervisor, so there are no add-ons/],
   ]) {
     const { dom, el } = card(language, components);

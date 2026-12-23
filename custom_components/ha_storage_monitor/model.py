@@ -32,6 +32,10 @@ class StoreError(ValidationError):
     """Stored data is unusable. Caller MUST NOT save an empty replacement."""
 
 
+class FutureClockError(StoreError):
+    """The file is sound but newer than the clock: wait for the right time, do not repair."""
+
+
 def _number(value, name):
     if type(value) not in (int, float):
         raise ValidationError(f"{name}: expected finite non-boolean number")
@@ -360,7 +364,7 @@ def load_store(payload, *, now):
             raise ValidationError("unsupported store version")
         if not isinstance(payload["sources"], Mapping):
             raise ValidationError("sources must be mapping")
-        loaded = {}
+        loaded, future = {}, False
         for source, data in payload["sources"].items():
             _text(source, "source_uuid")
             if not isinstance(data, Mapping) or set(data) != {"samples", "capped"}:
@@ -371,11 +375,15 @@ def load_store(payload, *, now):
                 raise ValidationError("stored source exceeds hard cap")
             rows = _ordered([Sample.from_dict(row) for row in data["samples"]], source)
             if rows and rows[-1].measured_at > now:
-                raise ValidationError("future_clock")
+                future = True
             if rows and rows[-1].measured_at-rows[0].measured_at > RETENTION_SECONDS:
                 raise ValidationError("stored source exceeds retention")
             retained = [row for row in rows if row.measured_at >= now-RETENTION_SECONDS]
             loaded[source] = History(source, retained, capped=data["capped"])
+        if future:
+            raise FutureClockError("stored history is newer than the clock")
         return loaded
+    except FutureClockError:
+        raise
     except (ValidationError, TypeError, KeyError, OverflowError) as error:
         raise StoreError(f"stored history rejected: {error}") from error

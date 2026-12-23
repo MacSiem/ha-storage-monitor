@@ -1,22 +1,28 @@
-"""Problem notifications out of the box (5.4.6).
+"""Problem notifications out of the box (5.4.6; every disk on its own since 5.4.7).
 
-Without an automation Storage Monitor creates one Home Assistant notification
+Without an automation Storage Monitor creates a Home Assistant notification
 when a disk is critically full or an automatic backup has failed, and removes
 it when the problem is gone. Optionally the same text goes to notify services
-(phones) chosen in the integration options. Each problem is announced once
-while it lasts: the memory is kept in its own small Store, so a restart does
-not announce the same ongoing problem again. A running backup is neither a
-failure nor a recovery, so it changes nothing.
+(phones) chosen in the integration options.
+
+Each problem (an event of one disk, or the backup) has its own record in a
+small Store: phones are told once while it lasts, a phone that could not be
+reached is tried again on its own, and a problem that outlives a restart comes
+back in Home Assistant without phones, unless the user closed its notification.
+A missing reading or estimate is "unknown", never "repaired". A problem ends
+only past a margin, so values around the limit do not ring again and again.
 """
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
+import copy
 from datetime import datetime
 import logging
 import time
 
 from .const import DOMAIN
-from .health import DISK_ERROR_PERCENT, FULL_ERROR_DAYS, FULL_WARN_DAYS, used_percent
+from .health import DISK_ERROR_PERCENT, FULL_ERROR_DAYS, FULL_WARN_DAYS, round_down, used_percent
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -28,7 +34,19 @@ CONF_NOTIFY_SERVICES = "notify_services"
 DEFAULT_FULL_SOON_DAYS = FULL_WARN_DAYS
 MIN_FULL_SOON_DAYS, MAX_FULL_SOON_DAYS = FULL_ERROR_DAYS + 1, 365
 TEST_NOTIFICATION_ID = f"{DOMAIN}_notification_test"
-STORE_VERSION = 1
+# 2: one record per event and disk; 1 (5.4.6) had one per event and is read once.
+STORE_VERSION = 2
+# A problem starts at the limit and ends only past these margins.
+DISK_CLEAR_PERCENT = DISK_ERROR_PERCENT - 2
+CLEAR_DAYS_MARGIN = 3
+# A phone that answered with an error is tried again after these seconds, then at the last interval.
+RETRY_AFTER = (300, 900, 3600)
+SEND_TIMEOUT = 30
+# hass.data: our notifications on screen, {key: (title, message)}. Outlives a
+# reload, not a restart, as Home Assistant's notifications do.
+SHOWN = f"{DOMAIN}_notifications_shown"
+# The disk is already in the more serious notification.
+COVERED = object()
 
 TEXT = {
     "en": {
@@ -54,19 +72,20 @@ TEXT = {
             "Notifications work. This is where Storage Monitor reports a nearly full disk or a failed "
             "automatic backup."),
         "days": ", expected to be full in about {days_text}",
+        "days_last": " (no estimate at the moment; the last one was about {days_text})",
         "never": "none yet",
     },
     "pl": {
         "disk_critical": (
             "Dysk prawie pełny: {label}",
             "{label} jest zajęty w {percent}%, wolne {free}{days}. Zwolnij miejsce teraz: usuń stare kopie "
-            "zapasowe (Ustawienia → System → Kopie zapasowe), przechowuj krótszą historię Recordera albo usuń "
+            "zapasowe (w menu Ustawienia → System → Kopie zapasowe), przechowuj krótszą historię Recordera albo usuń "
             "nieużywane multimedia i dodatki. To powiadomienie zniknie samo, gdy zajętość spadnie poniżej "
             "{limit}% i dysk nie będzie się zapełniać w ciągu {error_days_text}."),
         "backup_failed": (
             "Automatyczna kopia zapasowa nieudana",
             "Automatyczna kopia zapasowa rozpoczęta {attempted} nie została ukończona. Ostatnia udana "
-            "automatyczna kopia: {completed}. Otwórz Ustawienia → System → Kopie zapasowe, aby zobaczyć błąd, "
+            "automatyczna kopia: {completed}. W menu Ustawienia → System → Kopie zapasowe zobacz błąd, "
             "sprawdź wolne miejsce i miejsce zapisu kopii, a potem utwórz kopię ręcznie. To powiadomienie "
             "zniknie samo po następnej udanej automatycznej kopii."),
         "full_soon": (
@@ -79,13 +98,18 @@ TEXT = {
             "Powiadomienia działają. Tak Storage Monitor zgłosi prawie pełny dysk albo nieudaną automatyczną "
             "kopię zapasową."),
         "days": ", zapełni się za około {days_text}",
+        "days_last": " (teraz brak prognozy; ostatnia: około {days_text})",
         "never": "jeszcze żadnej",
     },
 }
 
 
-def notification_id(event):
-    return f"{DOMAIN}_{event}"
+def problem_key(event, source_uuid=None):
+    return f"{event}:{source_uuid}" if source_uuid else event
+
+
+def notification_id(key):
+    return f"{DOMAIN}_{key.replace(':', '_')}"
 
 
 def language(hass):
@@ -115,11 +139,14 @@ def _number(value, lang, digits=1):
 def days_text(value, lang, digits=0):
     """A count of days with its noun in the notification language.
 
+    Rounded down, so 29.7 days (below the 30-day limit) never reads "30 days";
+    below one day one decimal is kept.
     Polish: 1 dzień, 2 dni, 5 dni, 22 dni, 1,5 dnia (a fraction takes the
     genitive singular). English: 1 day, 2 days, 1.5 days. The number is shown
     as the text shows it, so the noun agrees with the shown value.
     """
-    shown = _number(value, lang, digits)
+    digits = digits or (1 if 0 < value < 1 else 0)
+    shown = _number(round_down(value, digits), lang, digits)
     number = float(shown.replace(",", "."))
     if lang == "pl":
         noun = "dzień" if number == 1 else "dni" if number.is_integer() else "dnia"
@@ -153,8 +180,8 @@ def _when(value, lang):
     return moment.strftime("%Y-%m-%d %H:%M")
 
 
-def _sources(status, labels):
-    """(label, used percent, free bytes, days until full, forecast reason) per bound filesystem."""
+def _rows(status, labels):
+    """One row per bound filesystem, in the order of the status."""
     rows = []
     for item in (status or {}).get("sources", []):
         source = item.get("source") or {}
@@ -162,41 +189,66 @@ def _sources(status, labels):
         forecast = item.get("forecast") or {}
         days = forecast.get("full_in_days")
         rows.append({
+            "uuid": source.get("source_uuid"),
             "label": labels.get(source.get("source_uuid")) or source.get("label") or "?",
             "percent": used_percent(current), "free": (current or {}).get("free_bytes"),
             "days": days if isinstance(days, (int, float)) and not isinstance(days, bool) else None,
-            "reason": forecast.get("reason"), "measured": bool(current)})
+            "reason": forecast.get("reason")})
     return rows
 
 
-def _critical(row):
-    return ((row["percent"] is not None and row["percent"] >= DISK_ERROR_PERCENT)
-            or (row["days"] is not None and row["days"] < FULL_ERROR_DAYS))
+def _held(record):
+    return set((record or {}).get("causes") or ())
 
 
-def evaluate(status, backup, labels, full_soon_days):
-    """Per event: details while the problem lasts, False when it is gone, None when unknown.
+def _details(row, causes, record):
+    details = {"label": row["label"], "percent": row["percent"], "free": row["free"], "days": row["days"]}
+    if row["days"] is None and "days" in causes:
+        # Still a problem because of an estimate that is unknown now: say the last one.
+        last = (record or {}).get("details") or {}
+        details["last_days"] = last.get("days") if last.get("days") is not None else last.get("last_days")
+    return {**details, "causes": sorted(causes)}
+
+
+def _days_hold(row, held, limit):
+    """The estimate is below the limit, or was and has not passed the margin since."""
+    if row["days"] is not None:
+        return row["days"] < (limit + CLEAR_DAYS_MARGIN if "days" in held else limit)
+    return "days" in held and row["reason"] != "nonpositive_growth"
+
+
+def _critical(row, record):
+    held, causes = _held(record), set()
+    if row["percent"] >= (DISK_CLEAR_PERCENT if "percent" in held else DISK_ERROR_PERCENT):
+        causes.add("percent")
+    if _days_hold(row, held, FULL_ERROR_DAYS):
+        causes.add("days")
+    return _details(row, causes, record) if causes else False
+
+
+def evaluate(status, backup, labels, full_soon_days, records=None):
+    """Per problem key: details while it lasts, False when it is gone, None when unknown.
 
     Unknown (no measurement, Recorder or backup integration missing, a backup
-    still running) never clears a notification and never creates one.
+    still running) never clears a notification and never creates one. records
+    are the known problems: a lasting one ends only past the margins, and an
+    unknown estimate does not end it.
     """
-    result = {}
-    rows = _sources(status, labels) if status is not None else None
-    if rows is None or not rows:
-        result["disk_critical"] = result["full_soon"] = None
-    else:
-        critical = [row for row in rows if row["measured"] and _critical(row)]
-        if critical:
-            worst = max(critical, key=lambda row: (row["percent"] or 0, -(row["days"] or 10**9)))
-            result["disk_critical"] = worst
+    records, result = records or {}, {}
+    # The fullest disk first: it also takes over the 5.4.6 record without a disk.
+    for row in sorted(_rows(status, labels), key=lambda item: -(item["percent"] or 0)):
+        critical_key, soon_key = problem_key("disk_critical", row["uuid"]), problem_key("full_soon", row["uuid"])
+        if row["percent"] is None:
+            result[critical_key] = result[soon_key] = None
+            continue
+        critical = result[critical_key] = _critical(row, records.get(critical_key))
+        record = records.get(soon_key)
+        if _days_hold(row, _held(record), full_soon_days):
+            result[soon_key] = COVERED if critical else _details(row, {"days"}, record)
+        elif row["days"] is not None or row["reason"] == "nonpositive_growth" or record or critical:
+            result[soon_key] = False
         else:
-            result["disk_critical"] = False if all(row["measured"] for row in rows) else None
-        soon = [row for row in rows if row["measured"] and row["days"] is not None
-                and FULL_ERROR_DAYS <= row["days"] < full_soon_days and not _critical(row)]
-        settled = all(row["measured"] and (_critical(row) or row["reason"] == "nonpositive_growth"
-                                           or (row["days"] is not None and row["days"] >= full_soon_days))
-                      for row in rows)
-        result["full_soon"] = min(soon, key=lambda row: row["days"]) if soon else (False if settled else None)
+            result[soon_key] = None
     result["backup_failed"] = _backup_event(backup)
     return result
 
@@ -222,29 +274,91 @@ def texts(event, details, lang, config=None):
     title, message = words[event]
     details = details or {}
     days = details.get("days")
+    last_days = details.get("last_days")
+    shown_days = days if isinstance(days, (int, float)) else last_days
     values = {
         "label": details.get("label", "?"),
         "percent": _number(details["percent"], lang) if isinstance(details.get("percent"), (int, float)) else "?",
         "free": _size(details.get("free"), lang),
         # Whole phrases with the noun: the same placeholders in every language.
-        "days_text": days_text(days, lang) if isinstance(days, (int, float)) else "?",
-        "limit": DISK_ERROR_PERCENT, "error_days_text": days_text(FULL_ERROR_DAYS, lang),
-        "warn_days_text": days_text(config["full_soon_days"], lang),
+        "days_text": days_text(shown_days, lang) if isinstance(shown_days, (int, float)) else "?",
+        # The values at which the notification really goes.
+        "limit": DISK_CLEAR_PERCENT, "error_days_text": days_text(FULL_ERROR_DAYS + CLEAR_DAYS_MARGIN, lang),
+        "warn_days_text": days_text(config["full_soon_days"] + CLEAR_DAYS_MARGIN, lang),
         "attempted": _when(details.get("attempted"), lang), "completed": _when(details.get("completed"), lang),
     }
-    values["days"] = words["days"].format(**values) if isinstance(days, (int, float)) else ""
+    phrase = "days" if isinstance(days, (int, float)) else "days_last" if isinstance(last_days, (int, float)) else None
+    values["days"] = words[phrase].format(**values) if phrase else ""
     return title.format(**values), message.format(**values)
 
 
+def _is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _clean_pending(value):
+    result = {}
+    for service, state in (value.items() if isinstance(value, dict) else ()):
+        if isinstance(service, str) and isinstance(state, dict):
+            failures, at = state.get("failures"), state.get("at")
+            result[service] = {"failures": failures if type(failures) is int and failures >= 0 else 0,
+                               "at": float(at) if _is_number(at) else None}
+    return result
+
+
 def _clean_memory(data):
-    """Stored memory: {"version": 1, "active": {event: {"since": float, "sent": bool}}}."""
-    active = {}
-    if isinstance(data, dict) and data.get("version") == STORE_VERSION and isinstance(data.get("active"), dict):
-        for event, record in data["active"].items():
-            if (event in EVENTS and isinstance(record, dict) and isinstance(record.get("sent"), bool)
-                    and isinstance(record.get("since"), (int, float)) and not isinstance(record.get("since"), bool)):
-                active[event] = {"since": float(record["since"]), "sent": record["sent"]}
-    return active
+    """(records, 5.4.6 events announced without a disk) from the stored memory.
+
+    Record: since, dismissed (closed by the user), covered (a more serious
+    notification shows this disk), causes, details (last known values) and
+    pending ({notify service: failures and the time of the next try}).
+    """
+    records, legacy = {}, {}
+    active = data.get("active") if isinstance(data, dict) else None
+    if not isinstance(active, dict):
+        return records, legacy
+    if data.get("version") == STORE_VERSION and isinstance(data.get("legacy"), dict):
+        legacy = {event: float(since) for event, since in data["legacy"].items() if event in EVENTS and _is_number(since)}
+    for key, record in active.items():
+        if not isinstance(key, str) or not isinstance(record, dict) or not _is_number(record.get("since")):
+            continue
+        event = key.split(":", 1)[0]
+        if event not in EVENTS:
+            continue
+        if data.get("version") == 1 and key == event and record.get("sent") is True:
+            legacy[event] = float(record["since"])
+        elif data.get("version") == STORE_VERSION:
+            causes = record.get("causes")
+            details = record.get("details")
+            records[key] = {
+                "since": float(record["since"]), "dismissed": record.get("dismissed") is True,
+                "covered": record.get("covered") is True,
+                "causes": [item for item in causes if item in ("percent", "days")] if isinstance(causes, list) else [],
+                "details": details if isinstance(details, dict) else None,
+                "pending": _clean_pending(record.get("pending"))}
+    return records, legacy
+
+
+def _shown(hass):
+    return hass.data.setdefault(SHOWN, {})
+
+
+def _persistent():
+    from homeassistant.components import persistent_notification  # noqa: PLC0415
+
+    return persistent_notification
+
+
+def _take_down(hass, key):
+    # The mark goes first: our own removal is not the user closing it.
+    if _shown(hass).pop(key, None) is not None:
+        _persistent().async_dismiss(hass, notification_id(key))
+
+
+def async_withdraw(hass):
+    """Disabled or removed: nothing measures any more, so nothing stays on screen."""
+    for key in list(_shown(hass)):
+        _take_down(hass, key)
 
 
 async def async_deliver(hass, title, message, services, persistent_id):
@@ -274,16 +388,19 @@ async def async_send_test(hass, config):
 
 
 class ProblemNotifier:
-    """Announces problems once while they last; one evaluation at a time."""
+    """One record per problem; one evaluation at a time."""
 
     def __init__(self, hass, store, options, *, clock=time.time):
         self.hass, self._store, self._clock = hass, store, clock
         self.config = notification_config(options)
-        self._active = {}
+        self._records, self._legacy = {}, {}
         self._lock = asyncio.Lock()
         self._task = None
         self._again = False
         self._source = None
+        self._unsubscribe = []
+        self._cancel_retry = None
+        self._reported = set()
 
     async def async_load(self):
         try:
@@ -291,7 +408,52 @@ class ProblemNotifier:
         except Exception:  # noqa: BLE001 - worst case one problem is announced again
             _LOGGER.warning("Storage Monitor: notification memory unreadable; starting empty")
             data = None
-        self._active = _clean_memory(data)
+        self._records, self._legacy = _clean_memory(data)
+        self._listen()
+
+    def _listen(self):
+        from homeassistant.core import callback  # noqa: PLC0415
+
+        @callback
+        def _on_notifications(update_type, notifications):
+            if getattr(update_type, "value", update_type) == "removed":
+                self._closed(set(notifications))
+
+        self._unsubscribe.append(_persistent().async_register_callback(self.hass, _on_notifications))
+        if not self.config["notify_services"]:
+            return
+
+        @callback
+        def _on_service(event):
+            # A phone registers its service some time after Home Assistant starts.
+            if event.data.get("domain") == "notify" and any(
+                    event.data.get("service") in record["pending"] for record in self._records.values()):
+                self._reschedule()
+
+        self._unsubscribe.append(self.hass.bus.async_listen("service_registered", _on_service))
+
+    def _closed(self, notification_ids):
+        """Closed on screen by the user; Home Assistant clearing up while it stops is not that."""
+        if self.hass.is_stopping:
+            return
+        shown, changed = _shown(self.hass), False
+        for key in [key for key in shown if notification_id(key) in notification_ids]:
+            shown.pop(key)
+            if key in self._records:
+                self._records[key]["dismissed"] = changed = True
+        if changed:
+            # At once: a restart may come before the next measurement.
+            self.hass.async_create_task(self._save(), f"{DOMAIN}_notification_closed")
+
+    def _notice_closed_during_reload(self):
+        shown = _shown(self.hass)
+        if self.hass.is_stopping or not shown:
+            return
+        present = _persistent()._async_get_or_create_notifications(self.hass)
+        for key in [key for key in shown if notification_id(key) not in present]:
+            shown.pop(key)
+            if key in self._records:
+                self._records[key]["dismissed"] = True
 
     def schedule(self, source):
         """Coordinator listener: source() returns (status, backup, labels)."""
@@ -300,6 +462,10 @@ class ProblemNotifier:
             self._again = True
             return
         self._task = self.hass.async_create_task(self._run(), f"{DOMAIN}_notifications")
+
+    def _reschedule(self):
+        if self._source is not None:
+            self.schedule(self._source)
 
     async def _run(self):
         while True:
@@ -312,6 +478,12 @@ class ProblemNotifier:
                 return
 
     async def async_stop(self):
+        while self._unsubscribe:
+            self._unsubscribe.pop()()
+        if self._cancel_retry:
+            self._cancel_retry()
+            self._cancel_retry = None
+        self._source = None
         task = self._task
         if task is not None and not task.done():
             task.cancel()
@@ -320,40 +492,126 @@ class ProblemNotifier:
             except BaseException:  # noqa: BLE001 - cancelled on unload
                 pass
 
+    async def _save(self):
+        data = {"version": STORE_VERSION, "active": copy.deepcopy(self._records)}
+        if self._legacy:
+            data["legacy"] = dict(self._legacy)  # not matched to a disk yet
+        await self._store.async_save(data)
+
+    def _drop(self, key):
+        self._records.pop(key, None)
+        _take_down(self.hass, key)
+
     async def async_evaluate(self, status, backup, labels):
         async with self._lock:
-            events = evaluate(status, backup, labels, self.config["full_soon_days"])
-            before = {event: dict(record) for event, record in self._active.items()}
-            to_send = []
-            for event in EVENTS:
-                details, enabled = events.get(event), self.config["events"][event]
-                record = self._active.get(event)
-                if details is False:
-                    if record is not None:
-                        self._dismiss(event)
-                        self._active.pop(event)
-                    continue
-                if not enabled:
-                    self._dismiss(event)
-                if details is None:
-                    continue
-                if record is None:
-                    record = self._active[event] = {"since": float(self._clock()), "sent": False}
-                if enabled and not record["sent"]:
-                    record["sent"] = True
-                    to_send.append((event, details))
-            if self._active != before:
-                await self._store.async_save({"version": STORE_VERSION, "active": self._active})
-            lang = language(self.hass)
-            for event, details in to_send:
-                title, message = texts(event, details, lang, self.config)
-                await async_deliver(self.hass, title, message, self.config["notify_services"], notification_id(event))
+            before = copy.deepcopy(self._records)
+            self._notice_closed_during_reload()
+            events = evaluate(status, backup, labels, self.config["full_soon_days"], self._records)
+            self._update(status, events)
+            if self._records != before:
+                await self._save()
+            self._show()
+            await self._send_pending()
 
-    def _dismiss(self, event):
-        from homeassistant.components import persistent_notification  # noqa: PLC0415
+    def _update(self, status, events):
+        """Settle the records with one evaluation."""
+        enabled = self.config["events"]
+        for key in {*self._records, *_shown(self.hass)}:
+            # Switched off, or the disk is no longer measured.
+            if not enabled[key.split(":", 1)[0]] or (status is not None and key not in events):
+                self._drop(key)
+        for key, details in events.items():
+            event = key.split(":", 1)[0]
+            if not enabled[event] or details is None:
+                continue
+            if details is False:
+                self._drop(key)
+                continue
+            record = self._records.get(key)
+            if record is None:
+                record = self._records[key] = {"since": float(self._clock()), "dismissed": False, "covered": False,
+                                               "causes": [], "details": None, "pending": {}}
+                if details is not COVERED and self._legacy.pop(event, None) is None:
+                    record["pending"] = {name: {"failures": 0, "at": None} for name in self.config["notify_services"]}
+            record["covered"] = details is COVERED
+            if details is COVERED:
+                record["causes"], record["pending"] = ["days"], {}
+                _take_down(self.hass, key)
+                continue
+            record["causes"] = details.get("causes", [])
+            record["details"] = {name: value for name, value in details.items() if name != "causes"}
+        for event in list(self._legacy):
+            known = [value for key, value in events.items() if key.split(":", 1)[0] == event]
+            if known and not any(value is None for value in known):
+                self._legacy.pop(event)
+        for record in self._records.values():
+            record["pending"] = {name: state for name, state in record["pending"].items()
+                                 if name in self.config["notify_services"]}
 
-        persistent_notification.async_dismiss(self.hass, notification_id(event))
+    def _show(self):
+        """Home Assistant: create, bring back after a restart or replace a changed text. No phones."""
+        shown, lang = _shown(self.hass), language(self.hass)
+        for key, record in self._records.items():
+            if record["dismissed"] or record["covered"] or record["details"] is None:
+                continue
+            text = texts(key.split(":", 1)[0], record["details"], lang, self.config)
+            if shown.get(key) != text:
+                shown[key] = text
+                _persistent().async_create(self.hass, text[1], title=text[0], notification_id=notification_id(key))
+
+    async def _send_pending(self):
+        """Only phones that have not got the message; the record is saved before and after."""
+        lang = language(self.hass)
+        for key, record in list(self._records.items()):
+            if record["details"] is None:
+                continue
+            title, message = texts(key.split(":", 1)[0], record["details"], lang, self.config)
+            for service, state in list(record["pending"].items()):
+                now = self._clock()
+                if state["at"] is not None and now < state["at"] <= now + RETRY_AFTER[-1]:
+                    continue
+                if not self.hass.services.has_service("notify", service):
+                    self._report(service, "is not available yet; it gets the message when it is back")
+                    continue
+                try:
+                    async with asyncio.timeout(SEND_TIMEOUT):
+                        await self.hass.services.async_call(
+                            "notify", service, {"title": title, "message": message}, blocking=True)
+                except Exception as err:  # noqa: BLE001 - one phone must not stop the others
+                    self._report(service, f"did not accept the message ({type(err).__name__}); trying again later")
+                    delay = RETRY_AFTER[min(state["failures"], len(RETRY_AFTER) - 1)]
+                    record["pending"][service] = {"failures": state["failures"] + 1, "at": now + delay}
+                else:
+                    self._reported.discard(service)
+                    record["pending"].pop(service, None)
+                await self._save()
+        self._plan_retry()
+
+    def _report(self, service, what):
+        if service not in self._reported:
+            self._reported.add(service)
+            _LOGGER.warning("Storage Monitor: notify.%s %s", service, what)
+
+    def _plan_retry(self):
+        if self._cancel_retry:
+            self._cancel_retry()
+            self._cancel_retry = None
+        times = [state["at"] for record in self._records.values() for state in record["pending"].values()
+                 if state["at"] is not None]
+        if not times or self._source is None:
+            return
+        from homeassistant.core import callback  # noqa: PLC0415
+        from homeassistant.helpers.event import async_call_later  # noqa: PLC0415
+
+        @callback
+        def _retry(_now):
+            self._cancel_retry = None
+            self._reschedule()
+
+        self._cancel_retry = async_call_later(
+            self.hass, min(max(min(times) - self._clock(), 1), RETRY_AFTER[-1]), _retry)
 
     @property
     def active(self):
-        return {event: dict(record) for event, record in self._active.items()}
+        """Lasting problems per event; no disk names or IDs."""
+        return dict(Counter(key.split(":", 1)[0] for key in self._records))

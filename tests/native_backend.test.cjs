@@ -217,7 +217,7 @@ for (const tab of ['overview', 'trend']) for (const missing of [false, true]) {
   test(`shell rebuild keeps ${tab} content with ${missing ? 'missing' : 'measured'} data`, async () => {
     const f = fixture({ws: (msg, status) => {
       if (msg.type === 'ha_storage_monitor/status' && !missing) return clone(status);
-      throw Object.assign(new Error('unavailable'), {code: 'unknown_command'});
+      throw Object.assign(new Error('unavailable'), {code: 'unavailable'});
     }});
     try {
       f.card.setConfig({...f.card._config, default_tab: tab});

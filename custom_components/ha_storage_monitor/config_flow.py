@@ -6,16 +6,18 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigFlow, OptionsFlow
 from homeassistant.core import callback
 from homeassistant.helpers.selector import (
-    NumberSelector, NumberSelectorConfig, NumberSelectorMode, SelectSelector, SelectSelectorConfig)
+    NumberSelector, NumberSelectorConfig, NumberSelectorMode, SelectOptionDict, SelectSelector, SelectSelectorConfig)
 
 from .bindings import confirm_bindings
 from .const import CONF_BINDINGS, CONF_NATIVE_FORECAST, CONF_SHOW_PANEL, DOMAIN, NAME
+from .disk_reads import async_read
 from .filesystem import SourceUnavailable, enumerate_sources
 from .notifications import (
     CONF_EVENT, CONF_FULL_SOON_DAYS, CONF_NOTIFY_SERVICES, EVENTS, MAX_FULL_SOON_DAYS, MIN_FULL_SOON_DAYS,
-    async_send_test, notification_config)
+    async_send_test, language, notification_config)
 
 CONF_SEND_TEST = "send_test_notification"
+_NOT_NOW = {"en": "not available now", "pl": "niedostępny teraz"}
 # notify.send_message needs a notify entity; persistent_notification is sent anyway.
 _NOT_A_PHONE = {"send_message", "persistent_notification"}
 
@@ -57,10 +59,10 @@ def _default_mountpoints(available, config_dir):
 async def _form(handler, step_id, user_input, previous, options):
     errors = {}
     try:
-        inventory = await handler.hass.async_add_executor_job(enumerate_sources)
+        inventory = await async_read(handler.hass, "enumerate", enumerate_sources)
     except SourceUnavailable:
         inventory = []
-    if not inventory:
+    if not inventory and not previous:
         return handler.async_abort(reason="no_readable_sources")
     if user_input is not None:
         try:
@@ -77,14 +79,16 @@ async def _form(handler, step_id, user_input, previous, options):
                     await async_send_test(handler.hass, notification_config(data))
             return handler.async_create_entry(title=NAME if step_id == "user" else "", data=data)
     available = [item["mountpoint"] for item in inventory]
-    selected = [b["mountpoint"] for b in previous if b["mountpoint"] in available]
-    if not selected and not previous:
+    # A saved disk that is unplugged now stays selected; only unselecting removes it.
+    selected = list(dict.fromkeys(b["mountpoint"] for b in previous))
+    if not selected:
         selected = _default_mountpoints(available, handler.hass.config.config_dir)
-    elif not selected and len(available) == 1:
-        selected = available
+    absent = [path for path in selected if path not in available]
+    choices = [SelectOptionDict(value=path, label=path) for path in available]
+    choices += [SelectOptionDict(value=path, label=f"{path} ({_NOT_NOW[language(handler.hass)]})") for path in absent]
     schema = {
         vol.Required("mountpoints", default=selected): SelectSelector(SelectSelectorConfig(
-            options=available, multiple=True, custom_value=False)),
+            options=choices, multiple=True, custom_value=False)),
         vol.Required(CONF_SHOW_PANEL, default=options.get(CONF_SHOW_PANEL, True)): bool,
         vol.Required(CONF_NATIVE_FORECAST, default=options.get(CONF_NATIVE_FORECAST, False)): bool,
     }

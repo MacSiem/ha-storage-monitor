@@ -1,4 +1,4 @@
-/* HA Tools split — ha-storage-monitor v5.4.7 (2026-12-22) — single-tool standalone repo */
+/* HA Tools split — ha-storage-monitor v5.4.7 (2026-12-23) — single-tool standalone repo */
 (function() {
 'use strict';
 
@@ -1209,7 +1209,7 @@ const _StorageBackend = (() => {
       readAt, freeComputed: false, freeSemantics: 'available_to_process',
       diskTotal: valid ? c.total_bytes / 1e9 : null, diskUsed: valid ? c.used_bytes / 1e9 : null,
       diskFree: valid ? c.free_bytes / 1e9 : null, diskReserved: valid ? c.reserved_bytes / 1e9 : null,
-      usedPercent: valid ? Math.round(c.used_bytes / c.total_bytes * 100) : null, categories,
+      usedPercent: valid ? Math.floor(c.used_bytes / c.total_bytes * 1000 + 1e-9) / 10 : null, categories,
       addons: [], backups: [], integrations: [], addonsAvailable: false, backupsAvailable: false,
       integrationsAvailable: false, dbSizeMB: 0, totalAddonsMB: 0, totalBackupsMB: 0,
       addonCount: null, intCount: null, hostname: s.label, osVersion: 'N/A',
@@ -2726,6 +2726,34 @@ function smonEntityLabel(hass, id, key, pl) {
   const own = SMON_ENTITY_LABELS[key], match = own && name.match(own[0]);
   return match ? own[pl ? 2 : 1].replace('{fs}', match[1]) : name || id;
 }
+// 5.4.7: one decimal, rounded down like the integration's sensors, so a shown
+// value never reaches a limit (80 %, 90 %) that the measured one has not reached.
+const smonRoundDown = value => Math.floor(value * 10 + 1e-9) / 10;
+// Home Assistant marks the entities of an integration that is not loaded as
+// restored; a disk that cannot be read is only unavailable.
+function smonNotLoaded(hass) {
+  const ids = smonEntityIds(hass), own = [...ids.used_percent, ...ids.full_in_days, ids.database_size, ids.last_backup, ids.problem, ids.refresh]
+    .filter(Boolean).map(id => hass?.states?.[id]);
+  return own.some(Boolean) && own.every(state => !state || (state.state === 'unavailable' && state.attributes?.restored === true));
+}
+function smonNotLoadedText(hass, pl) {
+  if (hass?.user?.is_admin === true && hass.user.is_active !== false) return pl
+    ? 'Storage Monitor nie jest załadowany. W menu Ustawienia → Urządzenia oraz usługi znajdź integrację „Storage Monitor” i dodaj ją, włącz albo przeładuj.'
+    : 'Storage Monitor is not loaded. In Settings → Devices & services, find “Storage Monitor” and add, enable or reload it.';
+  return pl ? 'Storage Monitor nie jest załadowany. Poproś administratora o sprawdzenie integracji.'
+    : 'Storage Monitor is not loaded. Ask an administrator to check the integration.';
+}
+// The integration's error keys (exceptions in its translations) in the user's language.
+const SMON_BACKEND_ERRORS = {
+  admin_required: ['Only an administrator can read this data.', 'Te dane może odczytać tylko administrator.'],
+  history_unavailable: ['The saved disk history cannot be used. Settings → System → Repairs says why and what to do.',
+    'Zapisanej historii dysku nie da się użyć. Przyczynę i co zrobić znajdziesz w menu Ustawienia → System → Problemy.'],
+  read_failed: ['The disk or its history could not be read. Try again in a moment.', 'Nie udało się odczytać dysku albo jego historii. Spróbuj ponownie za chwilę.'],
+  changed_during_read: ['Storage Monitor was reloaded during this read. Try again.', 'Storage Monitor został przeładowany w trakcie odczytu. Spróbuj ponownie.'],
+};
+const smonBackendErrorKey = error => error?.translation_key === 'not_loaded' ? 'not_loaded' :
+  Object.hasOwn(SMON_BACKEND_ERRORS, error?.translation_key || '') ? error.translation_key : null;
+const smonBackendErrorText = (hass, key, pl) => key === 'not_loaded' ? smonNotLoadedText(hass, pl) : SMON_BACKEND_ERRORS[key]?.[pl ? 1 : 0] || '';
 const _smonLive = state => state && !['unavailable', 'unknown', ''].includes(state.state) ? state : null;
 // Recorder database size in MiB, or null when the integration has not measured it.
 function smonDatabaseSize(hass) {
@@ -2754,7 +2782,7 @@ const SMON_LAYOUT = {
 };
 const SMON_SMALL_CSS = `:host{display:block;block-size:100%;font-family:var(--ha-font-family-body,var(--paper-font-body1_-_font-family,inherit))}
 #storage-small-surface{block-size:100%}
-.hat-l[data-state=warn]:not([style*="--hat-l-accent"]),.hat-l[data-state=error]:not([style*="--hat-l-accent"]){background:color-mix(in srgb,var(--hat-l-state) 22%,var(--hat-l-bg))}`;
+@container (max-width:239px){[data-smon-missing] .hat-l .hat-l-line .hat-l-value{display:none}[data-smon-missing] .hat-l[data-variant] .hat-l-line .hat-l-secondary{display:inline}[data-smon-missing] .hat-l .hat-l-line .hat-l-secondary::before{content:none}}`;
 let _smonPendingSource = null;
 
 // Household view (and an administrator's card before its first read): the
@@ -2768,7 +2796,7 @@ function smonEntitySnapshot(hass) {
   const fullest = used.reduce((best, item) => !best || item[1] > best[1] ? item : best, null);
   const problem = _smonLive(ids.problem && states[ids.problem]);
   const reasons = Array.isArray(problem?.attributes?.reasons) ? problem.attributes.reasons : [];
-  return {integration: ids.used_percent.length > 0 || !!ids.problem, pct: fullest ? Math.round(fullest[1]) : null,
+  return {integration: ids.used_percent.length > 0 || !!ids.problem, notLoaded: smonNotLoaded(hass), pct: fullest ? smonRoundDown(fullest[1]) : null,
     forecastDays: days.length ? Math.min(...days.map(([, value]) => value)) : null,
     critical: problem?.state === 'on' && reasons.includes('disk_critical'), entityId: fullest?.[0] || ids.used_percent[0] || ids.problem || null};
 }
@@ -2786,20 +2814,22 @@ function smonBackup(hass) {
 // 5.4.6: an Integration entity without a value says why and what to do,
 // never a bare dash. key is the translation key (used_percent, full_in_days,
 // database_size, last_backup, problem); returns {value, why} or null when the
-// entity has a value. The same words for household members and administrators.
+// entity has a value. Household members get no administrator's instructions.
 const SMON_FIRST_ESTIMATE_MS = 24 * 3600000;
 function smonExplainUnknown(hass, key, state, now = Date.now()) {
   const pl = String(hass?.locale?.language || hass?.language || '').startsWith('pl');
   const t = (en, polish) => pl ? polish : en;
   const missing = !state || state.state === 'unavailable';
   const unknown = missing || ['unknown', ''].includes(state.state);
+  const admin = hass?.user?.is_admin === true && hass.user.is_active !== false;
+  const ask = t('Ask an administrator to check it.', 'Poproś administratora o sprawdzenie.');
   const reason = typeof state?.attributes?.reason === 'string' ? state.attributes.reason : null;
-  const notRunning = {value: t('Not available', 'Niedostępne'), why: t('Storage Monitor is not running. An administrator can check it in Settings → Devices & services.',
-    'Storage Monitor nie działa. Administrator może to sprawdzić w Ustawienia → Urządzenia oraz usługi.')};
+  const notRunning = {value: t('Not available', 'Niedostępne'), why: smonNotLoaded(hass) ? smonNotLoadedText(hass, pl) :
+    t('Storage Monitor has no current data. ', 'Storage Monitor nie ma aktualnych danych. ') + (admin ? t('See Settings → System → Repairs.', 'Sprawdź w menu Ustawienia → System → Problemy.') : ask)};
   if (key === 'used_percent') {
     if (!unknown) return null;
     return {value: t('Not measured yet', 'Jeszcze nie zmierzono'), why: t('Home Assistant has not read this filesystem yet or cannot read it now. It is read every 30 minutes; if this stays, ask an administrator to check Storage Monitor.',
-      'Home Assistant jeszcze nie odczytał tego systemu plików albo nie może go teraz odczytać. Odczyt jest co 30 minut; jeśli to się utrzymuje, poproś administratora o sprawdzenie Storage Monitor.')};
+      'Home Assistant jeszcze nie odczytał tego systemu plików albo nie może go teraz odczytać. Odczyt jest co 30 minut; jeśli to się utrzymuje, poproś administratora o sprawdzenie Storage Monitora.')};
   }
   if (key === 'full_in_days') {
     if (!unknown) return null;
@@ -2825,9 +2855,9 @@ function smonExplainUnknown(hass, key, state, now = Date.now()) {
     if (reason === 'stale') return {value: t('Unknown', 'Nieznana'), why: t('The last reading is more than an hour old. The estimate comes back after the next reading.',
       'Ostatni odczyt ma ponad godzinę. Prognoza wróci po następnym odczycie.')};
     if (['source_unavailable', 'invalid_sample', 'source_identity_changed'].includes(reason)) return {value: t('Unknown', 'Nieznana'), why: t('This filesystem could not be read or changed. The estimate starts again after 24 hours of regular readings; if it cannot be read, ask an administrator to check Storage Monitor.',
-      'Tego systemu plików nie dało się odczytać albo się zmienił. Prognoza zacznie się od nowa po dobie regularnych odczytów; jeśli nie da się go odczytać, poproś administratora o sprawdzenie Storage Monitor.')};
-    if (reason === 'future_clock') return {value: t('Unknown', 'Nieznana'), why: t('The Home Assistant clock went back. Check the time settings; the estimate comes back after new readings.',
-      'Zegar Home Assistant cofnął się. Sprawdź ustawienia czasu; prognoza wróci po nowych odczytach.')};
+      'Tego systemu plików nie dało się odczytać albo się zmienił. Prognoza zacznie się od nowa po dobie regularnych odczytów; jeśli nie da się go odczytać, poproś administratora o sprawdzenie Storage Monitora.')};
+    if (reason === 'future_clock') return {value: t('Unknown', 'Nieznana'), why: t('The Home Assistant clock went back. The estimate comes back after new readings. ',
+      'Zegar Home Assistant cofnął się. Prognoza wróci po nowych odczytach. ') + (admin ? t('Check the time settings.', 'Sprawdź ustawienia czasu.') : t('Ask an administrator to check the time settings.', 'Poproś administratora o sprawdzenie ustawień czasu.'))};
     return {value: t('Unknown', 'Nieznana'), why: t('Not enough reliable readings for an estimate yet. Nothing to do; it is checked every 30 minutes.',
       'Za mało wiarygodnych odczytów do prognozy. Nic nie trzeba robić; sprawdzane co 30 minut.')};
   }
@@ -2835,24 +2865,25 @@ function smonExplainUnknown(hass, key, state, now = Date.now()) {
     if (!unknown) return null;
     if (missing) return notRunning;
     const value = t('Not measured', 'Nie zmierzono');
-    if (reason === 'recorder_not_loaded') return {value, why: t('The Recorder is not running, so there is no database to measure. Turn the Recorder on if you want the size.',
-      'Recorder nie działa, więc nie ma bazy do zmierzenia. Włącz Recorder, jeśli rozmiar jest potrzebny.')};
-    if (reason === 'engine_unsupported') return {value, why: t('The Recorder uses a database Storage Monitor cannot measure. Supported: SQLite, MariaDB/MySQL and PostgreSQL. See Settings → System → Repairs.',
-      'Recorder używa bazy, której Storage Monitor nie umie zmierzyć. Obsługiwane: SQLite, MariaDB/MySQL i PostgreSQL. Zobacz Ustawienia → System → Problemy.')};
+    if (reason === 'recorder_not_loaded') return {value, why: t('The Recorder is not running, so there is no database to measure. ', 'Recorder nie działa, więc nie ma bazy do zmierzenia. ') +
+      (admin ? t('Turn the Recorder on if you want the size.', 'Włącz Recorder, jeśli rozmiar jest potrzebny.') : t('An administrator can turn it on.', 'Może go włączyć administrator.'))};
+    if (reason === 'engine_unsupported') return {value, why: t('The Recorder uses a database Storage Monitor cannot measure. Supported: SQLite, MariaDB/MySQL and PostgreSQL. ',
+      'Recorder używa bazy, której Storage Monitor nie umie zmierzyć. Obsługiwane: SQLite, MariaDB/MySQL i PostgreSQL. ') + (admin ? t('See Settings → System → Repairs.', 'Szczegóły znajdziesz w menu Ustawienia → System → Problemy.') : ask)};
     if (reason === 'recorder_starting') return {value, why: t('The Recorder is still starting. The size is measured as soon as it is ready.',
       'Recorder jeszcze się uruchamia. Rozmiar zostanie zmierzony, gdy będzie gotowy.')};
-    if (reason === 'query_failed') return {value, why: t('The database did not answer the size query. If this stays, see Settings → System → Repairs.',
-      'Baza danych nie odpowiedziała na pytanie o rozmiar. Jeśli to się utrzymuje, zobacz Ustawienia → System → Problemy.')};
+    if (reason === 'query_failed') return {value, why: t('The database did not answer the size query. ', 'Baza danych nie odpowiedziała na pytanie o rozmiar. ') +
+      (admin ? t('If this stays, see Settings → System → Repairs.', 'Jeśli to się utrzymuje, sprawdź w menu Ustawienia → System → Problemy.') : t('If this stays, ask an administrator to check it.', 'Jeśli to się utrzymuje, poproś administratora o sprawdzenie.'))};
     return {value, why: t('Not measured yet. The size is read every 30 minutes.', 'Jeszcze nie zmierzono. Rozmiar jest odczytywany co 30 minut.')};
   }
   if (key === 'last_backup') {
+    if (missing && smonNotLoaded(hass)) return notRunning;
     if (missing) return {value: t('Not available', 'Niedostępne'), why: t('The Home Assistant Backup integration is not loaded, so automatic backups cannot be checked.',
       'Integracja kopii zapasowych Home Assistant nie jest załadowana, więc nie da się sprawdzić automatycznych kopii.')};
     if (!unknown || state.attributes?.last_attempt_failed === true) return null;
     if (state.attributes?.last_attempted) return {value: t('None yet', 'Jeszcze brak'), why: t('The first automatic backup is running or has not finished yet.',
       'Pierwsza automatyczna kopia zapasowa trwa albo jeszcze się nie zakończyła.')};
-    return {value: t('None yet', 'Jeszcze brak'), why: t('No automatic backup yet. Set up automatic backups in Settings → System → Backups.',
-      'Nie ma jeszcze automatycznej kopii. Ustaw automatyczne kopie w Ustawienia → System → Kopie zapasowe.')};
+    return {value: t('None yet', 'Jeszcze brak'), why: t('No automatic backup yet. ', 'Nie ma jeszcze automatycznej kopii. ') +
+      (admin ? t('Set up automatic backups in Settings → System → Backups.', 'Ustaw automatyczne kopie w menu Ustawienia → System → Kopie zapasowe.') : t('Ask an administrator to set up automatic backups.', 'Poproś administratora o ustawienie automatycznych kopii.'))};
   }
   if (key === 'problem') {
     if (unknown) return notRunning;
@@ -2864,7 +2895,7 @@ function smonExplainUnknown(hass, key, state, now = Date.now()) {
   }
   return null;
 }
-// One summary for the button, tile and compact sizes, e.g. "Disk · 72% · Backups OK, last 05:12".
+// One summary for the button, tile and compact sizes, e.g. "Disk · 72.4% · Backups OK, last 05:12".
 // `snapshot` is the administrator's own measurement; without it the entities are used.
 // Thresholds are the full card's: error at 90 % or full within 30 days, warning at 80 % or 60 days.
 function smonSummary(hass, config = {}, snapshot = null) {
@@ -2874,6 +2905,8 @@ function smonSummary(hass, config = {}, snapshot = null) {
   const name = title && title !== 'Storage Monitor' ? title : t('Disk', 'Dysk');
   const format = createFormatUi.forHass(hass);
   const data = snapshot || smonEntitySnapshot(hass);
+  if (data.notLoaded) return {icon:'mdi:harddisk-remove', name, value:t('Unavailable', 'Niedostępna'),
+    secondary:t('Storage Monitor is not loaded', 'Storage Monitor nie jest załadowany'), state:'error', actions:[]};
   const backup = smonBackup(hass);
   const pct = Number.isFinite(data.pct) ? data.pct : null, days = Number.isFinite(data.forecastDays) ? data.forecastDays : null;
   let secondary = '';
@@ -2940,7 +2973,7 @@ class HAStorageMonitor extends HTMLElement {
   _label(en, pl) { return this._lang === 'pl' ? pl : en; }
   // 5.4.6: why the overview has no system version, and where to find it.
   _osWhy(source) {
-    const where = this._label(' See Settings → About.', ' Wersję pokazuje Ustawienia → Informacje o systemie.');
+    const where = this._label(' See Settings → About.', ' Wersję znajdziesz w menu Ustawienia → Informacje o systemie.');
     if (source === 'local_fs_samples') return this._label('The integration measures the filesystems Home Assistant can see; it does not read the operating system.', 'Integracja mierzy systemy plików widoczne dla Home Assistant; nie odczytuje systemu operacyjnego.') + where;
     if (source === 'ha_entities') return this._label('The values come from sensor entities, which do not report the operating system.', 'Wartości pochodzą z encji czujników, które nie podają systemu operacyjnego.') + where;
     return this._label('The Supervisor did not return the system version (no answer from /os/info and /host/info).', 'Supervisor nie zwrócił wersji systemu (brak odpowiedzi z /os/info i /host/info).') + where;
@@ -3014,6 +3047,15 @@ class HAStorageMonitor extends HTMLElement {
       this._deferredInitialRead = true; this._firstHassRender = false; this._render(); return;
     }
     const now = Date.now();
+    // 5.4.7: the integration was unloaded or is back: show it at once, not at the next check.
+    const gone = smonNotLoaded(hass), changed = this._notLoadedSeen !== undefined && this._notLoadedSeen !== gone;
+    this._notLoadedSeen = gone;
+    if (this._firstHassRender && changed && this._usesNativeStorage()) {
+      this._lastDataFetch = now;
+      this._loadStorageData({ background: true });
+      this._render(); this._doUpdateContent();
+      return;
+    }
     if (!this._firstHassRender) {
       this._firstHassRender = true;
       this._lastDataFetch = now;
@@ -3230,6 +3272,12 @@ class HAStorageMonitor extends HTMLElement {
       (!this._hasCapacitySelection() && components.includes('ha_storage_monitor') && !components.includes('hassio'));
   }
 
+  // Measurements come from the integration and it is not loaded (removed from
+  // memory, disabled, or its start failed): no control here can work.
+  _integrationNotLoaded() {
+    return this._usesNativeStorage() && this._storageOnline() && (['not_loaded', 'integration_required'].includes(this._nativeError) || smonNotLoaded(this._hass));
+  }
+
   // The full card in a small card's window reads the Integration itself when
   // the small card stays on the Supervisor read (automatic mode on HA OS).
   _readsOwnStorage() {
@@ -3257,7 +3305,8 @@ class HAStorageMonitor extends HTMLElement {
     if (!reason && Number.isFinite(measured) && (measured * 1000 > Date.now() + SMON_CLOCK_SKEW_MS || Date.now() - measured * 1000 > 3600000)) reason = 'stale';
     if (reason === 'source_selection_required') return this._label('Choose the filesystem to display.', 'Wybierz system plików do wyświetlenia.');
     if (reason === 'selected_source_missing') return this._label('The selected filesystem is unavailable. Choose a source explicitly.', 'Wybrany system plików jest niedostępny. Wybierz źródło ponownie.');
-    if (reason === 'integration_required') return this._label('Install and configure the Storage Monitor integration in Home Assistant.', 'Zainstaluj i skonfiguruj integrację Storage Monitor w Home Assistant.');
+    if (reason === 'not_loaded' || SMON_BACKEND_ERRORS[reason]) return smonBackendErrorText(this._hass, reason, this._lang === 'pl');
+    if (reason === 'integration_required') return this._label('Home Assistant does not answer for Storage Monitor. Install the integration, then add or enable it in Settings → Devices & services.', 'Home Assistant nie odpowiada na zapytania Storage Monitora. Zainstaluj integrację, a potem dodaj ją lub włącz w menu Ustawienia → Urządzenia oraz usługi.');
     if (reason === 'stale') return this._label('The latest filesystem measurement is too old. Refresh to check the source.', 'Ostatni pomiar systemu plików jest zbyt stary. Odśwież, aby sprawdzić źródło.');
     if (reason === 'access_denied') return this._label('Home Assistant denied access. An active administrator is required.', 'Home Assistant odmówił dostępu. Wymagany jest aktywny administrator.');
     if (reason === 'timeout') return this._label('The read timed out. Wait for the pending request, then refresh.', 'Przekroczono czas odczytu. Poczekaj na zakończenie zapytania, potem odśwież.');
@@ -3298,11 +3347,13 @@ class HAStorageMonitor extends HTMLElement {
         (details ? ' · ' + _esc(message) : '') + '</span>';
     }
     const format = this._formatUi();
+    // Rounded down: 29.97 days (below the 30-day limit) never reads 30.
+    const shownDays = smonRoundDown(result.fullInDays);
     const value = result.fullInDays > 0 && result.fullInDays < 0.1 ?
       '< ' + format.number(0.1, {minimumFractionDigits: 1, maximumFractionDigits: 1}) :
-      format.number(result.fullInDays, {maximumFractionDigits: 1});
+      format.number(shownDays, {maximumFractionDigits: 1});
     const label = '<span data-native-forecast>' + this._label('Estimated time to fill: ', 'Szacowany czas do zapełnienia: ') +
-      _esc(value) + ' ' + this._days(result.fullInDays < 0.1 ? 0.1 : Math.round(result.fullInDays * 10) / 10) + ' · ' + this._label('limited estimate', 'szacunek z ograniczeniami') + '</span>';
+      _esc(value) + ' ' + this._days(result.fullInDays < 0.1 ? 0.1 : shownDays) + ' · ' + this._label('limited estimate', 'szacunek z ograniczeniami') + '</span>';
     if (!details) return label;
     const raw = result.raw, coverage = raw.coverage;
     return label + '<details data-storage-details="forecast"><summary>' + this._label('Forecast details', 'Szczegóły prognozy') +
@@ -3322,7 +3373,7 @@ class HAStorageMonitor extends HTMLElement {
     const root = this.shadowRoot, target = root.querySelector('.card');
     let surface = root.querySelector('[data-storage-native-surface]');
     if (!target || !this._usesNativeStorage() || !this._storageOnline() || this._variant() !== 'full' ||
-        this._hass?.user?.is_admin !== true || this._hass.user.is_active === false) { surface?.remove(); return; }
+        this._hass?.user?.is_admin !== true || this._hass.user.is_active === false || this._integrationNotLoaded()) { surface?.remove(); return; }
     if (!surface) {
       surface = this.ownerDocument.createElement('section');
       surface.dataset.storageNativeSurface = '';
@@ -3404,7 +3455,7 @@ class HAStorageMonitor extends HTMLElement {
       if (!current()) return;
       this._nativeStatus = null; this._storageData = null;
       this._nativeError = error?.code === 'unknown_command' ? 'integration_required' :
-        error?.code === 'unauthorized' ? 'access_denied' : 'error';
+        error?.code === 'unauthorized' ? 'access_denied' : smonBackendErrorKey(error) || 'error';
       this._storageResult = 'error';
       this._storageContext = key = this._storageContextKey();
     }).finally(() => {
@@ -3429,7 +3480,7 @@ class HAStorageMonitor extends HTMLElement {
     const current = () => this.isConnected && !this._detached && this._hass?.connection === connection &&
       this._hass?.user?.id === hass.user.id && this._hass.user.is_admin === true && this._hass.user.is_active !== false &&
       this._storageOnline() && this._trendEpoch === epoch && this._trendContextKey() === key;
-    this._trendState = 'loading'; this._trendStale = Boolean(this._trendResult);
+    this._trendState = 'loading'; this._trendStale = Boolean(this._trendResult); this._trendErrorKey = null;
     this._trendTimer = setTimeout(() => { if (current()) { this._cancelStorageHistory('timeout', false); this._paintTrend(); } }, this._trendDeadlineMs);
     const pending = Promise.resolve().then(async () => {
       let complete = null, offset = 0, queries = 0;
@@ -3458,8 +3509,10 @@ class HAStorageMonitor extends HTMLElement {
       this._trendSelected = projection.rows.length ? 0 : null; this._trendPage = 0; this._trendStale = false;
     }).catch(error => {
       if (!current()) return;
+      this._trendErrorKey = smonBackendErrorKey(error);
       this._cancelStorageHistory(error?.code === 'unauthorized' ? 'access_denied' :
         error?.code === 'unknown_command' ? 'unsupported' : 'error', error?.code === 'unauthorized');
+      if (this._trendErrorKey === 'not_loaded') { this._nativeError = 'not_loaded'; this._doUpdateContent(); }
     }).finally(() => {
       if (this._trendWire !== pending) return;
       this._trendWire = null;
@@ -3847,6 +3900,7 @@ class HAStorageMonitor extends HTMLElement {
     if (this._usesNativeStorage()) {
       if (key === 'not_checked') return this._label('Refresh the measured Storage Monitor history.', 'Odśwież historię pomiarów Storage Monitor.');
       if (key === 'setup' || key === 'unsupported') return this._nativeReason();
+      if (key === 'error' && this._trendErrorKey) return smonBackendErrorText(this._hass, this._trendErrorKey, this._lang === 'pl');
       if (key === 'access_denied') return this._label('Home Assistant denied history access. Check administrator permissions.', 'Home Assistant odmówił dostępu do historii. Sprawdź uprawnienia administratora.');
     }
     const labels = {
@@ -4040,7 +4094,7 @@ class HAStorageMonitor extends HTMLElement {
 
   _paintTrend() {
     const content = this.shadowRoot.getElementById('content');
-    if (!content || this._activeTab !== 'trend' || this._cleanupOpen || !this._isAdmin()) return;
+    if (!content || this._activeTab !== 'trend' || this._cleanupOpen || !this._isAdmin() || this._integrationNotLoaded()) return;
     const active = this.shadowRoot.activeElement;
     const focus = active?.dataset?.trendRow !== undefined ? `[data-trend-row="${active.dataset.trendRow}"]` :
       active?.dataset?.trendView ? `[data-trend-view="${active.dataset.trendView}"]` :
@@ -4223,7 +4277,7 @@ class HAStorageMonitor extends HTMLElement {
       readAt: Date.now(), freeComputed: valid && !freeMode,
       diskTotal: valid && !freeMode ? total / 1e9 : null, diskUsed: valid ? used / 1e9 : null,
       diskFree: valid ? (freeMode ? total : total - used) / 1e9 : null,
-      usedPercent: valid && !freeMode ? Math.round(used / total * 100) : null,
+      usedPercent: valid && !freeMode ? smonRoundDown(used / total * 100) : null,
       categories: [
         {name: 'Backups', color: '#9c27b0', icon: '💾'},
         {name: 'Database (Recorder)', color: '#ff9800', icon: '🗄️'},
@@ -4489,7 +4543,7 @@ class HAStorageMonitor extends HTMLElement {
       this._storageData = {
         source: 'supervisor', scope: hostname, unit: 'GiB', freeComputed: false,
         sourceEntityIds: [], diskTotal, diskUsed, diskFree,
-        usedPercent: diskTotal > 0 && diskUsed != null ? Math.round((diskUsed / diskTotal) * 100) : null,
+        usedPercent: diskTotal > 0 && diskUsed != null ? smonRoundDown(diskUsed / diskTotal * 100) : null,
         categories: [
           { name: 'Backups', size: totalBackupsMB, color: '#9c27b0', icon: '\u{1F4BE}', items: backupSizes, measured: backupsAvailable && (backupSizes.length === 0 || backupSizes.some(b => b.localSize !== null)), partial: backupsMalformed || backupSizes.some(b => b.localSize === null) },
           { name: 'Database (Recorder)', size: 0, color: '#ff9800', icon: '\u{1F5C4}\uFE0F', measured: false },
@@ -4728,6 +4782,7 @@ class HAStorageMonitor extends HTMLElement {
   // chosen sensors). Before the first read the entities' last known values are used.
   _smallSnapshot() {
     if (!this._isAdmin()) return null;
+    if (this._integrationNotLoaded()) return {pct: null, notLoaded: true, actions: []};
     const s = this._smallState(), pl = this._lang === 'pl';
     const actions = [{id: 'refresh', label: pl ? 'Odśwież teraz' : 'Refresh now', icon: 'mdi:refresh',
       disabled: !this._storageOnline() || this._storageRefreshBusy()}];
@@ -4777,10 +4832,19 @@ class HAStorageMonitor extends HTMLElement {
       this._smallHtml = null;
     }
     const admin = this._isAdmin(), summary = smonSummary(this._hass, this._raw || {}, this._smallSnapshot());
+    const notLoaded = summary.icon === 'mdi:harddisk-remove', missing = this._missingEntityNotice();
+    // An entity from this card's own YAML that no longer exists: the compact card
+    // has room for the whole notice; a button or tile gets a short line and the rest in its tooltip.
+    if (missing && this._variant() === 'compact') summary.notice = missing.long;
+    else if (missing && !notLoaded) { summary.secondary = missing.line; if (summary.state !== 'error') summary.state = 'warn'; }
+    surface.toggleAttribute('data-smon-missing', !!missing && !notLoaded && this._variant() !== 'compact');
     let label = '';
-    if (admin) {
+    if (notLoaded) {
+      label = [(typeof this._layout?.name === 'string' && this._layout.name) || summary.name, summary.value,
+        smonNotLoadedText(this._hass, this._lang === 'pl'), admin ? this._copy('openFull') : ''].filter(Boolean).join('. ');
+    } else if (admin) {
       // The administrator's label keeps the 5.3 detail: source, used, free, quality, forecast and exact times.
-      const s = this._smallState(), pct = s.pct === null ? this._copy('noData') : s.pct + '%';
+      const s = this._smallState(), pct = s.pct === null ? this._copy('noData') : this._formatUi().number(s.pct) + '%';
       const forecastText = this.ownerDocument.createElement('span');
       forecastText.innerHTML = this._usesNativeStorage() ? this._nativeForecastHtml() : '';
       const exactTimes = s.times.map(time => Number.isFinite(time) ? this._trendDate(time, true) + ' · ' + new Date(time).toISOString() : this._copy('timeUnknown')).join(' / ');
@@ -4789,6 +4853,7 @@ class HAStorageMonitor extends HTMLElement {
         this._copy(s.d?.freeComputed ? 'freeComputed' : 'free') + ': ' + s.free, s.reason,
         forecastText.textContent, exactTimes, smonBackup(this._hass) ? summary.secondary : '', this._copy('openFull')].filter(Boolean).join('. ');
     }
+    if (missing) label = [label || [(typeof this._layout?.name === 'string' && this._layout.name) || summary.name, summary.value].join('. '), missing.long].join('. ');
     const html = SMON_L.renderSummary(this._layout, summary, _esc);
     if (this._smallHtml === html + label) return;
     const active = root.activeElement, focusAction = active?.dataset?.hatAction, focusOpen = active?.hasAttribute?.('data-hat-open');
@@ -4811,6 +4876,34 @@ class HAStorageMonitor extends HTMLElement {
     else if ((focusAction || focusOpen) && open) open.focus({preventScroll: true});
   }
 
+  _missingEntityNotice() {
+    const missing = SMON_L.missingEntities(this._raw, this._hass);
+    return missing.length ? SMON_L.missingEntityNotice(missing, {language: this._lang, admin: this._isAdmin()}) : null;
+  }
+
+  // Full card: the same notice as text above the content, gone when the entity is back.
+  _syncMissingEntity(content) {
+    const text = this._missingEntityNotice()?.long || '';
+    let note = this.shadowRoot.querySelector('[data-smon-missing-entity]');
+    if (!text) { note?.remove(); return; }
+    if (!note) {
+      note = this.ownerDocument.createElement('p');
+      note.dataset.smonMissingEntity = ''; note.setAttribute('role', 'status');
+      note.style.cssText = 'margin:12px 16px 0;padding:8px 12px;border-radius:8px;font-size:14px;line-height:20px;overflow-wrap:break-word;' +
+        'background:var(--secondary-background-color,#f3f4f6);color:var(--primary-text-color,#111827);border-inline-start:4px solid var(--warning-color,#b45309)';
+      content.before(note);
+    }
+    if (note.textContent !== text) note.textContent = text;
+  }
+
+  // While the integration is not loaded: the tabs and buttons that need it are not shown.
+  _syncNotLoadedControls(notLoaded) {
+    for (const control of this.shadowRoot.querySelectorAll('#refreshBtn,#cleanupBtn,.tabs')) {
+      if (notLoaded) control.style.setProperty('display', 'none', 'important');
+      else control.style.removeProperty('display');
+    }
+  }
+
   // Full card for household members (not administrators): the Integration's
   // own entities, which every signed-in user may read. No administrator request
   // and no administrator-only control; a row opens the entity details.
@@ -4820,6 +4913,7 @@ class HAStorageMonitor extends HTMLElement {
     const name = id => smonEntityLabel(hass, id, ['used_percent', 'full_in_days'].find(key => ids[key].includes(id)) ||
       ['database_size', 'last_backup', 'problem'].find(key => ids[key] === id), this._lang === 'pl');
     const number = id => { const state = _smonLive(states[id]), value = state ? Number(state.state) : NaN; return Number.isFinite(value) ? value : null; };
+    if (smonNotLoaded(hass)) return `<div class="error" role="status" data-smon-not-loaded>${_esc(smonNotLoadedText(hass, this._lang === 'pl'))}</div>`;
     const rows = [];
     const row = (id, value, level, bar = null, why = '') => rows.push('<li><button type="button" data-smon-entity="' + _esc(id) + '" data-level="' + level + '">' +
       '<span class="smon-h-name">' + _esc(name(id)) + (why ? '<small class="smon-h-why" data-smon-why>' + _esc(why) + '</small>' : '') + '</span>' +
@@ -4829,12 +4923,12 @@ class HAStorageMonitor extends HTMLElement {
     const explained = (id, key) => { const text = smonExplainUnknown(hass, key, states[id]); if (text) row(id, text.value, 'unknown', null, text.why); };
     for (const id of ids.used_percent) {
       const pct = number(id);
-      if (pct !== null) row(id, format.number(Math.round(pct)) + '%', pct >= 90 ? 'error' : pct >= 80 ? 'warn' : 'ok', pct);
+      if (pct !== null) row(id, format.number(smonRoundDown(pct)) + '%', pct >= 90 ? 'error' : pct >= 80 ? 'warn' : 'ok', pct);
       else explained(id, 'used_percent');
     }
     for (const id of ids.full_in_days) {
-      const days = number(id);
-      if (days !== null) row(id, this._label('About ', 'Ok. ') + format.number(Math.round(days)) + ' ' + this._days(Math.round(days)), days < 30 ? 'error' : days < 60 ? 'warn' : 'ok');
+      const days = number(id), shown = days === null ? null : days < 1 ? smonRoundDown(days) : Math.floor(days + 1e-9);
+      if (days !== null) row(id, this._label('About ', 'Ok. ') + format.number(shown) + ' ' + this._days(shown), days < 30 ? 'error' : days < 60 ? 'warn' : 'ok');
       else explained(id, 'full_in_days');
     }
     const database = smonDatabaseSize(hass);
@@ -4842,7 +4936,7 @@ class HAStorageMonitor extends HTMLElement {
     else if (ids.database_size) explained(ids.database_size, 'database_size');
     const backup = smonBackup(hass);
     if (backup?.failed) row(ids.last_backup, this._label('Failed', 'Nieudana'), 'error', null,
-      this._label('Ask an administrator to check Settings → System → Backups.', 'Poproś administratora o sprawdzenie Ustawienia → System → Kopie zapasowe.'));
+      this._label('Ask an administrator to check Settings → System → Backups.', 'Poproś administratora o sprawdzenie kopii w menu Ustawienia → System → Kopie zapasowe.'));
     else if (backup?.last) row(ids.last_backup, format.date(backup.last, true) + ' ' + format.clock(backup.last), 'ok');
     else if (ids.last_backup) explained(ids.last_backup, 'last_backup');
     const problem = _smonLive(ids.problem && states[ids.problem]);
@@ -5471,6 +5565,14 @@ ${STORAGE_PRESENTATION_CSS}
     if (this._variant() !== 'full') { this._renderSmall(); return; }
     const content = this.shadowRoot.getElementById('content');
     if (!content) return;
+    this._syncMissingEntity(content);
+    const notLoaded = this._isAdmin() && this._integrationNotLoaded();
+    this._syncNotLoadedControls(notLoaded);
+    if (notLoaded) {
+      content._storageTrendHtml = null;
+      this._paintContent(content, `<div class="error" role="status" data-smon-not-loaded>${_esc(smonNotLoadedText(this._hass, this._lang === 'pl'))}</div>`);
+      return;
+    }
     if (!this._isAdmin()) { content._storageTrendHtml = null; this._paintContent(content, this._householdHtml()); return; }
     if (this._activeTab === 'trend' && !this._cleanupOpen) { this._paintTrend(); return; }
     content._storageTrendHtml = null;
@@ -5631,7 +5733,7 @@ ${STORAGE_PRESENTATION_CSS}
     if (!Number.isFinite(reserved) || reserved < 0.05) return '';
     const unit = d.unit || 'GB', one = value => this._formatUi().number(value, {minimumFractionDigits: 1, maximumFractionDigits: 1});
     const haPercent = Math.round((d.diskTotal - d.diskFree) / d.diskTotal * 100);
-    let text = this._label('Settings → System → Storage in Home Assistant counts the ', 'Ustawienia → System → Pamięć masowa w Home Assistant liczy ') +
+    let text = this._label('Settings → System → Storage in Home Assistant counts the ', 'W menu Ustawienia → System → Pamięć masowa Home Assistant liczy ') +
       one(reserved) + ' ' + unit + this._label(' reserved for the system as used, so it shows ', ' zarezerwowane dla systemu jako zajęte, więc pokazuje ') +
       haPercent + this._label('% used.', '% zajętości.');
     if (native) text += this._label(' It also gives sizes in binary units: ', ' Podaje też rozmiary w jednostkach binarnych: ') +
@@ -5659,7 +5761,7 @@ ${STORAGE_PRESENTATION_CSS}
             <circle class="gauge-fill" cx="50" cy="50" r="40" style="stroke:${fillColor};stroke-dasharray:${(usedPct/100)*circ} ${circ}" />
           </svg>
           <div class="gauge-text">
-            <div class="gauge-pct">${d.usedPercent == null ? this._na('short') : usedPct + '%'}</div>
+            <div class="gauge-pct">${d.usedPercent == null ? this._na('short') : this._formatUi().number(usedPct) + '%'}</div>
             <div class="gauge-label">${this._label('used', 'zajęte')}</div>
           </div>
         </div>
@@ -5804,8 +5906,8 @@ ${STORAGE_PRESENTATION_CSS}
   // there; a retry is offered only when the Supervisor read itself failed.
   _inventoryNote(kind, d) {
     const addons = kind === 'addons';
-    const apps = this._label('Settings → Apps (Add-ons in older Home Assistant)', 'Ustawienia → Aplikacje (w starszych wersjach: Dodatki)');
-    const backups = this._label('Settings → System → Backups', 'Ustawienia → System → Kopie zapasowe');
+    const apps = this._label('Settings → Apps (Add-ons in older Home Assistant)', 'w menu Ustawienia → Aplikacje (w starszych wersjach: Dodatki)');
+    const backups = this._label('Settings → System → Backups', 'w menu Ustawienia → System → Kopie zapasowe');
     let text, retry = false;
     if (d.source === 'supervisor') {
       text = addons ? this._label('The Supervisor did not return the add-on list.', 'Supervisor nie zwrócił listy dodatków.')
@@ -5817,14 +5919,14 @@ ${STORAGE_PRESENTATION_CSS}
         ? this._label('This card reads only the disk from the selected sensors', 'Ta karta odczytuje tylko dysk z wybranych czujników')
         : this._label('This card reads only the disk from the Storage Monitor integration', 'Ta karta odczytuje tylko dysk z integracji Storage Monitor');
       if (addons) text = supervisor
-        ? reader + this._label('; it does not list add-ons. They are in ', '; nie wylicza dodatków. Są w: ') + apps + '.'
+        ? reader + this._label('; it does not list add-ons. They are in ', '; nie wylicza dodatków. Znajdziesz je ') + apps + '.'
         : this._label('Add-ons (apps) exist only on Home Assistant OS and Supervised installations. This installation has no Supervisor, so there is nothing to list.',
           'Dodatki (aplikacje) są tylko w instalacjach Home Assistant OS i Supervised. Ta instalacja nie ma Supervisora, więc nie ma czego wyliczyć.');
       else text = (supervisor
         ? reader + this._label('; it does not list backups.', '; nie wylicza kopii zapasowych.')
         : this._label('This card lists backups only from the Supervisor (Home Assistant OS or Supervised), and this installation has none.',
           'Ta karta wylicza kopie zapasowe tylko z Supervisora (Home Assistant OS lub Supervised), a ta instalacja go nie ma.')) +
-        this._label(' Your backups are in ', ' Kopie zapasowe są w: ') + backups + '.';
+        this._label(' Your backups are in ', ' Kopie zapasowe znajdziesz ') + backups + '.';
     }
     return '<div class="note-box" data-smon-inventory="' + kind + '" style="' + SMON_NOTE_STYLE + '">' + _esc(text) + (retry
       ? ' <button type="button" data-smon-retry>' + _esc(this._label('Try again', 'Spróbuj ponownie')) + '</button>' : '') + '</div>';
@@ -5893,18 +5995,18 @@ ${STORAGE_PRESENTATION_CSS}
   _integrationsUnread(source) {
     return source === 'supervisor'
       ? this._label('The integration list could not be loaded. Use Refresh, or see Settings → Devices & services',
-        'Nie udało się pobrać listy integracji. Użyj Odśwież albo zobacz Ustawienia → Urządzenia oraz usługi')
+        'Nie udało się pobrać listy integracji. Użyj Odśwież albo sprawdź ją w menu Ustawienia → Urządzenia oraz usługi')
       : this._label('This card does not load the integration list here. See Settings → Devices & services',
-        'Karta nie pobiera tu listy integracji. Zobacz Ustawienia → Urządzenia oraz usługi');
+        'Karta nie pobiera tu listy integracji. Znajdziesz ją w menu Ustawienia → Urządzenia oraz usługi');
   }
 
   _addonsUnread(source) {
-    const apps = this._label('Settings → Apps (Add-ons in older Home Assistant)', 'Ustawienia → Aplikacje (w starszych wersjach: Dodatki)');
+    const apps = this._label('Settings → Apps (Add-ons in older Home Assistant)', 'w menu Ustawienia → Aplikacje (w starszych wersjach: Dodatki)');
     if (source === 'supervisor') return this._label('The add-on list could not be loaded. Use Refresh, or see ',
-      'Nie udało się pobrać listy dodatków. Użyj Odśwież albo zobacz ') + apps;
+      'Nie udało się pobrać listy dodatków. Użyj Odśwież albo sprawdź ją ') + apps;
     if (!(this._hass?.config?.components || []).includes('hassio')) return this._label('This installation has no Supervisor, so there are no add-ons',
       'Ta instalacja nie ma Supervisora, więc nie ma dodatków');
-    return this._label('This card does not load the add-on list here. See ', 'Karta nie pobiera tu listy dodatków. Zobacz ') + apps;
+    return this._label('This card does not load the add-on list here. See ', 'Karta nie pobiera tu listy dodatków. Znajdziesz ją ') + apps;
   }
 
   _renderFiles(d) {
@@ -6057,15 +6159,15 @@ ${STORAGE_PRESENTATION_CSS}
   }
 
   _renderCleanup(d) {
-    const suggestions = [];
+    const suggestions = [], shownPercent = d.usedPercent == null ? '' : this._formatUi().number(d.usedPercent);
     const source = d.source === 'ha_entities' ? this._label('Selected filesystem', 'Wybrany system plików') :
       d.source === 'local_fs_samples' ? this._label('HA process filesystem', 'System plików procesu HA') + ' (' + d.hostname + ')' :
       d.source === 'supervisor' ? 'Supervisor' : this._label('Selected source', 'Wybrane źródło');
-    if (d.usedPercent >= 80) suggestions.push({title: this._label('Disk usage 80% or more', 'Zajętość dysku co najmniej 80%'), desc: this._label(`${source}: ${d.usedPercent}% used. Review storage before freeing space.`, `${source}: ${d.usedPercent}% zajętego miejsca. Sprawdź zasoby przed zwalnianiem miejsca.`)});
+    if (d.usedPercent >= 80) suggestions.push({title: this._label('Disk usage 80% or more', 'Zajętość dysku co najmniej 80%'), desc: this._label(`${source}: ${shownPercent}% used. Review storage before freeing space.`, `${source}: ${shownPercent}% zajętego miejsca. Sprawdź zasoby przed zwalnianiem miejsca.`)});
     if (d.backupsAvailable !== false && d.backups.length > 5) suggestions.push({title: this._label('Review backup retention', 'Sprawdź retencję kopii zapasowych'), desc: this._label(`${d.backups.length} backups are listed. Review dates, locations, protection and recovery needs in Home Assistant before changing retention.`, `Liczba kopii: ${d.backups.length}. Przed zmianą retencji sprawdź daty, lokalizacje, ochronę oraz potrzeby przywracania w Home Assistant.`)});
     const stopped = d.addons.filter(a => a.state === 'stopped' && a.measured && a.size > 10);
     if (stopped.length) suggestions.push({title: this._label('Review stopped add-ons', 'Sprawdź zatrzymane dodatki'), desc: this._label(`${stopped.length} stopped add-ons have measured disk usage. Confirm whether their data is still needed.`, `Zatrzymane dodatki ze zmierzonym rozmiarem: ${stopped.length}. Sprawdź, czy ich dane są nadal potrzebne.`), savings: this._label('Measured subtotal: ', 'Zmierzona suma częściowa: ') + this._fmtSize(stopped.reduce((sum,a) => sum+a.size,0))});
-    if (!suggestions.length) suggestions.push({title: this._label('Disk capacity', 'Pojemność dysku'), desc: d.usedPercent == null || d.diskFree == null ? this._label('Capacity or percentage is unavailable from the selected source.', 'Pojemność lub procent zajętości z wybranego źródła jest niedostępny.') : this._label(`${source}: ${d.usedPercent}% used and ${d.diskFree.toFixed(1)} ${d.unit || 'GB'} free. Category coverage is incomplete.`, `${source}: ${d.usedPercent}% zajętego miejsca i ${d.diskFree.toFixed(1)} ${d.unit || 'GB'} wolnego. Kategorie nie obejmują całego dysku.`)});
+    if (!suggestions.length) suggestions.push({title: this._label('Disk capacity', 'Pojemność dysku'), desc: d.usedPercent == null || d.diskFree == null ? this._label('Capacity or percentage is unavailable from the selected source.', 'Pojemność lub procent zajętości z wybranego źródła jest niedostępny.') : this._label(`${source}: ${shownPercent}% used and ${d.diskFree.toFixed(1)} ${d.unit || 'GB'} free. Category coverage is incomplete.`, `${source}: ${shownPercent}% zajętego miejsca i ${d.diskFree.toFixed(1)} ${d.unit || 'GB'} wolnego. Kategorie nie obejmują całego dysku.`)});
     return suggestions.map(s => `<div class="suggestion"><div class="suggestion-title">${_esc(s.title)}</div><div class="suggestion-desc">${_esc(s.desc)}</div>${s.savings ? `<div class="suggestion-savings">${_esc(s.savings)}</div>` : ''}</div>`).join('');
   }
 
@@ -6252,8 +6354,8 @@ class HaStorageMonitorEditor extends HTMLElement {
         if (!this.isConnected || !guard.current(token, true)) return;
         this._nativeEditorStatus = _StorageBackend.validateStatus(result,
           {entryId: this._config.backend_entry_id, nowMs: Date.now()});
-      } catch (_) {
-        if (this.isConnected && guard.current(token, true)) { this._nativeEditorStatus = null; this._nativeEditorError = true; }
+      } catch (error) {
+        if (this.isConnected && guard.current(token, true)) { this._nativeEditorStatus = null; this._nativeEditorError = smonBackendErrorKey(error) || true; }
       } finally {
         if (this._nativeEditorPending === work) this._nativeEditorPending = null;
         if (this.isConnected) this._render();
@@ -6279,7 +6381,7 @@ class HaStorageMonitorEditor extends HTMLElement {
       const sources = new Set(this._editorHistorySources().filter(([, state]) => _storageBytes(state.state, state.attributes) !== null).map(([id]) => id));
       this._systemMonitorSuggestions = candidates.filter(pair => pair.used !== pair.free && sources.has(pair.used) && sources.has(pair.free) &&
         candidates.filter(other => other.scope === pair.scope || [other.used, other.free].some(id => id === pair.used || id === pair.free)).length === 1);
-    } catch (_) { if (this.isConnected && guard.current(token, true)) { this._systemMonitorSuggestions = null; this._systemMonitorError = true; } }
+    } catch (error) { if (this.isConnected && guard.current(token, true)) { this._systemMonitorSuggestions = null; this._systemMonitorError = smonBackendErrorKey(error) || true; } }
     if (this.isConnected) this._render();
   }
   _systemMonitorBlocked() {
@@ -6297,7 +6399,7 @@ class HaStorageMonitorEditor extends HTMLElement {
       t('Optional fallback: use existing used and free sensors. Total and history remain unavailable. Existing manual mappings take priority.',
         'Opcjonalne źródło zastępcze: istniejące sensory zajętego i wolnego miejsca. Pojemność i historia pozostaną niedostępne. Ręczne mapowanie ma pierwszeństwo.') +
       '</p><button type="button" data-system-load>' + t('Find sensor pairs', 'Znajdź pary sensorów') + '</button>' +
-      (this._systemMonitorError ? '<p role="status">' + t('System Monitor sources could not be loaded. Check the integration and try again.', 'Nie udało się wczytać źródeł System Monitor. Sprawdź integrację i spróbuj ponownie.') + '</p>' : '') +
+      (this._systemMonitorError ? '<p role="status">' + (_esc(smonBackendErrorText(this._hass, this._systemMonitorError, pl)) || t('System Monitor sources could not be loaded. Check the integration and try again.', 'Nie udało się wczytać źródeł System Monitor. Sprawdź integrację i spróbuj ponownie.')) + '</p>' : '') +
       (this._systemMonitorSuggestions ? '<label>' + t('Filesystem', 'System plików') + '<select id="cf_system_pair"><option value="">' +
       t('Select a pair', 'Wybierz parę') + '</option>' + pairs.map((pair, index) => '<option value="' + index + '" ' + (this._systemMonitorSelection === index ? 'selected' : '') + '>' +
       _esc(pair.scope + ' · ' + pair.used + ' / ' + pair.free) + '</option>').join('') + '</select></label>' +
@@ -6320,14 +6422,14 @@ class HaStorageMonitorEditor extends HTMLElement {
        ['legacy', text('Existing sensors / Supervisor', 'Istniejące sensory / Supervisor')]].map(([v,l]) => option(v,l,mode)).join('') +
       (!['auto','native','legacy'].includes(mode) ? option(mode,mode,mode) : '') + '</select></label><p>' +
       text('The integration samples filesystems visible to the HA process. It provides history and a limited fill estimate; it does not measure category sizes or remote NAS disks. Configure the available filesystems in Settings → Devices & services → Storage Monitor.',
-        'Integracja próbkuje systemy plików widoczne dla procesu HA. Zapewnia historię i ograniczoną prognozę zapełnienia; nie mierzy rozmiarów kategorii ani zdalnych dysków NAS. Dostępne systemy plików skonfiguruj w Ustawienia → Urządzenia oraz usługi → Storage Monitor.') +
+        'Integracja próbkuje systemy plików widoczne dla procesu HA. Zapewnia historię i ograniczoną prognozę zapełnienia; nie mierzy rozmiarów kategorii ani zdalnych dysków NAS. Dostępne systemy plików skonfiguruj w menu Ustawienia → Urządzenia oraz usługi → Storage Monitor.') +
       '</p><button type="button" data-native-editor-load ' + (this._nativeEditorPending || this._nativeEditorGuard?.occupied() ? 'disabled' : '') + '>' +
       text('Load configured filesystems', 'Wczytaj skonfigurowane systemy plików') + '</button><label>' + text('Filesystem', 'System plików') +
       '<select id="cf_backend_source">' + option('auto',text('Automatic only when exactly one source is configured', 'Automatycznie tylko przy jednym skonfigurowanym źródle'),source) +
       (source !== 'auto' && !selected ? option(source,source + ' · ' + text('not loaded / unavailable','niewczytany / niedostępny'),source) : '') +
       items.map(item => option(item.source.source_uuid,item.source.label + ' · ' + item.source.source_uuid,source)).join('') + '</select></label>' +
-      (this._nativeEditorError ? '<p role="status">' + text('Sources could not be loaded. Check integration setup and administrator access, then try again.',
-        'Nie udało się wczytać źródeł. Sprawdź konfigurację integracji i uprawnienia administratora, potem spróbuj ponownie.') + '</p>' : '') + '</fieldset>';
+      (this._nativeEditorError ? '<p role="status">' + (_esc(smonBackendErrorText(this._hass, this._nativeEditorError, pl)) || text('Sources could not be loaded. Check integration setup and administrator access, then try again.',
+        'Nie udało się wczytać źródeł. Sprawdź konfigurację integracji i uprawnienia administratora, potem spróbuj ponownie.')) + '</p>' : '') + '</fieldset>';
   }
   _editorHistorySources() {
     if (this._hass?.user?.is_admin !== true || this._hass.user.is_active === false) return [];

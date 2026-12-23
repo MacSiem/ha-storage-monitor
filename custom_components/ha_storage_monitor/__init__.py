@@ -4,22 +4,24 @@ from __future__ import annotations
 from contextlib import suppress
 import logging
 
+from homeassistant.config_entries import SIGNAL_CONFIG_ENTRY_CHANGED
 from homeassistant.const import Platform
-from homeassistant.core import SupportsResponse
+from homeassistant.core import SupportsResponse, callback
 import voluptuous as vol
 
-from homeassistant.exceptions import (ConfigEntryError, HomeAssistantError, ServiceValidationError,
-                                    Unauthorized, UnknownUser)
+from homeassistant.exceptions import (ConfigEntryError, ConfigEntryNotReady, HomeAssistantError,
+                                    ServiceValidationError, Unauthorized, UnknownUser)
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from . import frontend, websocket_api
 from .const import DOMAIN, SERVICE_REFRESH, SERVICE_TEST_NOTIFICATION
 from .coordinator import StorageCoordinator
 from .health import used_percent
 from .issues import ISSUE_DATABASE, ISSUE_HISTORY, report_history_unavailable
-from .notifications import EVENTS, async_send_test, notification_id
-from .persistence import PersistenceError
+from .notifications import async_send_test, async_withdraw
+from .persistence import NewerStoreError, PersistenceError
 from .runtime import RuntimeUnavailable
 
 _LOGGER = logging.getLogger(__name__)
@@ -32,6 +34,13 @@ _RETIRED_ISSUES = ("legacy_card_resource", "manual_card_resource")
 
 def _delete_retired_issues(hass):
     for issue_id in _RETIRED_ISSUES:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+
+
+def _withdraw(hass):
+    """Disabled or removed: take back the notifications and Repairs of this entry."""
+    async_withdraw(hass)
+    for issue_id in (ISSUE_HISTORY, ISSUE_DATABASE):
         ir.async_delete_issue(hass, DOMAIN, issue_id)
 
 
@@ -56,6 +65,15 @@ async def async_setup(hass, config):
     # Like the actions, the API exists with or without a loaded entry and says
     # itself that Storage Monitor is not loaded.
     websocket_api.async_register(hass)
+    await frontend.async_serve_assets(hass)
+
+    @callback
+    def _entry_changed(_change, entry):
+        # Also for an entry that never loaded: then no unload step runs.
+        if entry.domain == DOMAIN and entry.disabled_by is not None:
+            _withdraw(hass)
+
+    async_dispatcher_connect(hass, SIGNAL_CONFIG_ENTRY_CHANGED, _entry_changed)
 
     async def refresh(call):
         await _require_admin(hass, call)
@@ -134,10 +152,15 @@ async def async_setup_entry(hass, entry):
                 await hass.config_entries.async_forward_entry_unload(entry, platform)
         if receipt:
             await frontend.async_unregister(hass, receipt)
+        if isinstance(err, RuntimeUnavailable) and str(err) == "future_clock":
+            # Often a device without a clock battery before it gets the time.
+            raise ConfigEntryNotReady("The clock is behind the last saved measurement",
+                                      translation_domain=DOMAIN, translation_key="clock_behind") from err
         if isinstance(err, (RuntimeUnavailable, PersistenceError)):
             # Cause and what to do in Settings -> System -> Repairs; the file stays untouched.
-            report_history_unavailable(hass, entry.entry_id)
-            raise ConfigEntryError("Stored history is unavailable; preserve it and restore a verified backup") from err
+            report_history_unavailable(hass, entry.entry_id, newer=isinstance(err, NewerStoreError))
+            raise ConfigEntryError("Stored history is unavailable", translation_domain=DOMAIN,
+                                   translation_key="history_unavailable") from err
         raise
     coordinator.frontend_receipt = receipt
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
@@ -167,13 +190,9 @@ async def async_remove_entry(hass, entry):
     # must never silently erase history, including a corrupt original file.
     _delete_retired_issues(hass)
     # Notifications and Repairs belong to this entry; a new entry starts afresh.
-    from homeassistant.components import persistent_notification  # noqa: PLC0415
     from homeassistant.helpers.storage import Store  # noqa: PLC0415
 
-    for event in EVENTS:
-        persistent_notification.async_dismiss(hass, notification_id(event))
-    for issue_id in (ISSUE_HISTORY, ISSUE_DATABASE):
-        ir.async_delete_issue(hass, DOMAIN, issue_id)
+    _withdraw(hass)
     try:
         await Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.notifications").async_remove()
     except Exception:  # noqa: BLE001 - removal must not fail on a small memory file

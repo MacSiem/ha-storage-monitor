@@ -11,12 +11,26 @@ from homeassistant.util import slugify
 from .access import async_current_admin
 from .const import DOMAIN
 from .discovery import associate_system_monitor
+from .disk_reads import async_read
 from .filesystem import SourceUnavailable, enumerate_sources
 from .runtime import RuntimeUnavailable
 
 # Same text as the ``not_loaded`` exception translation of the actions.
 NOT_LOADED = ("Storage Monitor is not loaded. Add it or enable it in Settings → Devices & services, "
               "or reload it there, and try again.")
+# Every error has a translation key; the texts are the ``exceptions`` translations.
+ERRORS = {
+    "not_loaded": NOT_LOADED,
+    "admin_required": "Only an administrator can read this data.",
+    "history_unavailable": ("The saved disk history cannot be used. Settings → System → Repairs says why "
+                            "and what to do."),
+    "read_failed": "The disk or its history could not be read. Try again in a moment.",
+    "changed_during_read": "Storage Monitor was reloaded during this read. Try again.",
+}
+
+
+def _error(connection, msg, code, key):
+    connection.send_error(msg["id"], code, ERRORS[key], translation_key=key, translation_domain=DOMAIN)
 
 
 def _integer(value):
@@ -36,12 +50,11 @@ def _coordinator(hass, entry_id):
 async def _serve(hass, connection, msg, kind):
     user_id = getattr(connection.user, "id", None)
     if not await async_current_admin(hass, connection, user_id):
-        connection.send_error(msg["id"], "unauthorized", "Active administrator required")
+        _error(connection, msg, "unauthorized", "admin_required")
         return
     coordinator = _coordinator(hass, msg.get("entry_id"))
     if coordinator is None or not coordinator.active:
-        connection.send_error(msg["id"], "unavailable", NOT_LOADED,
-                              translation_key="not_loaded", translation_domain=DOMAIN)
+        _error(connection, msg, "unavailable", "not_loaded")
         return
     try:
         if kind == "status":
@@ -56,7 +69,7 @@ async def _serve(hass, connection, msg, kind):
             result["total_rows"] = count
             result["page_offset"] = offset
         else:
-            inventory = await hass.async_add_executor_job(enumerate_sources)
+            inventory = await async_read(hass, "enumerate", enumerate_sources)
             registry = er.async_get(hass)
             entries = {entry.entry_id for entry in hass.config_entries.async_entries("systemmonitor")}
             associations = associate_system_monitor(
@@ -65,16 +78,17 @@ async def _serve(hass, connection, msg, kind):
                 {**item, "system_monitor": associations[item["mountpoint"]]}
                 for item in inventory]}
         result["entry_id"] = coordinator.entry.entry_id
-    except (RuntimeUnavailable, SourceUnavailable, OSError, ValueError):
-        connection.send_error(msg["id"], "unavailable", "Storage source or history unavailable")
+    except (RuntimeUnavailable, SourceUnavailable, OSError, ValueError) as err:
+        reason = "history_unavailable" if str(err) == "storage_error" else "read_failed"
+        _error(connection, msg, "unavailable", reason)
         return
     # Every asynchronous boundary (including auth lookup) is followed by a new
     # user and runtime identity check. Unload/reload cannot revive a late result.
     if not await async_current_admin(hass, connection, user_id):
-        connection.send_error(msg["id"], "unauthorized", "Active administrator required")
+        _error(connection, msg, "unauthorized", "admin_required")
         return
     if _coordinator(hass, msg.get("entry_id")) is not coordinator or not coordinator.active:
-        connection.send_error(msg["id"], "unavailable", "Storage Monitor changed during read")
+        _error(connection, msg, "unavailable", "changed_during_read")
         return
     connection.send_result(msg["id"], result)
 

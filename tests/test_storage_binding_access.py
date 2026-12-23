@@ -29,6 +29,13 @@ class BindingTests(unittest.TestCase):
         after = self.m.confirm_bindings([dict(self.a, device="/dev/new")], ["/config"], first)
         self.assertNotEqual(first[0]["source_uuid"], after[0]["source_uuid"])
 
+    def test_a_saved_disk_that_is_unplugged_keeps_its_binding_and_history(self):
+        usb = dict(self.a, mountpoint="/media/usb", root="/", device="/dev/sdb1", major_minor="8:17")
+        saved = self.m.confirm_bindings([self.a, usb], ["/config", "/media/usb"], [])
+        after = self.m.confirm_bindings([self.a], ["/config", "/media/usb"], saved)
+        self.assertEqual(after, saved)
+        self.assertEqual(self.m.confirm_bindings([self.a], ["/config"], saved), saved[:1], "unselecting removes it")
+
     def test_inventory_ambiguity_is_rejected(self):
         with self.assertRaises(ValueError):
             self.m.confirm_bindings([self.a, self.a], ["/config"], [])

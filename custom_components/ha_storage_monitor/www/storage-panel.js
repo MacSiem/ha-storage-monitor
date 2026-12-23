@@ -112,7 +112,7 @@ const createPanelToolbar = () => {
       const entry = config.entry_id;
       if (typeof entry !== 'string' || !/^[a-z0-9_-]{1,128}$/i.test(entry)) {
         this._removeCard();
-        this._message('Configure Storage Monitor in Integrations.', 'Skonfiguruj Storage Monitor w Integracjach.');
+        this._message('Configure Storage Monitor in Settings → Devices & services.', 'Skonfiguruj Storage Monitor w menu Ustawienia → Urządzenia oraz usługi.');
         return;
       }
       const identity = JSON.stringify([entry, hass.user.id]);

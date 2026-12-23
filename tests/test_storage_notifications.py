@@ -48,7 +48,10 @@ class FakeHass:
         self.calls = []
         self.fail = set()
         self.available = set(services)
+        self.data, self.is_stopping = {}, False
+        self.callbacks, self.listeners, self.later = [], [], []
         hass = self
+        self.bus = SimpleNamespace(async_listen=lambda _event, listener: hass._add(hass.listeners, listener))
 
         class Services:
             def has_service(self, domain, service):
@@ -60,6 +63,21 @@ class FakeHass:
                     raise RuntimeError("phone offline")
 
         self.services = Services()
+
+    @staticmethod
+    def _add(items, item):
+        items.append(item)
+        return lambda: items.remove(item) if item in items else None
+
+    def close(self, *ids):
+        """The user closes notifications; Home Assistant tells the listeners."""
+        gone = {item: self.notifications.pop(item) for item in ids}
+        for listener in list(self.callbacks):
+            listener(SimpleNamespace(value="removed"), gone)
+
+    def restart(self):
+        """Home Assistant keeps neither notifications nor hass.data in a restart."""
+        self.notifications, self.data, self.callbacks = {}, {}, []
 
     def async_create_task(self, coro, name=None):
         return asyncio.get_running_loop().create_task(coro)
@@ -85,10 +103,22 @@ def ha_modules(hass):
         h.created.append(notification_id)
 
     def dismiss(h, notification_id):
-        h.notifications.pop(notification_id, None)
+        if notification_id in h.notifications:
+            h.close(notification_id)
 
-    persistent = SimpleNamespace(async_create=create, async_dismiss=dismiss)
-    return {"homeassistant": SimpleNamespace(), "homeassistant.components": SimpleNamespace(persistent_notification=persistent)}
+    def later(h, delay, action):
+        return h._add(h.later, (delay, action))
+
+    persistent = SimpleNamespace(
+        async_create=create, async_dismiss=dismiss, _async_get_or_create_notifications=lambda h: h.notifications,
+        async_register_callback=lambda h, listener: h._add(h.callbacks, listener))
+    return {"homeassistant": SimpleNamespace(), "homeassistant.components": SimpleNamespace(persistent_notification=persistent),
+            "homeassistant.core": SimpleNamespace(callback=lambda func: func), "homeassistant.helpers": SimpleNamespace(),
+            "homeassistant.helpers.event": SimpleNamespace(async_call_later=later)}
+
+
+DISK, DISK_B, BACKUP = "ha_storage_monitor_disk_critical_a", "ha_storage_monitor_disk_critical_b", "ha_storage_monitor_backup_failed"
+SOON = "ha_storage_monitor_full_soon_a"
 
 
 class ConfigTest(unittest.TestCase):
@@ -108,16 +138,36 @@ class ConfigTest(unittest.TestCase):
 
 
 class EvaluateTest(unittest.TestCase):
-    def test_disk_critical_by_percent_or_by_days_with_the_worst_filesystem(self):
+    def test_disk_critical_by_percent_or_by_days_for_every_filesystem(self):
         result = n.evaluate(status(source(91, label="/config"), source(95, label="/media", uuid="b")), None, {}, 60)
-        self.assertEqual(result["disk_critical"]["label"], "/media")
-        self.assertEqual(n.evaluate(status(source(40, days=12)), None, {}, 60)["disk_critical"]["days"], 12)
+        self.assertEqual(result["disk_critical:a"]["label"], "/config")
+        self.assertEqual(result["disk_critical:b"]["label"], "/media")
+        self.assertEqual(n.evaluate(status(source(40, days=12)), None, {}, 60)["disk_critical:a"]["days"], 12)
 
-    def test_cleared_only_when_every_filesystem_is_measured(self):
-        self.assertIs(n.evaluate(status(source(89, days=31)), None, {}, 60)["disk_critical"], False)
-        unknown = n.evaluate(status(source(40), source(measured=False, uuid="b")), None, {}, 60)
-        self.assertIsNone(unknown["disk_critical"], "a missing sample never clears a notification")
-        self.assertIsNone(n.evaluate(None, None, {}, 60)["disk_critical"])
+    def test_a_problem_starts_at_the_measured_limit_not_at_a_rounded_one(self):
+        at = lambda used: n.evaluate(status(source(used)), None, {}, 60)["disk_critical:a"]
+        self.assertIs(at(89.96), False, "89.96% is not 90%")
+        self.assertEqual(at(90)["percent"], 90)
+
+    def test_unmeasured_is_unknown_and_other_filesystems_do_not_depend_on_it(self):
+        result = n.evaluate(status(source(40), source(measured=False, uuid="b")), None, {}, 60)
+        self.assertIs(result["disk_critical:a"], False)
+        self.assertIsNone(result["disk_critical:b"], "a missing sample never clears a notification")
+        self.assertEqual(n.evaluate(None, None, {}, 60), {"backup_failed": None})
+
+    def test_a_problem_ends_only_past_the_margins(self):
+        by_percent, by_days = {"disk_critical:a": {"causes": ["percent"]}}, {"disk_critical:a": {"causes": ["days"]}}
+        at = lambda records, *args, **kwargs: n.evaluate(status(source(*args, **kwargs)), None, {}, 60, records)["disk_critical:a"]
+        self.assertTrue(at(by_percent, 88))
+        self.assertIs(at(by_percent, 87.9), False)
+        self.assertTrue(at(by_days, 50, days=32.9))
+        self.assertIs(at(by_days, 50, days=33), False)
+        self.assertTrue(at(by_days, 50, reason="insufficient_span"), "an unknown estimate is not the end")
+        self.assertIs(at(by_days, 50, reason="nonpositive_growth"), False)
+        self.assertIs(at(by_percent, 50, reason="insufficient_span"), False, "the estimate was not the cause")
+        soon = {"full_soon:a": {"causes": ["days"]}}
+        self.assertTrue(n.evaluate(status(source(50, days=62)), None, {}, 60, soon)["full_soon:a"])
+        self.assertIs(n.evaluate(status(source(50, days=63)), None, {}, 60, soon)["full_soon:a"], False)
 
     def test_backup_failed_running_and_recovered(self):
         self.assertEqual(n.evaluate(None, BACKUP_FAILED, {}, 60)["backup_failed"]["attempted"], BACKUP_FAILED["last_attempted"])
@@ -127,12 +177,12 @@ class EvaluateTest(unittest.TestCase):
         self.assertIsNone(n.evaluate(None, {"available": False}, {}, 60)["backup_failed"])
 
     def test_full_soon_between_the_error_level_and_the_chosen_days(self):
-        self.assertEqual(n.evaluate(status(source(50, days=45)), None, {}, 60)["full_soon"]["days"], 45)
-        self.assertIs(n.evaluate(status(source(50, days=70)), None, {}, 60)["full_soon"], False)
-        self.assertIs(n.evaluate(status(source(50, reason="nonpositive_growth")), None, {}, 60)["full_soon"], False)
-        self.assertIsNone(n.evaluate(status(source(50, reason="insufficient_span")), None, {}, 60)["full_soon"])
-        self.assertIs(n.evaluate(status(source(50, days=20)), None, {}, 60)["full_soon"], False,
-                      "under 30 days it is the critical notification instead")
+        soon = lambda **kwargs: n.evaluate(status(source(50, **kwargs)), None, {}, 60)["full_soon:a"]
+        self.assertEqual(soon(days=45)["days"], 45)
+        self.assertIs(soon(days=70), False)
+        self.assertIs(soon(reason="nonpositive_growth"), False)
+        self.assertIsNone(soon(reason="insufficient_span"))
+        self.assertIs(soon(days=20), n.COVERED, "under 30 days it is the critical notification instead")
 
 
 class TextTest(unittest.TestCase):
@@ -151,7 +201,14 @@ class TextTest(unittest.TestCase):
         _, message = n.texts("full_soon", {"label": "/config", "percent": 70.0, "days": 45.2}, "pl",
                              n.notification_config({"full_soon_days": 90}))
         self.assertIn("za około 45 dni", message)
-        self.assertIn("90 dni", message)
+        self.assertIn("93 dni", message)
+        _, message = n.texts("disk_critical", {**details, "days": 29.7}, "en")
+        self.assertIn("in about 29 days", message, "below the 30-day limit never reads 30")
+        self.assertIn("below 88% and not expected to be full within 33 days", message, "when it really disappears")
+        _, message = n.texts("disk_critical", {**details, "days": None, "last_days": 12.4}, "pl")
+        self.assertIn("(teraz brak prognozy; ostatnia: około 12 dni)", message)
+        for event in ("disk_critical", "backup_failed"):
+            self.assertIn("w menu Ustawienia → System → Kopie zapasowe", n.texts(event, {}, "pl")[1].replace("W menu", "w menu"))
         for lang in ("en", "pl"):
             for event in n.EVENTS:
                 self.assertNotIn("{", "".join(n.texts(event, {}, lang)), (lang, event))
@@ -168,9 +225,9 @@ class DaysTextTest(unittest.TestCase):
             self.assertEqual(n.days_text(value, "en"), en)
         self.assertEqual(n.days_text(1.5, "pl", 1), "1,5 dnia")
         self.assertEqual(n.days_text(1.5, "en", 1), "1.5 days")
-        # The noun follows the shown, rounded value.
+        # The noun follows the shown value, rounded down.
         self.assertEqual(n.days_text(1.4, "pl"), "1 dzień")
-        self.assertEqual(n.days_text(0.6, "pl"), "1 dzień")
+        self.assertEqual(n.days_text(0.6, "pl"), "0,6 dnia")
         self.assertEqual(n.days_text(2.0, "pl", 1), "2 dni")
 
     def test_notifications_use_the_forms(self):
@@ -182,8 +239,8 @@ class DaysTextTest(unittest.TestCase):
         _, message = n.texts("full_soon", {"label": "/config", "percent": 70.0, "days": 22}, "pl",
                              n.notification_config({"full_soon_days": 31}))
         self.assertIn("za około 22 dni", message)
-        self.assertIn("31 dni lub więcej", message)
-        self.assertIn("w ciągu 30 dni", n.texts("disk_critical", {}, "pl")[1])
+        self.assertIn("34 dni lub więcej", message)
+        self.assertIn("w ciągu 33 dni", n.texts("disk_critical", {}, "pl")[1])
 
     def test_placeholders_are_the_same_in_every_language(self):
         import string
@@ -227,34 +284,137 @@ class NotifierTest(unittest.IsolatedAsyncioTestCase):
         notifier = n.ProblemNotifier(hass, store, options or {}, clock=lambda: 1000.0)
         return notifier
 
-    async def test_one_notification_per_problem_replaced_not_duplicated_and_dismissed_when_gone(self):
-        hass, store = FakeHass(), FakeStore()
+    async def started(self, hass, store, options=None):
+        notifier = self.make(hass, store, options)
+        await notifier.async_load()
+        return notifier
+
+    async def test_one_notification_per_problem_with_a_current_text_and_dismissed_when_gone(self):
+        hass, store = FakeHass(services=("phone",)), FakeStore()
         with patch.dict(sys.modules, ha_modules(hass)):
-            notifier = self.make(hass, store)
-            await notifier.async_load()
+            notifier = await self.started(hass, store, {"notify_services": ["phone"]})
             await notifier.async_evaluate(status(source(92)), BACKUP_FAILED, {})
-            self.assertEqual(set(hass.notifications), {"ha_storage_monitor_disk_critical", "ha_storage_monitor_backup_failed"})
+            self.assertEqual(set(hass.notifications), {DISK, BACKUP})
+            self.assertEqual(len(hass.calls), 2)
             await notifier.async_evaluate(status(source(93)), BACKUP_FAILED, {})
-            self.assertEqual(len(hass.created), 2, "the same ongoing problem is not announced again")
+            self.assertIn("93% full", hass.notifications[DISK][1], "the text follows the measurement")
+            self.assertEqual(hass.created.count(BACKUP), 1, "an unchanged text is left alone")
+            self.assertEqual(len(hass.calls), 2, "the same ongoing problem does not ring again")
             await notifier.async_evaluate(status(source(93)), BACKUP_RUNNING, {})
-            self.assertIn("ha_storage_monitor_backup_failed", hass.notifications, "kept while the next backup runs")
+            self.assertIn(BACKUP, hass.notifications, "kept while the next backup runs")
             await notifier.async_evaluate(status(source(70)), BACKUP_OK, {})
             self.assertEqual(hass.notifications, {})
-            self.assertEqual(store.data, {"version": 1, "active": {}})
+            self.assertEqual(store.data, {"version": 2, "active": {}})
             await notifier.async_evaluate(status(source(95)), BACKUP_OK, {})
-            self.assertEqual(hass.created.count("ha_storage_monitor_disk_critical"), 2, "a new occurrence is announced")
+            self.assertEqual(len(hass.calls), 3, "a new occurrence is announced")
 
-    async def test_a_restart_does_not_announce_the_same_ongoing_problem(self):
+    async def test_a_second_full_disk_has_its_own_notification_and_rings_once(self):
+        hass = FakeHass(services=("phone",))
+        with patch.dict(sys.modules, ha_modules(hass)):
+            notifier = await self.started(hass, FakeStore(), {"notify_services": ["phone"]})
+            await notifier.async_evaluate(status(source(92), source(50, uuid="b", label="/media")), None, {})
+            await notifier.async_evaluate(status(source(92), source(95, uuid="b", label="/media")), None, {})
+            self.assertEqual(set(hass.notifications), {DISK, DISK_B})
+            self.assertEqual([call[2]["title"] for call in hass.calls], ["Disk almost full: /config", "Disk almost full: /media"])
+            await notifier.async_evaluate(status(source(50), source(measured=False, uuid="b")), None, {})
+            self.assertEqual(set(hass.notifications), {DISK_B}, "an unplugged disk is not a repaired one")
+            await notifier.async_evaluate(status(source(50)), None, {})
+            self.assertEqual(hass.notifications, {}, "no longer measured")
+
+    async def test_values_around_the_limit_and_a_lost_estimate_do_not_ring_again(self):
+        hass = FakeHass(services=("phone",))
+        with patch.dict(sys.modules, ha_modules(hass)):
+            notifier = await self.started(hass, FakeStore(), {"notify_services": ["phone"]})
+            for used in (90, 89, 90, 88.5, 91):
+                await notifier.async_evaluate(status(source(used)), None, {})
+            self.assertEqual(len(hass.calls), 1)
+            await notifier.async_evaluate(status(source(60)), None, {})
+            for forecast in ({"days": 29}, {"days": 31}, {"reason": "insufficient_span"}, {"days": 28}):
+                await notifier.async_evaluate(status(source(60, **forecast)), None, {})
+                self.assertIn(DISK, hass.notifications)
+            self.assertEqual(len(hass.calls), 2)
+
+    async def test_after_a_restart_a_lasting_problem_comes_back_without_phones(self):
+        hass, store, options = FakeHass(services=("phone",)), FakeStore(), {"notify_services": ["phone"]}
+        with patch.dict(sys.modules, ha_modules(hass)):
+            first = await self.started(hass, store, options)
+            await first.async_evaluate(status(source(92)), None, {})
+            hass.restart()
+            restarted = await self.started(hass, store, options)
+            await restarted.async_evaluate(status(source(measured=False)), None, {})
+            self.assertIn("92% full", hass.notifications[DISK][1], "not read yet: the last known values")
+            await restarted.async_evaluate(status(source(94)), None, {})
+            self.assertIn("94% full", hass.notifications[DISK][1])
+            self.assertEqual(len(hass.calls), 1)
+            self.assertEqual(restarted.active, {"disk_critical": 1})
+
+    async def test_closed_by_the_user_stays_closed_also_after_a_restart(self):
         hass, store = FakeHass(), FakeStore()
         with patch.dict(sys.modules, ha_modules(hass)):
-            first = self.make(hass, store)
-            await first.async_load()
+            first = await self.started(hass, store)
             await first.async_evaluate(status(source(92)), None, {})
-            restarted = self.make(hass, store)
-            await restarted.async_load()
+            hass.close(DISK)
+            await asyncio.sleep(0)
+            self.assertTrue(store.data["active"]["disk_critical:a"]["dismissed"], "saved at once")
+            await first.async_evaluate(status(source(93)), None, {})
+            hass.restart()
+            restarted = await self.started(hass, store)
+            await restarted.async_evaluate(status(source(94)), None, {})
+            self.assertEqual(hass.notifications, {})
+            await restarted.async_evaluate(status(source(50)), None, {})
+            await restarted.async_evaluate(status(source(94)), None, {})
+            self.assertIn(DISK, hass.notifications, "a new occurrence is a new notification")
+
+    async def test_home_assistant_clearing_up_while_stopping_is_not_the_user(self):
+        hass, store = FakeHass(), FakeStore()
+        with patch.dict(sys.modules, ha_modules(hass)):
+            first = await self.started(hass, store)
+            await first.async_evaluate(status(source(92)), None, {})
+            hass.is_stopping = True
+            hass.close(DISK)
+            await asyncio.sleep(0)
+            hass.restart()
+            hass.is_stopping = False
+            restarted = await self.started(hass, store)
             await restarted.async_evaluate(status(source(92)), None, {})
-            self.assertEqual(hass.created, ["ha_storage_monitor_disk_critical"])
-            self.assertEqual(restarted.active["disk_critical"]["sent"], True)
+            self.assertIn(DISK, hass.notifications)
+
+    async def test_closed_during_a_reload_stays_closed(self):
+        hass, store = FakeHass(), FakeStore()
+        with patch.dict(sys.modules, ha_modules(hass)):
+            first = await self.started(hass, store)
+            await first.async_evaluate(status(source(92)), None, {})
+            await first.async_stop()
+            self.assertEqual(hass.callbacks, [], "nothing listens during the reload")
+            self.assertIn(DISK, hass.notifications, "a reload leaves it on screen")
+            hass.close(DISK)
+            again = await self.started(hass, store)
+            await again.async_evaluate(status(source(93)), None, {})
+            self.assertEqual(hass.notifications, {})
+
+    async def test_disabling_or_removing_takes_everything_down_and_is_not_the_user(self):
+        hass, store = FakeHass(), FakeStore()
+        with patch.dict(sys.modules, ha_modules(hass)):
+            notifier = await self.started(hass, store)
+            await notifier.async_evaluate(status(source(92)), BACKUP_FAILED, {})
+            n.async_withdraw(hass)
+            await asyncio.sleep(0)
+            self.assertEqual(hass.notifications, {})
+            again = await self.started(hass, store)
+            await again.async_evaluate(status(source(92)), BACKUP_FAILED, {})
+            self.assertEqual(set(hass.notifications), {DISK, BACKUP})
+
+    async def test_memory_of_5_4_6_does_not_ring_again_and_a_second_disk_does(self):
+        hass = FakeHass(services=("phone",))
+        store = FakeStore({"version": 1, "active": {"disk_critical": {"since": 5.0, "sent": True}}})
+        with patch.dict(sys.modules, ha_modules(hass)):
+            notifier = await self.started(hass, store, {"notify_services": ["phone"]})
+            await notifier.async_evaluate(None, BACKUP_FAILED, {})
+            notifier = await self.started(hass, store, {"notify_services": ["phone"]})
+            hass.calls.clear()
+            await notifier.async_evaluate(status(source(92), source(95, uuid="b", label="/media")), BACKUP_FAILED, {})
+            self.assertEqual([call[2]["title"] for call in hass.calls], ["Disk almost full: /config"],
+                             "5.4.6 told about the fuller disk only")
 
     async def test_unreadable_memory_starts_empty(self):
         hass = FakeHass()
@@ -276,7 +436,11 @@ class NotifierTest(unittest.IsolatedAsyncioTestCase):
             on = self.make(hass, store, {"notify_disk_critical": True})
             await on.async_load()
             await on.async_evaluate(status(source(92)), None, {})
-            self.assertEqual(hass.created, ["ha_storage_monitor_disk_critical"])
+            self.assertEqual(hass.created, [DISK])
+            off = self.make(hass, store, {"notify_disk_critical": False})
+            await off.async_load()
+            await off.async_evaluate(None, None, {})
+            self.assertEqual(hass.notifications, {}, "switched off: gone, also without a reading")
 
     async def test_early_warning_is_off_by_default_and_on_when_chosen(self):
         hass = FakeHass()
@@ -288,20 +452,60 @@ class NotifierTest(unittest.IsolatedAsyncioTestCase):
             notifier = self.make(hass, FakeStore(), {"notify_full_soon": True})
             await notifier.async_load()
             await notifier.async_evaluate(status(source(60, days=40)), None, {})
-            self.assertEqual(hass.created, ["ha_storage_monitor_full_soon"])
+            self.assertEqual(hass.created, [SOON])
 
-    async def test_phones_missing_ones_skipped_and_errors_caught_per_service(self):
-        hass = FakeHass(services=("mobile_app_a", "mobile_app_b"))
-        hass.fail.add("mobile_app_a")
-        options = {"notify_services": ["mobile_app_a", "mobile_app_b", "mobile_app_gone"]}
+    async def test_early_warning_gives_way_to_the_critical_one_and_does_not_ring_on_the_way_back(self):
+        hass = FakeHass(services=("phone",))
+        with patch.dict(sys.modules, ha_modules(hass)):
+            notifier = await self.started(hass, FakeStore(), {"notify_full_soon": True, "notify_services": ["phone"]})
+            for days, shown in ((40, {SOON}), (20, {DISK}), (40, {SOON}), (80, set())):
+                await notifier.async_evaluate(status(source(60, days=days)), None, {})
+                self.assertEqual(set(hass.notifications), shown, days)
+            self.assertEqual(len(hass.calls), 2)
+
+    async def test_only_the_phone_that_missed_the_message_is_tried_again(self):
+        hass, store, now = FakeHass(services=("a", "b")), FakeStore(), [1000.0]
+        hass.fail.add("a")
+        options = {"notify_services": ["a", "b", "late"]}
         with patch.dict(sys.modules, ha_modules(hass)), self.assertLogs(n._LOGGER, "WARNING") as logs:
-            notifier = self.make(hass, FakeStore(), options)
-            await notifier.async_load()
-            await notifier.async_evaluate(None, BACKUP_FAILED, {})
-        self.assertEqual([call[1] for call in hass.calls], ["mobile_app_a", "mobile_app_b"])
-        self.assertEqual(hass.calls[1][2]["title"], "Automatic backup failed")
-        self.assertTrue(any("mobile_app_gone" in line for line in logs.output))
-        self.assertTrue(any("mobile_app_a" in line for line in logs.output))
+            notifier = await self.started(hass, store, options)
+            notifier._clock = lambda: now[0]
+            reading = lambda: (None, BACKUP_FAILED, {})
+            notifier.schedule(reading)
+            await notifier._task
+            self.assertEqual([call[1] for call in hass.calls], ["a", "b"])
+            self.assertEqual(hass.calls[1][2]["title"], "Automatic backup failed")
+            self.assertEqual(set(store.data["active"]["backup_failed"]["pending"]), {"a", "late"}, "saved for a restart")
+            self.assertEqual(hass.later[-1][0], 300)
+            await notifier.async_evaluate(*reading())
+            self.assertEqual(len(hass.calls), 2, "not before its time")
+            now[0] += 300
+            hass.fail.clear()
+            hass.later[-1][1](None)
+            await notifier._task
+            self.assertEqual([call[1] for call in hass.calls], ["a", "b", "a"])
+            # The late phone registers its service and only it gets the message.
+            hass.available.add("late")
+            hass.listeners[0](SimpleNamespace(data={"domain": "notify", "service": "late"}))
+            await notifier._task
+            self.assertEqual([call[1] for call in hass.calls], ["a", "b", "a", "late"])
+            self.assertEqual(store.data["active"]["backup_failed"]["pending"], {})
+            await notifier.async_stop()
+            self.assertEqual((hass.listeners, hass.callbacks), ([], []))
+        self.assertTrue(any("notify.late" in line for line in logs.output))
+        self.assertTrue(any("notify.a " in line for line in logs.output))
+
+    async def test_a_phone_missed_before_a_restart_gets_the_message_after_it(self):
+        hass, store, options = FakeHass(), FakeStore(), {"notify_services": ["phone"]}
+        with patch.dict(sys.modules, ha_modules(hass)), self.assertLogs(n._LOGGER, "WARNING"):
+            first = await self.started(hass, store, options)
+            await first.async_evaluate(status(source(92)), None, {})
+            hass.restart()
+            hass.available.add("phone")
+            again = await self.started(hass, store, options)
+            await again.async_evaluate(status(source(93)), None, {})
+            await again.async_evaluate(status(source(93)), None, {})
+        self.assertEqual([call[1] for call in hass.calls], ["phone"])
 
     async def test_test_notification_reports_what_was_delivered_in_the_ha_language(self):
         hass = FakeHass("pl", services=("mobile_app_a",))
@@ -318,7 +522,7 @@ class NotifierTest(unittest.IsolatedAsyncioTestCase):
             notifier.schedule(lambda: (status(source(92)), None, {}))
             notifier.schedule(lambda: (status(source(92)), None, {}))
             await notifier._task
-            self.assertEqual(hass.created, ["ha_storage_monitor_disk_critical"])
+            self.assertEqual(hass.created, [DISK])
             notifier.schedule(lambda: 1 / 0)
             with self.assertLogs(n._LOGGER, "ERROR"):
                 await notifier._task
@@ -351,6 +555,11 @@ class IssueTest(unittest.TestCase):
         issue = self.ir.issues["stored_history_unavailable"]
         self.assertEqual(issue["severity"], "error")
         self.assertEqual(issue["translation_placeholders"], {"file": ".storage/ha_storage_monitor.abc"})
+        issues.report_history_unavailable(None, "abc", newer=True)
+        self.assertEqual(self.ir.issues["stored_history_unavailable"]["translation_key"], "stored_history_newer")
+        issues.report_history_not_saved(None, "abc")
+        self.assertEqual(list(self.ir.issues), ["stored_history_unavailable"], "one entry in Repairs")
+        self.assertEqual(self.ir.issues["stored_history_unavailable"]["translation_key"], "stored_history_not_saved")
         issues.clear_history_unavailable(None)
         self.assertEqual(self.ir.issues, {})
 
@@ -382,10 +591,16 @@ class IssueTest(unittest.TestCase):
         issues.DatabaseIssue(None).update({"bytes": 5, "engine": "sqlite", "reason": None})
         self.assertEqual(self.ir.issues, {})
 
+    def test_unload_takes_the_database_repair_back(self):
+        db = issues.DatabaseIssue(None)
+        db.update({"bytes": None, "engine": "oracle", "reason": "engine_unsupported"})
+        db.clear()
+        self.assertEqual(self.ir.issues, {})
+
     def test_every_repair_and_option_is_translated_in_english_and_polish(self):
         import json
         root = Path(__file__).resolve().parents[1] / "custom_components/ha_storage_monitor"
-        keys = {"stored_history_unavailable", *issues.DATABASE_REASONS.values()}
+        keys = {*issues.HISTORY_REASONS, *issues.DATABASE_REASONS.values()}
         options = {*n.CONF_EVENT.values(), n.CONF_FULL_SOON_DAYS, n.CONF_NOTIFY_SERVICES, "send_test_notification"}
         for name in ("strings.json", "translations/en.json", "translations/pl.json"):
             data = json.loads((root / name).read_text(encoding="utf-8"))

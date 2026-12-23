@@ -84,8 +84,8 @@ for (const [reason, pattern, plPattern] of [
   ['recorder_not_loaded', /Recorder is not running/, /Recorder nie działa/],
   ['engine_unsupported', /SQLite, MariaDB\/MySQL and PostgreSQL/, /SQLite, MariaDB\/MySQL i PostgreSQL/],
   ['recorder_starting', /still starting/, /uruchamia/],
-  ['query_failed', /Settings → System → Repairs\./, /Ustawienia → System → Problemy\./],
-  ['engine_unsupported', /Settings → System → Repairs\./, /Ustawienia → System → Problemy\./],
+  ['query_failed', /ask an administrator to check it\./, /poproś administratora o sprawdzenie\./],
+  ['engine_unsupported', /Ask an administrator to check it\./, /Poproś administratora o sprawdzenie\./],
   ['no_data', /every 30 minutes/, /co 30 minut/],
 ]) {
   test(`database size without a value explains ${reason} in English and Polish`, () => {
@@ -105,7 +105,7 @@ test('last backup without a value says whether backups are missing, not set up o
   f = setup({ language: 'pl', states: { [IDS.backup]: { state: 'unknown', attributes: { friendly_name: 'Last automatic backup', last_attempt_failed: false } } } });
   try {
     assert.equal(f.value(IDS.backup), 'Jeszcze brak');
-    assert.match(f.why(IDS.backup), /Ustawienia → System → Kopie zapasowe/);
+    assert.match(f.why(IDS.backup), /Poproś administratora o ustawienie automatycznych kopii\./);
   } finally { f.dom.window.close(); }
   f = setup({ states: { [IDS.backup]: { state: 'unknown', attributes: { friendly_name: 'Last automatic backup', last_attempt_failed: false, last_attempted: '2026-12-16T04:00:00+00:00' } } } });
   try { assert.match(f.why(IDS.backup), /first automatic backup is running/); } finally { f.dom.window.close(); }

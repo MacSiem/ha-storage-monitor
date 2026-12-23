@@ -1,6 +1,6 @@
 # Changelog — Storage Monitor
 
-## 5.4.7 (2026-12-22)
+## 5.4.7 (2026-12-23)
 
 **Fixed**
 
@@ -9,6 +9,17 @@
 - When an integration or add-on list is missing, the card says plainly what happened and where to find the list.
 - Messages that mention HACS also name *Marketplace*, as Home Assistant 2026.11 and newer call it.
 - After the integration is unloaded, the card's requests answer that Storage Monitor is not loaded and what to do, also in Polish. The two actions give the same advice.
+- A full disk no longer stops the measurements: Storage Monitor keeps measuring, tries to save again every 30 minutes and with Refresh, and a Repair says that the history cannot be saved and to free space. It disappears when saving works again.
+- When the Home Assistant clock is behind the saved history at start, the integration waits and starts by itself once the clock is right. History saved by a newer version is kept unchanged and has its own Repair.
+- When the integration is not loaded, every card size says so and what to do (household members: ask an administrator), without buttons that cannot work. The card file is also served when the setup failed.
+- Each disk has its own notification, so a second full disk is announced too. A disk notification ends below 88 % used and at 33 days or more until full, not at every small change around the limit; an unknown forecast does not end it.
+- After a restart an ongoing problem returns to the Home Assistant notifications silently. A notification you closed stays closed until the problem ends. Turning the notification off, or disabling or removing the integration, takes it down.
+- A phone that was not available gets the message later (after 5, 15 and 60 minutes, or when its notify service appears); the other phones are not notified again.
+- The options can be saved while a selected disk is unplugged: it stays selected, marked *(not available now)*, and keeps its history. A network disk that does not answer is given up after 10 seconds and no longer holds up the other disks or the unloading.
+- Percentages and days until full are rounded down to one decimal everywhere, so the card, the sensors and the notification agree and never show a limit that has not been reached.
+- An entity named in the card's YAML (for a tap, hold or double tap) that no longer exists is named on the card with how to fix it.
+- Every error of the integration has its own sentence in the card, in English and Polish. Household members no longer read instructions that only an administrator can follow, and Polish texts name pages as *w menu Ustawienia → …*.
+- The small sizes use the warning and error tint of the shared card layout, so their text stays readable.
 - A setup that fails no longer leaves parts of the integration running or the card resource changed.
 - Add-on and integration states, ranking numbers, category labels, notes and the active tab have stronger contrast in the light and dark theme, so they are easy to read.
 
@@ -267,15 +278,3 @@ All notable changes to **Storage Monitor** are documented here.
 ### Compatibility
 
 - Home Assistant ≥ 2024.1.0
-<<<<<<< ours
-## 4.1.16 (2026-10-06) — storage truthfulness
-
-- Remove arbitrary folder and integration size estimates and the double-counted "System & Other" residual. The category chart now covers measured sizes only; unknown sizes display `N/A`.
-- Use only Supervisor `size_bytes` for backup bytes, label partial totals, and replace count-only backup deletion advice with a retention review prompt.
-||||||| base
-## Unreleased — storage truthfulness
-
-- Remove arbitrary folder and integration size estimates and the double-counted "System & Other" residual. The category chart now covers measured sizes only; unknown sizes display `N/A`.
-- Use only Supervisor `size_bytes` for backup bytes, label partial totals, and replace count-only backup deletion advice with a retention review prompt.
-=======
->>>>>>> theirs

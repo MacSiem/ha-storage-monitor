@@ -7,7 +7,11 @@ _KEYS = ("mountpoint", "root", "major_minor", "fstype", "device")
 
 
 def confirm_bindings(inventory, selected, previous):
-    """Preserve a confirmed logical ID only while its source identity matches."""
+    """Preserve a confirmed logical ID only while its source identity matches.
+
+    A saved disk that is not connected now keeps its binding (and its history)
+    for as long as the administrator leaves it selected.
+    """
     if (not isinstance(selected, (list, tuple)) or not 1 <= len(selected) <= 32
             or any(not isinstance(path, str) for path in selected)
             or len(set(selected)) != len(selected)):
@@ -22,7 +26,11 @@ def confirm_bindings(inventory, selected, previous):
     for path in selected:
         item = by_path.get(path)
         if item is None:
-            raise ValueError("source_not_available")
+            absent = [old for old in previous if old.get("mountpoint") == path]
+            if len(absent) != 1:
+                raise ValueError("source_not_available")
+            output.append(dict(absent[0]))
+            continue
         identity = tuple(item.get(key) for key in _KEYS)
         if any(not isinstance(value, str) or not value for value in identity):
             raise ValueError("invalid_source_identity")

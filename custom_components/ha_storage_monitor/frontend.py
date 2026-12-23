@@ -330,13 +330,18 @@ async def _async_restore_resources(hass, before, written_url):
             await resources.async_create_item({"res_type": "module", "url": url})
 
 
-async def async_register(hass, entry):
-    """Serve the assets, settle the card source and follow later resource changes."""
+async def async_serve_assets(hass):
+    """Serve the card file before any entry is set up: also after a failed start
+    a dashboard loads the card, which then says what is wrong."""
     static_key = f"{DOMAIN}_static_registered"
     if not hass.data.get(static_key):
         await hass.http.async_register_static_paths([
             StaticPathConfig(STATIC_BASE, str(Path(__file__).parent / "www"), cache_headers=False)])
         hass.data[static_key] = True
+
+
+async def async_register(hass, entry):
+    """Settle the card source and follow later resource changes."""
     receipt = {"extra_url": None, "card_url": CARD_URL, "panel": None, "panel_snapshot": None,
                "lock": asyncio.Lock(), "closed": False, "pending": None, "unsubscribe": []}
     before = None

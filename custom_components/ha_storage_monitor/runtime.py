@@ -1,8 +1,9 @@
 """Serialized backend lifecycle and durable history, independent of HA imports.
 
 HA supplies an executor-backed sampler and Store.async_save. Reads never sample
-or save. Store failure is latched for this runtime; stop never flushes an empty
-replacement. An acknowledged async_save is not a claim of hardware fsync.
+or save. A write that changed nothing on disk (no free space) keeps measuring in
+memory and is tried again; any other Store failure is latched for this runtime.
+Stop never flushes an empty replacement. An acknowledged async_save is not a claim of hardware fsync.
 """
 from __future__ import annotations
 
@@ -12,7 +13,8 @@ import math
 import time
 from uuid import uuid4
 
-from .model import MAX_GAP_SECONDS, History, Sample, ValidationError, dump_store, forecast, history_window, load_store
+from .model import MAX_GAP_SECONDS, FutureClockError, History, Sample, ValidationError, dump_store, forecast, history_window, load_store
+from .persistence import StoreWriteFailed
 
 MAX_SOURCES = 32
 MAX_STORED_SOURCES = 64
@@ -43,6 +45,8 @@ class StorageRuntime:
         self._lock = asyncio.Lock()
         self._active = False
         self._storage_error = False
+        # The last measurements are in memory only: the next refresh saves them.
+        self.unsaved = False
         self._histories = {}
         self._failures = {}
         self._current, self._errors, self._identities, self._attempts = {}, {}, {}, {}
@@ -67,11 +71,10 @@ class StorageRuntime:
                         or type(payload["version"]) is not int or payload["version"] != 1):
                     raise ValidationError("invalid_store_envelope")
                 histories = load_store(payload["history"], now=now)
-                if len(histories) > MAX_STORED_SOURCES:
-                    raise ValidationError("stored_source_limit")
                 failures = payload["failures"]
-                if not isinstance(failures, dict) or len(failures) > MAX_STORED_SOURCES:
+                if not isinstance(failures, dict):
                     raise ValidationError("invalid_failures")
+                future = False
                 for source, rows in failures.items():
                     if not isinstance(source, str) or source not in histories or not isinstance(rows, list) or len(rows) > MAX_FAILURES:
                         raise ValidationError("invalid_failures")
@@ -81,10 +84,13 @@ class StorageRuntime:
                             raise ValidationError("invalid_failure_row")
                         stamp = row["timestamp"]
                         if (type(stamp) not in (int, float) or not math.isfinite(stamp)
-                                or not 0 <= stamp <= now or stamp < previous
+                                or stamp < 0 or stamp < previous
                                 or row["reason"] not in ("source_unavailable", "invalid_sample")):
                             raise ValidationError("invalid_failure_row")
                         previous = stamp
+                    future = future or previous > now
+                if future:
+                    raise FutureClockError("stored failures are newer than the clock")
                 self._histories, self._failures = histories, copy.deepcopy(failures)
             elif payload is not None:
                 raise ValidationError("unexpected_store_payload")
@@ -97,12 +103,25 @@ class StorageRuntime:
                 # A failed read after the last sample already ended its segment.
                 if rows and not any(f["timestamp"] >= rows[-1].measured_at for f in self._failures[source]):
                     self._resume[source] = rows[-1]
-            if len(self._histories) > MAX_STORED_SOURCES:
-                raise ValidationError("stored_source_limit")
+            self._prune_unselected(identifiers={binding["source_uuid"] for binding in self.bindings})
             self._active = True
+        except FutureClockError as err:
+            # Nothing is wrong with the file: a later start, with the right time, goes on.
+            raise RuntimeUnavailable("future_clock") from err
         except (ValidationError, TypeError, ValueError, OverflowError) as err:
             self._storage_error = True
             raise RuntimeUnavailable("storage_error") from err
+
+    def _prune_unselected(self, identifiers):
+        """Disks no longer selected must never stop the start: expired ones and the oldest go."""
+        others = sorted((source for source in self._histories if source not in identifiers),
+                        key=lambda source: self._histories[source].samples[-1].measured_at
+                        if self._histories[source].samples else -1)
+        excess = len(self._histories) - MAX_STORED_SOURCES
+        for index, source in enumerate(others):
+            if index < excess or not self._histories[source].samples:
+                del self._histories[source]
+                self._failures.pop(source, None)
 
     def _split(self, source, reason, current=None, errors=None):
         self._segments[source] = uuid4().hex
@@ -206,7 +225,7 @@ class StorageRuntime:
                 changed = True
             if not self._active:
                 return
-            if not changed:
+            if not changed and not self.unsaved:
                 self._current, self._errors = current, errors
                 return
             checked_now = self._clock()
@@ -218,6 +237,11 @@ class StorageRuntime:
             payload = {"version": 1, "history": dump_store(histories), "failures": failures}
             try:
                 await self._save(payload)
+                self.unsaved = False
+            except StoreWriteFailed:
+                # The previous file is intact. A full disk is what this measures:
+                # keep going in memory and save everything at the next refresh.
+                self.unsaved = True
             except BaseException as err:
                 # Cancellation after an uncertain save cannot cause an automatic
                 # retry or a final flush. Preserve the file for readback on reload.

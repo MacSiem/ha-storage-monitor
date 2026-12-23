@@ -87,7 +87,7 @@ test('household tile is read from entities without administrator WebSocket calls
   assert.deepEqual(f.calls,[],'No WebSocket call for a household member');
   const l=surface(f);
   assert.equal(l.querySelector('.hat-l-name').textContent,'Serwer');
-  assert.equal(l.querySelector('.hat-l-value').textContent,'72%','The fullest filesystem');
+  assert.equal(l.querySelector('.hat-l-value').textContent,'72,4%','The fullest filesystem');
   assert.match(l.textContent,/Kopie OK, ostatnia \d{2}:\d{2}/);
   assert.equal(l.querySelectorAll('[data-hat-action]').length,0,'Household members get no actions');
   let detail=null;f.card.addEventListener('hass-more-info',event=>{detail=event.detail;});
@@ -112,7 +112,7 @@ test('before its first read an administrator tile shows the last known entity va
   f.hass.callWS=()=>new Promise(r=>{release=r;});
   f.card.setConfig({variant:'tile'});f.dom.window.document.body.append(f.card);f.card.hass=f.hass;
   assert.equal(f.card._loading,true);
-  assert.equal(surface(f).querySelector('.hat-l-value').textContent,'72%');assert.doesNotMatch(surface(f).textContent,/No data|No measurement/);
+  assert.equal(surface(f).querySelector('.hat-l-value').textContent,'72.4%');assert.doesNotMatch(surface(f).textContent,/No data|No measurement/);
   const g=setup({states:{},entities:{}});try{
    g.hass.callWS=()=>new Promise(()=>{});g.card.setConfig({variant:'tile'});g.dom.window.document.body.append(g.card);g.card.hass=g.hass;
    assert.match(g.card.shadowRoot.querySelector('.hat-l').textContent,/Waiting for a measurement/);
