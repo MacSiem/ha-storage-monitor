@@ -593,11 +593,15 @@ class ProblemNotifier:
                 return  # the next run has a newer memory
             self._unsaved = True
             data = self._remember()
+            writing = asyncio.ensure_future(self._store.async_save(data))
             try:
-                await self._store.async_save(data)
+                await asyncio.shield(writing)
                 # Home Assistant only logs a failed write, so the file itself is asked.
                 written = self.hass.is_stopping or json.loads(json.dumps(data)) == await self.hass.async_add_executor_job(
                     stored_payload, self._store.path, self._store.key)
+            except asyncio.CancelledError:
+                self.hass.async_create_background_task(self._after_late_write(writing, data), f"{DOMAIN}_late_write")
+                raise
             except Exception:  # noqa: BLE001 - any storage error
                 written = False
             self._unsaved = not written
@@ -606,6 +610,19 @@ class ProblemNotifier:
                                 "%s minutes", SAVE_AGAIN_AFTER // 60)
             self._reported_unsaved = self._unsaved
         self._plan_retry()
+
+    async def _after_late_write(self, writing, data):
+        """A write nobody waited for has ended: it must not leave an older memory on disk than the newest."""
+        await asyncio.wait([writing])
+        try:
+            writing.exception()
+            while (latest := self.hass.data.get(MEMORY)) is not data:
+                if latest is None:  # removed in the meantime
+                    return await self._store.async_remove()
+                data = latest
+                await self._store.async_save(data)
+        except Exception:  # noqa: BLE001 - the run that is active checks its own save
+            _LOGGER.debug("The late notification memory could not be replaced", exc_info=True)
 
     def _drop(self, key):
         self._records.pop(key, None)

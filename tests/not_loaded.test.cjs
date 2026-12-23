@@ -596,3 +596,92 @@ test('what was not ready while Home Assistant was starting is read again when it
     assert.match(shown(f), /40/);
   } finally { f.close(); }
 });
+
+const critical = sources => ({ state: 'on', attributes: { reasons: ['disk_critical'], ...(sources && { disk_critical_sources: sources }) } });
+test('a disk that will soon be full is red for a household member on its own card only', async () => {
+  const level = async (chosen, ids, problem) => {
+    const f = disks({ variant: 'tile', backend_source: chosen }, { admin: false, ids }); f.hass.states[KEYS.problem] = problem;
+    // The forecast is short, and its entity is switched off.
+    delete f.hass.states[KEYS.full_in_days]; await f.mount();
+    try { return f.root().querySelector('.hat-l').dataset.state; } finally { f.close(); }
+  };
+  assert.equal(await level('disk-config', ['disk-config'], critical()), 'error', 'the only disk');
+  assert.equal(await level('disk-config', undefined, critical(['disk-config'])), 'error');
+  assert.equal(await level('disk-config', undefined, critical(['disk-media'])), 'ok', 'the other disk');
+  assert.equal(await level('disk-config', undefined, critical()), 'ok', 'unknown which');
+});
+
+for (const language of ['en', 'pl']) for (const variant of ['button', 'tile', 'compact']) test(`before the restart that ends an update the disk is not called unavailable (${variant}, ${language})`, async () => {
+  const pl = language === 'pl', make = admin => { const f = disks({ variant, backend_source: 'disk-config' }, { language, admin, fails: true });
+    for (const state of Object.values(f.hass.states)) delete state.attributes.source_uuid; return f; };
+  const wrong = /niedostępn|not available|unavailable|\d\s?%/;
+  for (const admin of [true, false]) {
+    const f = await make(admin).mount();
+    try {
+      assert.match(shown(f), admin ? (pl ? /Uruchom ponownie Home Assistant, aby dokończyć aktualizację/ : /Restart Home Assistant to finish the update/)
+        : (pl ? /Trwa aktualizacja Storage Monitora/ : /Storage Monitor is being updated/));
+      assert.doesNotMatch(shown(f), admin ? /\d\s?%/ : wrong);
+      if (!admin) { assert.doesNotMatch(shown(f), /Uruchom|Restart/); assert.equal(f.root().querySelector('.hat-l').dataset.state, 'idle', 'calm'); }
+    } finally { f.close(); }
+  }
+  // A chosen disk that cannot be read has no attributes: that is not an update.
+  const f = disks({ variant, backend_source: 'disk-config' }, { language, admin: false });
+  f.hass.states[DISKS['disk-config'][0]] = { state: 'unavailable', attributes: {} }; await f.mount();
+  try { assert.doesNotMatch(shown(f), /aktualizacj|updated/); } finally { f.close(); }
+});
+
+// Requests that wait until the test answers them.
+function waiting(config = {}) {
+  const asked = [], f = setup({ config, ws: () => new Promise((resolve, reject) => asked.push({ resolve, reject })) });
+  return Object.assign(f, { asked });
+}
+
+test('a request that never ends: the next one is sent after the time limit, and Home Assistant is not flooded', async () => {
+  const f = waiting(), now = f.dom.window.Date.now, start = now(); f.card._trendDeadlineMs = 20;
+  await f.mount();
+  try {
+    assert.equal(f.asked.length, 1);
+    f.card._loadStorageData({ background: true }); await f.settle(); assert.equal(f.asked.length, 1, 'not twice before the limit');
+    await slowly(40); f.card._doUpdateContent();
+    assert.match(shown(f), /timed out/);
+    let at = start; f.dom.window.Date.now = () => at;
+    for (let second = 0; second < 600; second++) { at = start + second * 1000; f.card.hass = { ...f.hass }; if (second % 5 === 0) await slowly(25); }
+    assert.ok(f.asked.length >= 4 && f.asked.length <= 7, `${f.asked.length} requests in 10 minutes`);
+    f.dom.window.Date.now = now;
+    f.card._loadStorageData(); await f.settle(); const last = f.asked.at(-1);
+    f.asked[0].resolve(status(70e9)); await f.settle(); f.card._doUpdateContent();
+    assert.doesNotMatch(shown(f), /70/, 'the late answer is ignored');
+    last.resolve(status(55e9)); await f.settle(); f.card._doUpdateContent();
+    assert.match(shown(f), /55/); assert.doesNotMatch(shown(f), /70/);
+  } finally { f.dom.window.Date.now = now; f.close(); }
+});
+
+for (const same of [true, false]) test(`a request lost with its connection does not hold up the next one (${same ? 'the same' : 'a new'} connection)`, async () => {
+  const f = await waiting().mount(), connection = f.hass.connection;
+  try {
+    assert.equal(f.asked.length, 1);
+    if (same) { connection.connected = false; await f.set(live()); connection.connected = true; }
+    else f.hass.connection = { ...connection };
+    await f.set(live()); assert.equal(f.asked.length, 2, 'asked again at once');
+    for (let i = 0; i < 20; i++) await f.set(live());
+    assert.equal(f.asked.length, 2, 'once');
+    f.asked[1].resolve(status(55e9)); await f.settle(); f.asked[0].resolve(status(70e9)); await f.settle(); f.card._doUpdateContent();
+    assert.match(shown(f), /55/); assert.doesNotMatch(shown(f), /70/, 'the answer of the old connection');
+  } finally { f.close(); }
+});
+
+// The card has no subscription that Home Assistant could lose: it reads again by itself.
+for (const variant of SIZES) for (const dropped of [true, false]) test(`${dropped ? 'connected before the commands are registered' : 'reloaded without losing the connection'}: no old value stays (${variant})`, async () => {
+  let ready = true, used = 40e9; const f = setup({ config: { variant }, ws: async () => { if (ready) return status(used);
+    throw dropped ? Object.assign(new Error('Unknown command.'), { code: 'unknown_command' }) : notLoaded(); } });
+  f.hass.connection.subscribeMessage = f.hass.connection.subscribeEvents = () => assert.fail('a subscription');
+  await f.mount();
+  try {
+    assert.match(shown(f), /40/);
+    if (dropped) { f.hass.connection.connected = false; await f.set(live()); f.hass.connection.connected = true; }
+    ready = false; used = 55e9; await f.set(gone());
+    assert.match(shown(f), /not loaded/); assert.doesNotMatch(shown(f), /40/);
+    ready = true; const next = live(); next[KEYS.used_percent].state = '55'; await f.set(next);
+    assert.match(shown(f), /55/); assert.doesNotMatch(shown(f), /40/);
+  } finally { f.close(); }
+});

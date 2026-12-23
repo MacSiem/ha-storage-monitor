@@ -76,16 +76,14 @@ Add-ons in older Home Assistant, and Settings → System → Backups) and offer
 
 | Light | Dark |
 |---|---|
-| ![Overview, light theme](docs/screenshots/card-main-light.png) | ![Overview, dark theme](docs/screenshots/card-main-dark.png) |
+| ![Overview, light theme](docs/screenshots/card-main-light-5.4.7.png) | ![Overview, dark theme](docs/screenshots/card-main-dark-5.4.7.png) |
 
 | Recorded history, light | Recorded history, dark |
 |---|---|
-| ![Measured history, light theme](docs/screenshots/card-history-light.png) | ![Measured history, dark theme](docs/screenshots/card-history-dark.png) |
+| ![Measured history, light theme](docs/screenshots/card-history-light-5.4.7.png) | ![Measured history, dark theme](docs/screenshots/card-history-dark-5.4.7.png) |
 
-*Version 4.2.0 rendered in Chrome with synthetic Supervisor and Recorder data.
-The history example includes a missing measurement, a measured zero, a capacity
-change and distinct GB/GiB units. These historical screenshots retain the old N/A category labels and seven-tab layout.
-They do not show the variants, five-tab navigation or the current Not measured labels.*
+*Version 5.4.7 rendered in Chrome with example data, not a real household
+([how the images were made](docs/screenshots/README.md)).*
 
 ## Installation
 
@@ -370,7 +368,7 @@ language; `config` is the slug of the measured filesystem):
 
 | Entity | Meaning |
 |---|---|
-| `binary_sensor.storage_monitor_problem` | On when a filesystem is at least 90 % full or full within 30 days, or the last automatic backup failed (a backup that is still running does not count). Attribute `reasons`: `disk_critical`, `backup_failed`. |
+| `binary_sensor.storage_monitor_problem` | On when a filesystem is at least 90 % full or full within 30 days, or the last automatic backup failed (a backup that is still running does not count). Attribute `reasons`: `disk_critical`, `backup_failed`. Attribute `disk_critical_sources`: the IDs of those disks (`source_uuid` of the disk sensors). |
 | `sensor.storage_monitor_config_used_percent` | Used share of each measured filesystem (%), sampled every 30 minutes. |
 | `sensor.storage_monitor_database_size` | Recorder database size, the same estimate as Settings → System → Repairs → System information (diagnostic). After a restart it keeps the last size until the Recorder has started. |
 | `sensor.storage_monitor_last_backup` | Time of the last successful automatic backup; attribute `last_attempt_failed`. |
@@ -535,7 +533,9 @@ failed automatic backup.
 Administrators see the card's own measurement; before the first read the last
 known values of the Integration entities are shown. With a chosen disk only that
 disk is shown; when it is gone, or several disks are measured and none is chosen,
-the small sizes say so instead of a value. Household members (not
+the small sizes say so instead of a value. After an update, until Home Assistant
+is restarted, they say *Restart Home Assistant to finish the update* (household
+members: *Storage Monitor is being updated*). Household members (not
 administrators) see the same summary read from the Integration entities, with
 no administrator requests and no *Refresh now*; a tap opens the entity details,
 while administrators get the Full card. Without the Integration they see *No

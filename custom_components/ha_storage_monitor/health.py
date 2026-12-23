@@ -132,16 +132,21 @@ def used_percent(current):
     return round_down(current["used_bytes"] * 100 / current["total_bytes"], 1)
 
 
-def problems(status, backup):
-    """Machine-readable problem codes (error level only, same thresholds as the card)."""
-    reasons = []
+def critical_sources(status):
+    """The IDs of the disks at the error level."""
+    result = []
     for item in (status or {}).get("sources", []):
         percent = used_percent(item.get("current"))
         days = (item.get("forecast") or {}).get("full_in_days")
         if ((percent is not None and percent >= DISK_ERROR_PERCENT)
                 or (isinstance(days, (int, float)) and days < FULL_ERROR_DAYS)):
-            reasons.append("disk_critical")
-            break
+            result.append((item.get("source") or {}).get("source_uuid"))
+    return result
+
+
+def problems(status, backup):
+    """Machine-readable problem codes (error level only, same thresholds as the card)."""
+    reasons = ["disk_critical"] if critical_sources(status) else []
     if backup and backup.get("last_attempt_failed"):
         reasons.append("backup_failed")
     return reasons

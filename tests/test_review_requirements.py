@@ -43,7 +43,7 @@ console.log(JSON.stringify(result));d.window.close();
                 self.assertIn(required, source)
 
     def test_public_screenshot_fixture_has_no_owner_identifier(self) -> None:
-        harness = (ROOT / "docs/screenshots/_harness.html").read_text(encoding="utf-8")
+        harness = (ROOT / "docs/screenshots/marketing/harness.html").read_text(encoding="utf-8")
         self.assertNotIn("Mac" + "iej", harness)
 
     def test_runtime_values_are_escaped_at_every_reviewed_html_sink(self) -> None:

@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import threading
 from types import SimpleNamespace
 import types
 import unittest
@@ -87,6 +88,27 @@ class FakeHass:
     def async_create_task(self, coro, name=None):
         return asyncio.get_running_loop().create_task(coro)
 
+    async_create_background_task = async_create_task
+
+
+class HungStore:
+    """Another Store of the same file, whose writing thread stays in the write until it is let go."""
+
+    def __init__(self, store):
+        self.store, self.path, self.key, self.go = store, store.path, store.key, None
+        self.async_load, self.async_remove = store.async_load, store.async_remove
+
+    async def async_save(self, data):
+        if self.go is None:
+            return await self.store.async_save(data)
+        text = json.dumps({"version": 1, "minor_version": 1, "key": self.key, "data": data})
+        go, self.go = self.go, None
+
+        def write():
+            go.wait(5)
+            Path(self.path).write_text(text)
+        await asyncio.get_running_loop().run_in_executor(None, write)
+
 
 class FakeStore:
     def __init__(self, data=None, broken=False):
@@ -98,6 +120,9 @@ class FakeStore:
         if self.broken:
             raise ValueError("corrupt")
         return copy.deepcopy(self.data)
+
+    async def async_remove(self):
+        Path(self.path).unlink(missing_ok=True)
 
     async def async_save(self, data):
         self.saves += 1
@@ -402,7 +427,7 @@ class NotifierTest(unittest.IsolatedAsyncioTestCase):
             first = await self.started(hass, store)
             await first.async_evaluate(status(source(92)), None, {})
             hass.close(DISK)
-            await asyncio.sleep(0)
+            await asyncio.sleep(0.01)
             self.assertTrue(store.data["active"]["disk_critical:a"]["dismissed"], "saved at once")
             await first.async_evaluate(status(source(93)), None, {})
             hass.restart()
@@ -713,6 +738,33 @@ class NotifierTest(unittest.IsolatedAsyncioTestCase):
             notifier = await start()
             self.assertEqual(await run(), tries, "Home Assistant started again")
         self.assertEqual(sum("not trying again" in line for line in logs.output), 4)
+
+    async def test_a_write_that_ends_after_a_reload_does_not_bring_the_older_memory_back(self):
+        for removed in (False, True):
+            hass, store, go = FakeHass(), FakeStore(), threading.Event()
+            hung = HungStore(store)
+            with (patch.dict(sys.modules, ha_modules(hass)), patch.object(n, "SAVE_TIMEOUT", 0.05),
+                  self.assertLogs(n._LOGGER, "WARNING")):
+                first = await self.started(hass, hung)
+                await first.async_evaluate(status(source(95)), None, {})
+                hung.go = go
+                first._records["disk_critical:a"]["since"] = 1.0
+                first._unsaved = True
+                await first.async_stop()
+                if removed:
+                    n.async_forget(hass)
+                    await store.async_remove()
+                else:
+                    second = await self.started(hass, store)
+                    await second.async_evaluate(status(source(97)), None, {})
+                    newest = json.loads(Path(store.path).read_text())["data"]
+                go.set()
+                await asyncio.sleep(0.2)
+                if removed:
+                    self.assertFalse(Path(store.path).exists(), "removed stays removed")
+                else:
+                    self.assertEqual(json.loads(Path(store.path).read_text())["data"], newest)
+                    self.assertEqual(newest["active"]["disk_critical:a"]["details"]["percent"], 97)
 
     async def test_a_reload_while_a_message_is_on_its_way_does_not_send_it_twice(self):
         for fails, moment in ((False, "during"), (False, "before"), (True, "before")):

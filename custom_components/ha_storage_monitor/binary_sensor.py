@@ -4,7 +4,7 @@ from __future__ import annotations
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass, BinarySensorEntity
 
 from .entity import StorageEntity
-from .health import problems
+from .health import critical_sources, problems
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -28,4 +28,5 @@ class StorageProblemSensor(StorageEntity, BinarySensorEntity):
 
     @property
     def extra_state_attributes(self):
-        return {"reasons": self._reasons()}
+        # A card set to one disk marks only that disk.
+        return {"reasons": self._reasons(), "disk_critical_sources": critical_sources(self._status())}

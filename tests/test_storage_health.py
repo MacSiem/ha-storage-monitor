@@ -33,6 +33,9 @@ class HealthTest(unittest.TestCase):
         self.assertEqual(health.problems({"sources": [source(10, days=29.9)]}, None), ["disk_critical"])
         self.assertEqual(health.problems({"sources": [{"current": None, "forecast": {"full_in_days": None}}]},
                                          {"last_attempt_failed": True}), ["backup_failed"])
+        two = {"sources": [{**source(50, days=20), "source": {"source_uuid": "a"}}, {**source(50), "source": {"source_uuid": "b"}}]}
+        self.assertEqual((health.problems(two, None), health.critical_sources(two)), (["disk_critical"], ["a"]))
+        self.assertEqual(health.critical_sources(None), [])
         self.assertEqual((health.DISK_ERROR_PERCENT, health.DISK_WARN_PERCENT,
                           health.FULL_ERROR_DAYS, health.FULL_WARN_DAYS), (90, 80, 30, 60))
 

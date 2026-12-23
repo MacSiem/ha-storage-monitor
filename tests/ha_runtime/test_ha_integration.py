@@ -453,6 +453,8 @@ async def test_problem_sensor_turns_on_at_the_card_error_level(hass, disk):
     entry = await _create_entry(hass, mountpoints=["/config"])
     problem = hass.states.get("binary_sensor.storage_monitor_problem")
     assert problem.state == "on" and problem.attributes["reasons"] == ["disk_critical"]
+    used = hass.states.get("sensor.storage_monitor_config_used_percent")
+    assert problem.attributes["disk_critical_sources"] == [used.attributes["source_uuid"]]
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 

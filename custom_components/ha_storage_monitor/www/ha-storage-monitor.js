@@ -2832,9 +2832,12 @@ function smonEntitySnapshot(hass, disk) {
   const fullest = used.reduce((best, item) => !best || item[1] > best[1] ? item : best, null);
   const problem = _smonLive(ids.problem && states[ids.problem]);
   const reasons = Array.isArray(problem?.attributes?.reasons) ? problem.attributes.reasons : [];
-  return {disks, missing: !!disk && !ids.used_percent.length, integration: disks > 0 || !!ids.problem, notLoaded: smonNotLoaded(hass), pct: fullest ? smonRoundDown(fullest[1]) : null,
+  // Live entities without any disk id: Home Assistant still runs the integration from before the update.
+  const shown = smonEntityIds(hass).used_percent.map(id => _smonLive(states[id])).filter(Boolean);
+  return {disks, missing: !!disk && !ids.used_percent.length, outdated: !!disk && shown.length > 0 && shown.every(state => !state.attributes?.source_uuid), integration: disks > 0 || !!ids.problem, notLoaded: smonNotLoaded(hass), pct: fullest ? smonRoundDown(fullest[1]) : null,
     forecastDays: days.length ? Math.min(...days.map(([, value]) => value)) : null,
-    critical: !disk && problem?.state === 'on' && reasons.includes('disk_critical'), entityId: fullest?.[0] || ids.used_percent[0] || ids.problem || null};
+    critical: problem?.state === 'on' && reasons.includes('disk_critical') &&
+      (!disk || disks === 1 || !!problem.attributes.disk_critical_sources?.includes?.(disk)), entityId: fullest?.[0] || ids.used_percent[0] || ids.problem || null};
 }
 // Automatic backups from the integration: null without the backup integration.
 function smonBackup(hass) {
@@ -2960,7 +2963,7 @@ function smonSummary(hass, config = {}, snapshot = null, state = null) {
   } else if (data.free) secondary = data.free;
   else if (data.reason) secondary = data.reason;
   const error = (pct !== null && pct >= 90) || (days !== null && days < 30) || backup?.failed === true || data.critical === true;
-  const warn = data.blocked || (pct !== null && pct >= 80) || (days !== null && days < 60);
+  const warn = data.blocked && !data.calm || (pct !== null && pct >= 80) || (days !== null && days < 60);
   const level = error ? 'error' : warn ? 'warn' : pct === null ? 'idle' : 'ok';
   let value;
   if (pct !== null) value = format.number(pct) + '%';
@@ -3322,7 +3325,7 @@ class HAStorageMonitor extends HTMLElement {
   _backAgain(live, now) {
     if (!live || !this._usesNativeStorage()) { this._backTries = 0; this._backAt = 0; return false; }
     // Only a successful read starts the counting again (_loadNativeStorageData).
-    if (this._nativeWire || !this._backendMissing() || now < (this._backAt || 0)) return false;
+    if (this._nativeReading() || !this._backendMissing() || now < (this._backAt || 0)) return false;
     this._backTries = (this._backTries || 0) + 1;
     const delay = Math.min(120000, 5000 * 2 ** (this._backTries - 1));
     this._backAt = now + delay; this._wakeAfter(delay);
@@ -3423,7 +3426,7 @@ class HAStorageMonitor extends HTMLElement {
     if (reason === 'integration_required') return this._label('Home Assistant does not answer for Storage Monitor. Install the integration, then add or enable it in Settings → Devices & services.', 'Home Assistant nie odpowiada na zapytania Storage Monitora. Zainstaluj integrację, a potem dodaj ją lub włącz w menu Ustawienia → Urządzenia oraz usługi.');
     if (reason === 'stale') return this._label('The latest filesystem measurement is too old. Refresh to check the source.', 'Ostatni pomiar systemu plików jest zbyt stary. Odśwież, aby sprawdzić źródło.');
     if (reason === 'access_denied') return this._label('Home Assistant denied access. An active administrator is required.', 'Home Assistant odmówił dostępu. Wymagany jest aktywny administrator.');
-    if (reason === 'timeout') return this._label('The read timed out. Wait for the pending request, then refresh.', 'Przekroczono czas odczytu. Poczekaj na zakończenie zapytania, potem odśwież.');
+    if (reason === 'timeout') return this._label('The read timed out. Refresh to try again.', 'Przekroczono czas odczytu. Odśwież, aby spróbować ponownie.');
     if (reason) return this._label('The filesystem measurement is unavailable. Refresh to check again.', 'Pomiar systemu plików jest niedostępny. Odśwież, aby sprawdzić ponownie.');
     return this._label('Storage Monitor measurements · filesystems visible to the HA process. Category sizes are not measured.', 'Pomiary Storage Monitor · systemy plików widoczne dla procesu HA. Rozmiary kategorii nie są mierzone.') +
       this._nativeSampleAge(measured);
@@ -3524,8 +3527,12 @@ class HAStorageMonitor extends HTMLElement {
     if (focused) picker?.focus({preventScroll: true});
   }
 
+  // The read in progress. One that timed out, or belongs to an earlier
+  // connection or choice, may never end: it holds nothing up and its answer is ignored.
+  _nativeReading() { return this._nativeWireEpoch === this._storageEpoch ? this._nativeWire || null : null; }
+
   _loadNativeStorageData({ background = false } = {}) {
-    if (this._nativeWire) return this._nativeWire;
+    if (this._nativeReading()) return this._nativeWire;
     const hass = this._hass, connection = hass?.connection, userId = hass?.user?.id;
     if (!this.isConnected || this._detached || hass?.user?.is_admin !== true || hass.user.is_active === false || !this._storageOnline()) return Promise.resolve();
     let key = this._storageContextKey();
@@ -3586,7 +3593,7 @@ class HAStorageMonitor extends HTMLElement {
       this._nativeWire = null;
       if (current()) { this._loading = false; this._updateContent(); this._doUpdateContent(); }
     });
-    this._nativeWire = pending;
+    this._nativeWire = pending; this._nativeWireEpoch = epoch;
     return pending;
   }
 
@@ -4894,6 +4901,7 @@ class HAStorageMonitor extends HTMLElement {
     }
     const choice = this._nativeSourceChoice(), entities = smonEntitySnapshot(this._hass, choice);
     if (!entities.disks) return null;
+    if (entities.outdated) return {...blocked('Storage Monitor is being updated', 'Trwa aktualizacja Storage Monitora'), calm: true};
     if (choice) return entities.missing ? blocked('The disk chosen for this card is not available', 'Dysk wybrany dla tej karty jest niedostępny') : entities;
     return entities.disks > 1 ? blocked('No disk is chosen for this card', 'Dla tej karty nie wybrano dysku') : null;
   }
@@ -4913,6 +4921,8 @@ class HAStorageMonitor extends HTMLElement {
       const native = this._usesNativeStorage(), choice = native ? this._nativeSourceChoice() : undefined, entities = smonEntitySnapshot(this._hass, choice);
       const other = native ? !choice && entities.disks > 1 : this._hasCapacitySelection();
       if (entities.pct !== null && !other) return {...entities, actions};
+      if (entities.outdated && !this._loading) return {pct: null, blocked: true, value: s.qualityLabel,
+        reason: this._label('Restart Home Assistant to finish the update', 'Uruchom ponownie Home Assistant, aby dokończyć aktualizację'), actions};
       // Without the integration and without Supervisor no measurement will come, so do not say "Waiting".
       const final = s.status === 'error' || !this._storageOnline() || (s.d?.noSupervisor && this._needsIntegration());
       return {pct: null, value: final ? s.qualityLabel : '', reason: s.reason, actions};
