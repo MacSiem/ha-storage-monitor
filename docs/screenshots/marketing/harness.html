@@ -150,7 +150,9 @@
     locale: { language: 'en', number_format: 'language', time_format: '24', date_format: 'language', time_zone: 'server' },
     themes: { darkMode: theme === 'dark' },
     config: { version: '2026.12.3', components, location_name: 'Home', time_zone: 'Europe/London', unit_system: { length: 'km' } },
-    states: {}, entities: {}, devices: {}, areas: {}, services: {},
+    // The Integration measures the Recorder database.
+    states: { 'sensor.storage_monitor_database_size': { state: '4710.4', attributes: { unit_of_measurement: 'MiB', device_class: 'data_size', engine: 'sqlite' } } },
+    entities: { 'sensor.storage_monitor_database_size': { entity_id: 'sensor.storage_monitor_database_size', platform: 'ha_storage_monitor', translation_key: 'database_size' } }, devices: {}, areas: {}, services: {},
     connection,
     callWS: async (msg) => {
       const t = String(msg && msg.type || '');

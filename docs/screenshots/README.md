@@ -10,6 +10,7 @@ looks; they are not test evidence.
 - `card-history-*-5.4.7.png`: Measured history with the Integration, 480 px wide.
 - `marketing/0*.png` and the images above are taken with `marketing/shots.json`;
   the `showcase-*` files and `banner.png` are composed from them.
+  The banner uses the overview from the gauge down.
 
 Long views are cut at the bottom. Harness parameters: `theme`, `mode`
 (`native` for the Integration) and `width`.

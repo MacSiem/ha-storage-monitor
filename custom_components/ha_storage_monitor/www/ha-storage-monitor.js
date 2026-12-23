@@ -3268,7 +3268,6 @@ class HAStorageMonitor extends HTMLElement {
     this._trendStale = false;
     this._trendEpoch = 0;
     this._trendWire = null;
-    this._trendTimer = null;
     this._trendDeadlineMs = 15000;
     this._trendConnection = null;
     this._trendListenersBound = false;
@@ -3610,7 +3609,7 @@ class HAStorageMonitor extends HTMLElement {
       this._hass?.user?.id === hass.user.id && this._hass.user.is_admin === true && this._hass.user.is_active !== false &&
       this._storageOnline() && this._trendEpoch === epoch && this._trendContextKey() === key;
     this._trendState = 'loading'; this._trendStale = Boolean(this._trendResult); this._trendErrorKey = null;
-    this._trendTimer = setTimeout(() => { if (current()) { this._cancelStorageHistory('timeout', false); this._paintTrend(); } }, this._trendDeadlineMs);
+    const timer = setTimeout(() => this._endStorageHistory(pending, current()), this._trendDeadlineMs);
     const pending = Promise.resolve().then(async () => {
       let complete = null, offset = 0, queries = 0;
       const rows = [];
@@ -3643,10 +3642,9 @@ class HAStorageMonitor extends HTMLElement {
         error?.code === 'unknown_command' ? 'unsupported' : 'error', error?.code === 'unauthorized');
       if (this._trendErrorKey === 'not_loaded') { this._nativeError = 'not_loaded'; this._doUpdateContent(); }
     }).finally(() => {
+      clearTimeout(timer);
       if (this._trendWire !== pending) return;
       this._trendWire = null;
-      if (this._trendTimer !== null) clearTimeout(this._trendTimer);
-      this._trendTimer = null;
       if (this.isConnected) this._paintTrend();
     });
     this._trendWire = pending; this._paintTrend(); return pending;
@@ -3684,8 +3682,7 @@ class HAStorageMonitor extends HTMLElement {
 
   _cancelStorageHistory(state = 'not_checked', clear = true) {
     this._trendEpoch++;
-    if (this._trendTimer !== null) clearTimeout(this._trendTimer);
-    this._trendTimer = null;
+    if (state === 'offline') this._trendWire = null; // its answer cannot come any more
     this._trendState = state;
     if (clear) {
       this._trendResult = null;
@@ -3693,8 +3690,16 @@ class HAStorageMonitor extends HTMLElement {
       this._trendPage = 0;
       this._trendStale = false;
     } else this._trendStale = Boolean(this._trendResult);
-    // A deadline/context cancellation does not cancel HA's callWS. The wire
-    // stays occupied until settlement; no overlapping replacements or retries.
+    // Cancelling does not cancel HA's callWS. The wire stays occupied until the
+    // answer, the deadline or a lost connection; no overlapping requests, no retries.
+  }
+
+  // The deadline: a request that may never end no longer holds up the next one.
+  _endStorageHistory(pending, current) {
+    if (this._trendWire !== pending) return;
+    this._trendWire = null;
+    if (current) this._cancelStorageHistory('timeout', false);
+    if (this.isConnected) this._paintTrend();
   }
 
   _bindTrendConnection() {
@@ -3704,7 +3709,7 @@ class HAStorageMonitor extends HTMLElement {
         this._trendConnection.removeEventListener('ready', this._trendReadyHandler);
         this._trendConnection.removeEventListener('disconnected', this._trendDisconnectHandler);
       }
-      if (this._trendConnection) this._cancelStorageHistory();
+      if (this._trendConnection) { this._cancelStorageHistory(); this._trendWire = null; }
       this._trendListenersBound = false;
       this._trendConnection = connection;
       this._trendReady = connection?.connected === true;
@@ -3944,9 +3949,7 @@ class HAStorageMonitor extends HTMLElement {
       this._hass?.connection === connection && this._hass?.callWS === callWS && connection.connected === true &&
       this._trendReady && this._trendOnline && navigator.onLine !== false &&
       this._trendEpoch === epoch && this._trendContextKey() === key;
-    this._trendTimer = setTimeout(() => {
-      if (current()) { this._cancelStorageHistory('timeout', false); this._paintTrend(); }
-    }, this._trendDeadlineMs);
+    const timer = setTimeout(() => this._endStorageHistory(pending, current()), this._trendDeadlineMs);
     const pending = Promise.resolve().then(async () => {
       const merged = Object.fromEntries(entityIds.map(id => [id, []]));
       let count = 0, queries = 0, rejected = 0, capped = false, completedUntil = start;
@@ -3992,10 +3995,9 @@ class HAStorageMonitor extends HTMLElement {
       const state = error?.code === 'unauthorized' ? 'access_denied' : error?.code === 'unknown_command' ? 'unsupported' : 'error';
       this._cancelStorageHistory(state, state === 'access_denied');
     }).finally(() => {
+      clearTimeout(timer);
       if (this._trendWire !== pending) return;
       this._trendWire = null;
-      if (this._trendTimer !== null) clearTimeout(this._trendTimer);
-      this._trendTimer = null;
       if (this.isConnected) this._paintTrend();
     });
     this._trendWire = pending;
@@ -4043,7 +4045,7 @@ class HAStorageMonitor extends HTMLElement {
       unsupported: ['History requires Recorder/History and Core 2024.1 or newer. Check the configuration; retry explicitly.', 'Historia wymaga Recorder/History oraz Core 2024.1 lub nowszego. Sprawdź konfigurację; ponów ręcznie.'],
       setup: ['In the card editor, select existing used/capacity data-size sensors, name their filesystem and confirm the same scope. Sensors must already be recorded by Recorder.', 'W edytorze karty wybierz istniejące sensory rozmiaru: użycie/pojemność, nazwij system plików i potwierdź wspólny zakres. Sensory muszą być już zapisywane przez Recorder.'],
       offline: ['Connection unavailable. Reconnect, then refresh explicitly.', 'Połączenie niedostępne. Połącz ponownie, a potem odśwież ręcznie.'],
-      timeout: ['History deadline reached. Wait for the pending request to settle, then refresh.', 'Przekroczono czas pobierania. Poczekaj na zakończenie zapytania, potem odśwież.'],
+      timeout: ['The history read timed out. Refresh to try again.', 'Przekroczono czas pobierania historii. Odśwież, aby spróbować ponownie.'],
       error: ['History request failed. Refresh to retry.', 'Pobieranie historii nie powiodło się. Odśwież, aby ponowić.'],
     };
     return (labels[key] || labels.not_checked)[this._lang === 'pl' ? 1 : 0];

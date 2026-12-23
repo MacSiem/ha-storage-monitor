@@ -113,9 +113,30 @@ test('late results after source/role/connection/range/offline/unmount changes ar
   }finally{f.dom.window.close();}
  }
 });
-test('deadline retains occupied wire, ignores late result, ready never automatically retries',async()=>{
+test('one request until the deadline, then a new one on demand; the late result is ignored',async()=>{
+ const asked=[];const f=setup({ws:()=>new Promise(r=>asked.push(r))});const load=()=>f.card.shadowRoot.querySelector('.trend-load');try{
+  f.card._activeTab='trend';f.card._render();f.card._doUpdateContent();
+  f.card._trendDeadlineMs=30;const p=f.card._loadStorageHistory();await Promise.resolve();
+  for(const days of [30,7]){f.card._trendDays=days;f.card._syncTrendContext();assert.equal(f.card._loadStorageHistory(),p,'the range changed');}
+  assert.equal(asked.length,1);assert.equal(load().disabled,true);
+  await new Promise(r=>setTimeout(r,60));assert.equal(f.card._trendWire,null);assert.equal(load().disabled,false);
+  f.card._trendDeadlineMs=5000;f.card._loadStorageHistory();f.card._loadStorageHistory();await Promise.resolve();assert.equal(asked.length,2);
+  asked[0]({[ids[0]]:[state(8,Date.now()/1000-1)]});await p;assert.equal(f.card._trendState,'loading','the late answer');assert.equal(f.card._trendResult,null);assert.equal(asked.length,2);assert.ok(f.card._trendWire);
+ }finally{f.dom.window.close();}
+});
+for(const change of ['new','lost','offline'])test(`a history request lost with its connection does not hold up the next one (${change})`,async()=>{
+ const asked=[];const f=setup({ws:()=>new Promise(r=>asked.push(r))});try{
+  const p=f.card._loadStorageHistory();await Promise.resolve();assert.equal(asked.length,1);const w=f.dom.window;
+  if(change==='new')f.card.hass={...f.hass,connection:{...f.connection}};
+  if(change==='lost'){f.emit('disconnected');f.emit('ready');}
+  if(change==='offline'){w.dispatchEvent(new w.Event('offline'));w.dispatchEvent(new w.Event('online'));}
+  assert.equal(asked.length,1,'nothing by itself');assert.notEqual(f.card._loadStorageHistory(),p);await Promise.resolve();assert.equal(asked.length,2);
+  asked[0]({[ids[0]]:[state(8,Date.now()/1000-1)]});await p;assert.equal(f.card._trendState,'loading');assert.equal(f.card._trendResult,null);
+ }finally{f.dom.window.close();}
+});
+test('after the deadline ready never automatically retries',async()=>{
  let resolve,calls=0;const f=setup({ws:()=>{calls++;return new Promise(r=>resolve=r);}});try{
-  f.card._trendDeadlineMs=1;const p=f.card._loadStorageHistory();await new Promise(r=>setTimeout(r,8));assert.equal(f.card._trendState,'timeout');assert.equal(f.card._loadStorageHistory(),p);assert.equal(calls,1);
+  f.card._trendDeadlineMs=1;const p=f.card._loadStorageHistory();await new Promise(r=>setTimeout(r,8));assert.equal(f.card._trendState,'timeout');assert.equal(calls,1);
   f.emit('ready');assert.equal(calls,1);resolve({[ids[0]]:[state(8,Date.now()/1000-1)]});await p;assert.equal(f.card._trendResult,null);assert.equal(f.card._trendWire,null);
  }finally{f.dom.window.close();}
 });

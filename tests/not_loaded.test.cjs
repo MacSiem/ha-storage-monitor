@@ -685,3 +685,15 @@ for (const variant of SIZES) for (const dropped of [true, false]) test(`${droppe
     assert.match(shown(f), /55/); assert.doesNotMatch(shown(f), /40/);
   } finally { f.close(); }
 });
+
+test('a history request of the integration that never ends does not hold up the next one', async () => {
+  const asked = [], f = await setup({ config: { default_tab: 'trend' }, ws: message => message.type.endsWith('/history')
+    ? new Promise(resolve => asked.push(resolve)) : Promise.resolve(status()) }).mount();
+  try {
+    f.card._trendDeadlineMs = 20; f.card._loadStorageHistory(); f.card._loadStorageHistory(); await f.settle();
+    assert.equal(asked.length, 1);
+    await slowly(40); assert.equal(f.card._trendState, 'timeout'); await f.set(live()); assert.equal(asked.length, 1, 'nothing by itself');
+    f.card._trendDeadlineMs = 5000; f.card._loadStorageHistory(); await f.settle(); assert.equal(asked.length, 2);
+    asked[0]({}); await f.settle(); assert.equal(f.card._trendState, 'loading', 'the late answer is ignored');
+  } finally { f.close(); }
+});
