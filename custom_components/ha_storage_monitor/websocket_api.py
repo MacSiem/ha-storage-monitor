@@ -75,7 +75,8 @@ async def _serve(hass, connection, msg, kind):
             associations = associate_system_monitor(
                 [item["mountpoint"] for item in inventory], registry.entities.values(), entries, slugify)
             result = {"schema_version": 1, "sources": [
-                {**item, "system_monitor": associations[item["mountpoint"]]}
+                {**{key: value for key, value in item.items() if key != "filesystem_id"},
+                 "system_monitor": associations[item["mountpoint"]]}
                 for item in inventory]}
         result["entry_id"] = coordinator.entry.entry_id
     except (RuntimeUnavailable, SourceUnavailable, OSError, ValueError) as err:

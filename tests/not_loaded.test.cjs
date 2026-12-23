@@ -210,7 +210,8 @@ test('the card adds no tint of its own over the shared card layout', () => {
 
 // ---- 5.4.7, second round: a new, enabled, disabled or never added integration ----
 const SIZES = ['full', 'button', 'tile', 'compact'];
-const shown = f => (f.root().querySelector('#content') || f.root().querySelector('.hat-l')).textContent.replace(/\s+/g, ' ').trim();
+const shown = f => (f.root().querySelector('#content') || f.root().querySelector('.hat-l')).textContent.replace(/\s+/g, ' ').trim()
+  .replace(/\d{1,2}:\d{2}/g, 'hh:mm'); // "7:40" is not the 40 % that some tests look for
 const openLabel = f => f.root().getElementById('storage-open-full')?.getAttribute('aria-label') || '';
 const statusReads = f => f.calls.filter(type => type === 'ha_storage_monitor/status').length;
 const entryReads = f => f.calls.filter(type => type === 'config_entries/get').length;
@@ -557,12 +558,12 @@ for (const [name, entries, words] of WHY) for (const language of ['en', 'pl']) f
   });
 }
 
-test('the question about the entry: a failed answer keeps the card as it was and is repeated ever more rarely', async () => {
+test('the question about the entry: a failed answer is said and the question is repeated ever more rarely', async () => {
   const f = bare({ admin: false }, new Error('offline'));
   f.hass.config = { ...f.hass.config, components: ['hassio'] }; await f.mount(); await f.settle();
   const now = f.dom.window.Date.now, start = now();
   try {
-    assert.match(shown(f), /Administrator access required/);
+    assert.match(shown(f), /Home Assistant did not answer whether Storage Monitor is running/);
     let at = start; f.dom.window.Date.now = () => at;
     for (let second = 0; second < 600; second++) { at = start + second * 1000; f.card.hass = { ...f.hass }; if (second % 5 === 0) await f.settle(); }
     assert.ok(entryReads(f) >= 4 && entryReads(f) <= 12, `${entryReads(f)} questions in 10 minutes`);

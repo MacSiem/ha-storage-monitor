@@ -92,6 +92,12 @@ class ForecastTests(unittest.TestCase):
         self.assertEqual(result["coverage"]["successful_slots"], 2)
         self.assertEqual(result["reason"], "low_coverage")
 
+    def test_readings_a_few_seconds_early_or_late_do_not_lower_the_coverage(self):
+        samples = [Sample.from_dict(dict(p.to_dict(), measured_at=p.measured_at + (20 if i % 2 else 0) + (5 if i == 0 else 0)))
+                   for i, p in enumerate(regular())]
+        coverage = forecast(samples, now=samples[-1].measured_at)["coverage"]
+        self.assertEqual(coverage["successful_slots"], coverage["expected_slots"])
+
     def test_coverage_and_gap_thresholds(self):
         samples = [p for i, p in enumerate(regular()) if i not in (10, 11)]
         self.assertIsNone(forecast(samples, now=BASE+DAY)["reason"])

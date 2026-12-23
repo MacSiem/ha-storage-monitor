@@ -38,10 +38,20 @@
 - A household member whose card opens while the integration is disabled no longer reads that it is not set up: the card waits for Home Assistant's answer and then says why there is no data.
 - On a Polish card add-on and integration states, how an integration was added and the backup type are Polish words instead of codes such as *started*, *loaded* or *partial*. English shows the codes without underscores. The tab is now called *Dodatki (aplikacje) i integracje*.
 - The card builds the date and number formats once, not with every state change in Home Assistant.
+- A damaged notification memory is no longer overwritten without a trace: the file is kept with `.corrupt` in its name and the log says so. If it cannot be read for a moment, nothing is sent or written until it can. A file restored while the integration runs is read too.
+- A disk that is unselected in the options and selected again gets its old ID, sensors and history back. Before, it got new sensors ending in `_2`, and the old ones stopped. Nothing is deleted: if you already have such a second set, the present one goes on.
+- A disk that comes back under another device number (USB plugged in again, network share mounted again) keeps its ID and history, and the forecast starts again. Another disk in the same place does not get the old history; the README says how far this can be recognised.
+- One slow disk no longer makes the other disks miss every second measurement, and readings a few seconds early or late no longer lower the coverage of the forecast.
+- The history is prepared and checked outside the main loop of Home Assistant, so a long history does not hold it up.
+- When the clock of the phone or computer is corrected while the card is open, the card reads again at once. All ages and times in the card now use the Home Assistant clock, also the last backup and the first forecast.
+- A household member without a connection reads *Offline* instead of *Loading…*. When Home Assistant does not answer whether the integration is running, the card says that, not *Administrator only*.
+- On Home Assistant OS and Supervised a complete reading now says *Success*. It always said *Partial* as soon as one add-on was installed, because Home Assistant does not report add-on sizes, and on Supervised because there is no system version. The card says so and no longer asks up to 30 add-ons for a size none of them has.
+- On narrow cards the explanations for household members use the whole width, a tile shows a long name in two lines, the labels in the overview start at one line, and small parts of the size bar have no cut-off icon.
+- Polish texts say *pulpit* instead of *dashboard*, and English texts say *Add-ons* everywhere.
 
 **Changed**
 
-- Going back to 5.4.6: it cannot read the new notification memory, so a problem that still lasts is sent to phones once more.
+- Going back to 5.4.6: it cannot read the new notification memory, so a problem that still lasts is sent to phones once more. The history, the selected disks and their sensors stay; when 5.4.6 saves its options, it forgets which disks were unselected before.
 - The *custom_components* folder is now described as *Custom integrations* (before: *HACS Components*).
 - Updated the card sizes: warning and error states tint the card background, the compact size keeps its height, and a cut-off name shows in full on hover.
 

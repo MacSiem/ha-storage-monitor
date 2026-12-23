@@ -310,15 +310,15 @@ function createDashboardPlacementV53({host, getHass, getCardConfig,
     });
   }
   const messages = {
-    select: ['Choose an existing dashboard.', 'Wybierz istniejący dashboard.'],
+    select: ['Choose an existing dashboard.', 'Wybierz istniejący pulpit.'],
     loading: ['Loading…', 'Wczytywanie…'],
     ready: ['Preview only. Add saves this card to the selected place.', 'To podgląd. Dodaj zapisze kartę w wybranym miejscu.'],
     saving: ['Saving once and checking the result…', 'Jednorazowy zapis i sprawdzanie wyniku…'],
-    confirmed: ['Save confirmed. Undo is available while nobody changes this dashboard.', 'Zapis potwierdzony. Cofnij jest dostępne, dopóki nikt nie zmieni tego dashboardu.'],
+    confirmed: ['Save confirmed. Undo is available while nobody changes this dashboard.', 'Zapis potwierdzony. Cofnij jest dostępne, dopóki nikt nie zmieni tego pulpitu.'],
     undone: ['Original configuration restored and confirmed.', 'Przywrócenie pierwotnej konfiguracji potwierdzone.'],
-    conflict: ['Dashboard changed. Nothing was overwritten. Reopen to review the current version.', 'Dashboard zmienił się. Niczego nie nadpisano. Otwórz ponownie, aby sprawdzić bieżącą wersję.'],
+    conflict: ['Dashboard changed. Nothing was overwritten. Reopen to review the current version.', 'Pulpit zmienił się. Niczego nie nadpisano. Otwórz ponownie, aby sprawdzić bieżącą wersję.'],
     unconfirmed: ['Save unconfirmed. Do not repeat Add. Check the result using read only.', 'Zapis niepotwierdzony. Nie powtarzaj Dodaj. Sprawdź wynik przez sam odczyt.'],
-    error: ['Cannot load or compare the dashboard. Reopen to review it.', 'Nie można wczytać lub porównać dashboardu. Otwórz ponownie, aby go sprawdzić.'],
+    error: ['Cannot load or compare the dashboard. Reopen to review it.', 'Nie można wczytać lub porównać pulpitu. Otwórz ponownie, aby go sprawdzić.'],
     readonly: ['Read-only here: YAML, strategy, occupied Panel or unsupported layout. Use the native HA editor.', 'Tutaj tylko odczyt: YAML, strategia, zajęty Panel lub nieobsługiwany układ. Użyj natywnego edytora HA.'],
     previewerror: ['Card preview unavailable. Add is disabled.', 'Podgląd karty jest niedostępny. Dodaj jest wyłączone.']
   };
@@ -338,11 +338,11 @@ function createDashboardPlacementV53({host, getHass, getCardConfig,
     const s = session;
     if (!s || !dialog || !current(s)) return;
     const q = selector => dialog.querySelector(selector);
-    q('h2').textContent = text('Add to dashboard', 'Dodaj do dashboardu');
-    q('[data-label-dashboard]').textContent = text('Dashboard', 'Dashboard');
+    q('h2').textContent = text('Add to dashboard', 'Dodaj do pulpitu');
+    q('[data-label-dashboard]').textContent = text('Dashboard', 'Pulpit');
     q('[data-label-view]').textContent = text('View', 'Widok'); q('[data-label-section]').textContent = text('Section', 'Sekcja');
     q('[data-preview-label]').textContent = text('Card preview (destination layout may resize it)', 'Podgląd karty (układ miejsca docelowego może zmienić rozmiar)');
-    q('[data-limit]').textContent = (cancelledWrite ? text('A previous save was cancelled while pending and may have completed. Inspect the dashboard in HA before another Add. ', 'Poprzedni zapis anulowano w trakcie i mógł się zakończyć. Przed kolejnym Dodaj sprawdź dashboard w HA. ') : '') + text('You can undo this addition until this window closes.', 'Możesz cofnąć dodanie karty do zamknięcia tego okna.');
+    q('[data-limit]').textContent = (cancelledWrite ? text('A previous save was cancelled while pending and may have completed. Inspect the dashboard in HA before another Add. ', 'Poprzedni zapis anulowano w trakcie i mógł się zakończyć. Przed kolejnym Dodaj sprawdź pulpit w HA. ') : '') + text('You can undo this addition until this window closes.', 'Możesz cofnąć dodanie karty do zamknięcia tego okna.');
     q('[role=status]').textContent = text(...messages[s.status]);
     const selected = s.dashboards.findIndex(d => d.url_path === s.target);
     options(q('[data-dashboard]'), [['',text('Choose…','Wybierz…')],...s.dashboards.map((d,i)=>[String(i),d.title])], selected < 0 ? '' : selected);
@@ -359,7 +359,7 @@ function createDashboardPlacementV53({host, getHass, getCardConfig,
     q('[data-reconcile]').textContent = text('Check result (read only)','Sprawdź wynik (tylko odczyt)');
     q('[data-reconcile]').hidden = !s.tx || !!s.tx.confirmed; q('[data-reconcile]').disabled = running || s.writing;
     q('[data-cancel]').textContent = text('Cancel','Anuluj');
-    const native = q('[data-native]'); native.textContent = text('Open dashboard in Home Assistant','Otwórz dashboard w Home Assistant');
+    const native = q('[data-native]'); native.textContent = text('Open dashboard in Home Assistant','Otwórz pulpit w Home Assistant');
     native.hidden = s.target === undefined;
     native.setAttribute('href', s.target === undefined ? '/lovelace' : `/${s.target || 'lovelace'}`);
   }
@@ -408,7 +408,7 @@ dialog[data-ha-tools-placement]{box-sizing:border-box;width:min(640px,calc(100vw
         if (!current(s, intent)) return;
         if (!Array.isArray(result)) throw Error('invalid_dashboards');
         const mode = getHass()?.panels?.lovelace?.config?.mode;
-        const list = mode === 'storage' || mode === 'yaml' ? [{url_path:null,title:text('Default dashboard','Domyślny dashboard'),mode}] : [];
+        const list = mode === 'storage' || mode === 'yaml' ? [{url_path:null,title:text('Default dashboard','Domyślny pulpit'),mode}] : [];
         for (const d of result) if (object(d) && typeof d.url_path === 'string' && pathOK(d.url_path) && !list.some(v=>v.url_path===d.url_path)) {
           list.push({url_path:d.url_path,title:typeof d.title === 'string' ? d.title : d.url_path,mode:d.mode});
         }

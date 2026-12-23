@@ -2552,15 +2552,15 @@ function createDashboardPlacementV53({host, getHass, getCardConfig,
     });
   }
   const messages = {
-    select: ['Choose an existing dashboard.', 'Wybierz istniejący dashboard.'],
+    select: ['Choose an existing dashboard.', 'Wybierz istniejący pulpit.'],
     loading: ['Loading…', 'Wczytywanie…'],
     ready: ['Preview only. Add saves this card to the selected place.', 'To podgląd. Dodaj zapisze kartę w wybranym miejscu.'],
     saving: ['Saving once and checking the result…', 'Jednorazowy zapis i sprawdzanie wyniku…'],
-    confirmed: ['Save confirmed. Undo is available while nobody changes this dashboard.', 'Zapis potwierdzony. Cofnij jest dostępne, dopóki nikt nie zmieni tego dashboardu.'],
+    confirmed: ['Save confirmed. Undo is available while nobody changes this dashboard.', 'Zapis potwierdzony. Cofnij jest dostępne, dopóki nikt nie zmieni tego pulpitu.'],
     undone: ['Original configuration restored and confirmed.', 'Przywrócenie pierwotnej konfiguracji potwierdzone.'],
-    conflict: ['Dashboard changed. Nothing was overwritten. Reopen to review the current version.', 'Dashboard zmienił się. Niczego nie nadpisano. Otwórz ponownie, aby sprawdzić bieżącą wersję.'],
+    conflict: ['Dashboard changed. Nothing was overwritten. Reopen to review the current version.', 'Pulpit zmienił się. Niczego nie nadpisano. Otwórz ponownie, aby sprawdzić bieżącą wersję.'],
     unconfirmed: ['Save unconfirmed. Do not repeat Add. Check the result using read only.', 'Zapis niepotwierdzony. Nie powtarzaj Dodaj. Sprawdź wynik przez sam odczyt.'],
-    error: ['Cannot load or compare the dashboard. Reopen to review it.', 'Nie można wczytać lub porównać dashboardu. Otwórz ponownie, aby go sprawdzić.'],
+    error: ['Cannot load or compare the dashboard. Reopen to review it.', 'Nie można wczytać lub porównać pulpitu. Otwórz ponownie, aby go sprawdzić.'],
     readonly: ['Read-only here: YAML, strategy, occupied Panel or unsupported layout. Use the native HA editor.', 'Tutaj tylko odczyt: YAML, strategia, zajęty Panel lub nieobsługiwany układ. Użyj natywnego edytora HA.'],
     previewerror: ['Card preview unavailable. Add is disabled.', 'Podgląd karty jest niedostępny. Dodaj jest wyłączone.']
   };
@@ -2580,11 +2580,11 @@ function createDashboardPlacementV53({host, getHass, getCardConfig,
     const s = session;
     if (!s || !dialog || !current(s)) return;
     const q = selector => dialog.querySelector(selector);
-    q('h2').textContent = text('Add to dashboard', 'Dodaj do dashboardu');
-    q('[data-label-dashboard]').textContent = text('Dashboard', 'Dashboard');
+    q('h2').textContent = text('Add to dashboard', 'Dodaj do pulpitu');
+    q('[data-label-dashboard]').textContent = text('Dashboard', 'Pulpit');
     q('[data-label-view]').textContent = text('View', 'Widok'); q('[data-label-section]').textContent = text('Section', 'Sekcja');
     q('[data-preview-label]').textContent = text('Card preview (destination layout may resize it)', 'Podgląd karty (układ miejsca docelowego może zmienić rozmiar)');
-    q('[data-limit]').textContent = (cancelledWrite ? text('A previous save was cancelled while pending and may have completed. Inspect the dashboard in HA before another Add. ', 'Poprzedni zapis anulowano w trakcie i mógł się zakończyć. Przed kolejnym Dodaj sprawdź dashboard w HA. ') : '') + text('You can undo this addition until this window closes.', 'Możesz cofnąć dodanie karty do zamknięcia tego okna.');
+    q('[data-limit]').textContent = (cancelledWrite ? text('A previous save was cancelled while pending and may have completed. Inspect the dashboard in HA before another Add. ', 'Poprzedni zapis anulowano w trakcie i mógł się zakończyć. Przed kolejnym Dodaj sprawdź pulpit w HA. ') : '') + text('You can undo this addition until this window closes.', 'Możesz cofnąć dodanie karty do zamknięcia tego okna.');
     q('[role=status]').textContent = text(...messages[s.status]);
     const selected = s.dashboards.findIndex(d => d.url_path === s.target);
     options(q('[data-dashboard]'), [['',text('Choose…','Wybierz…')],...s.dashboards.map((d,i)=>[String(i),d.title])], selected < 0 ? '' : selected);
@@ -2601,7 +2601,7 @@ function createDashboardPlacementV53({host, getHass, getCardConfig,
     q('[data-reconcile]').textContent = text('Check result (read only)','Sprawdź wynik (tylko odczyt)');
     q('[data-reconcile]').hidden = !s.tx || !!s.tx.confirmed; q('[data-reconcile]').disabled = running || s.writing;
     q('[data-cancel]').textContent = text('Cancel','Anuluj');
-    const native = q('[data-native]'); native.textContent = text('Open dashboard in Home Assistant','Otwórz dashboard w Home Assistant');
+    const native = q('[data-native]'); native.textContent = text('Open dashboard in Home Assistant','Otwórz pulpit w Home Assistant');
     native.hidden = s.target === undefined;
     native.setAttribute('href', s.target === undefined ? '/lovelace' : `/${s.target || 'lovelace'}`);
   }
@@ -2650,7 +2650,7 @@ dialog[data-ha-tools-placement]{box-sizing:border-box;width:min(640px,calc(100vw
         if (!current(s, intent)) return;
         if (!Array.isArray(result)) throw Error('invalid_dashboards');
         const mode = getHass()?.panels?.lovelace?.config?.mode;
-        const list = mode === 'storage' || mode === 'yaml' ? [{url_path:null,title:text('Default dashboard','Domyślny dashboard'),mode}] : [];
+        const list = mode === 'storage' || mode === 'yaml' ? [{url_path:null,title:text('Default dashboard','Domyślny pulpit'),mode}] : [];
         for (const d of result) if (object(d) && typeof d.url_path === 'string' && pathOK(d.url_path) && !list.some(v=>v.url_path===d.url_path)) {
           list.push({url_path:d.url_path,title:typeof d.title === 'string' ? d.title : d.url_path,mode:d.mode});
         }
@@ -2741,10 +2741,15 @@ const smonNotLoaded = hass => smonEntitiesState(hass) === 'restored';
 // Integrations are still being set up: a missing one is not a fault yet.
 const smonStarting = hass => ['NOT_RUNNING', 'STARTING'].includes(hass?.config?.state);
 const smonStartingText = pl => pl ? 'Home Assistant się uruchamia' : 'Home Assistant is starting';
-// Why the integration gives nothing: 'starting', 'disabled', 'absent' (not set up) or 'not_loaded'.
+// Why the integration gives nothing: 'starting', 'disabled', 'absent' (not set up), 'not_loaded',
+// or for household members 'offline' and 'unanswered' (Home Assistant did not say which it is).
 function smonStateText(hass, state, pl) {
   const admin = hass?.user?.is_admin === true && hass.user.is_active !== false;
   if (state === 'starting') return smonStartingText(pl);
+  if (state === 'offline') return pl ? 'Brak połączenia z Home Assistant. Dane wrócą same po ponownym połączeniu.'
+    : 'No connection to Home Assistant. The data comes back by itself after reconnecting.';
+  if (state === 'unanswered') return pl ? 'Home Assistant nie odpowiedział, czy Storage Monitor działa. Karta sama zapyta ponownie.'
+    : 'Home Assistant did not answer whether Storage Monitor is running. The card asks again by itself.';
   if (state === 'disabled') return admin
     ? (pl ? 'Storage Monitor jest wyłączony. W menu Ustawienia → Urządzenia oraz usługi włącz integrację „Storage Monitor”.'
       : 'Storage Monitor is disabled. In Settings → Devices & services, enable “Storage Monitor”.')
@@ -2785,8 +2790,42 @@ const smonAskBackend = async (hass, ask, type, entryId) => {
   }
 };
 const smonBackendErrorText = (hass, key, pl) => key === 'not_loaded' ? smonNotLoadedText(hass, pl) : SMON_BACKEND_ERRORS[key]?.[pl ? 1 : 0] || '';
-// The integration's reading times are on Home Assistant's clock, and the phone's
-// may be off: ages are counted on the clock that dated the answer.
+// Every time Home Assistant gives is on its own clock, and the phone's may be off
+// or be corrected while the card is open. So there is one "now" for every age:
+// smonNow(hass), Home Assistant's clock as far as its answers and states tell.
+const SMON_CLOCK_JUMP_MS = 60000;
+const _smonClocks = new WeakMap(), _smonNoConnection = {};
+function smonClock(hass) {
+  const owner = hass?.connection && typeof hass.connection === 'object' ? hass.connection : _smonNoConnection;
+  if (!_smonClocks.has(owner)) _smonClocks.set(owner, {skew: 0, answered: false, jumps: 0, base: Date.now() - performance.now(), states: null, newest: '', seenAt: 0});
+  return _smonClocks.get(owner);
+}
+const smonNow = hass => Date.now() + smonClock(hass).skew;
+// The integration dated its answer: the most exact source.
+function smonLearnClock(hass, readAt) {
+  if (Number.isFinite(readAt)) Object.assign(smonClock(hass), {skew: smonClockSkew(hass, readAt), answered: true});
+}
+// With every `hass`. `jumps` grows when the phone's clock was set (or the phone
+// slept): Date.now() then moved and performance.now() did not.
+function smonWatchClock(hass) {
+  const clock = smonClock(hass), at = performance.now(), base = Date.now() - at, moved = base - clock.base;
+  clock.base = base;
+  if (Math.abs(moved) > SMON_CLOCK_JUMP_MS) { clock.skew -= moved; clock.jumps++; }
+  const states = hass?.states;
+  if (!states || states === clock.states) return clock;
+  let newest = clock.newest;
+  for (const id in states) { const updated = states[id]?.last_updated; if (typeof updated === 'string' && updated > newest) newest = updated; }
+  if (newest > clock.newest) {
+    const skew = Date.parse(newest) - Date.now();
+    // Home Assistant's clock is at least at its newest change. It is not much later when
+    // that change has just come, which is known only while the card follows the changes.
+    const live = clock.newest && at - clock.seenAt < SMON_CLOCK_JUMP_MS;
+    if (skew > clock.skew + SMON_CLOCK_SKEW_MS || (live && !clock.answered && skew < clock.skew - SMON_CLOCK_SKEW_MS)) clock.skew = skew;
+    clock.newest = newest;
+  }
+  clock.states = states; clock.seenAt = at;
+  return clock;
+}
 function smonClockSkew(hass, readAt) {
   const now = Date.now(), skew = readAt * 1000 - now;
   if (!Number.isFinite(skew)) return 0;
@@ -2842,6 +2881,7 @@ const SMON_LAYOUT = {
 };
 const SMON_SMALL_CSS = `:host{display:block;block-size:100%;font-family:var(--ha-font-family-body,var(--paper-font-body1_-_font-family,inherit))}
 #storage-small-surface{block-size:100%}
+.hat-l[data-variant=tile] .hat-l-name{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:16px;white-space:normal;overflow-wrap:anywhere}
 @container (max-width:239px){[data-smon-missing] .hat-l .hat-l-line .hat-l-value{display:none}[data-smon-missing] .hat-l[data-variant] .hat-l-line .hat-l-secondary{display:inline}[data-smon-missing] .hat-l .hat-l-line .hat-l-secondary::before{content:none}}`;
 let _smonPendingSource = null;
 
@@ -2884,7 +2924,7 @@ function smonBackup(hass) {
 // database_size, last_backup, problem); returns {value, why} or null when the
 // entity has a value. Household members get no administrator's instructions.
 const SMON_FIRST_ESTIMATE_MS = 24 * 3600000;
-function smonExplainUnknown(hass, key, state, now = Date.now()) {
+function smonExplainUnknown(hass, key, state, now = smonNow(hass)) {
   const pl = String(hass?.locale?.language || hass?.language || '').startsWith('pl');
   const t = (en, polish) => pl ? polish : en;
   const missing = !state || state.state === 'unavailable';
@@ -2977,6 +3017,8 @@ function smonSummary(hass, config = {}, snapshot = null, state = null) {
   const why = state || (data.notLoaded ? smonStarting(hass) ? 'starting' : 'not_loaded' : null);
   if (why === 'starting' || why === 'asking') return {icon:'mdi:harddisk', name, value:why === 'starting' ? smonStartingText(pl) : t('Loading…', 'Wczytywanie…'),
     secondary:'', state:'idle', actions:[]};
+  if (why === 'offline') return {icon:'mdi:harddisk', name, value:t('Offline', 'Brak połączenia'), secondary:'', state:'idle', actions:[]};
+  if (why === 'unanswered') return {icon:'mdi:harddisk', name, value:t('No data', 'Brak danych'), secondary:t('Home Assistant did not answer', 'Home Assistant nie odpowiedział'), state:'idle', actions:[]};
   if (why === 'absent') return {icon:'mdi:harddisk', name, value:t('No data', 'Brak danych'), secondary:t('Integration not set up', 'Integracja nieskonfigurowana'), state:'idle', actions:[]};
   if (why) return {icon:'mdi:harddisk-remove', name, value:t('Unavailable', 'Niedostępna'), secondary:why === 'disabled' ? t('Storage Monitor is disabled', 'Storage Monitor jest wyłączony')
     : t('Storage Monitor is not loaded', 'Storage Monitor nie jest załadowany'), state:'error', actions:[]};
@@ -2986,8 +3028,8 @@ function smonSummary(hass, config = {}, snapshot = null, state = null) {
   if (data.blocked) secondary = data.reason;
   else if (backup?.failed) secondary = t('Last backup failed', 'Ostatnia kopia nieudana');
   else if (backup?.last) {
-    const age = Math.max(0, Date.now() - Date.parse(backup.last));
-    secondary = Date.parse(backup.last) <= Date.now() + SMON_CLOCK_SKEW_MS && age < 20 * 3600000 ? t('Backups OK, last ', 'Kopie OK, ostatnia ') + format.clock(backup.last)
+    const now = smonNow(hass), age = Math.max(0, now - Date.parse(backup.last));
+    secondary = Date.parse(backup.last) <= now + SMON_CLOCK_SKEW_MS && age < 20 * 3600000 ? t('Backups OK, last ', 'Kopie OK, ostatnia ') + format.clock(backup.last)
       : t('Last backup ', 'Ostatnia kopia ') + format.date(backup.last, true);
   } else if (data.free) secondary = data.free;
   else if (data.reason) secondary = data.reason;
@@ -3084,6 +3126,13 @@ class HAStorageMonitor extends HTMLElement {
     const userId = hass?.user?.id;
     const authorityChanged = this._authorityAdmin !== admin || this._authorityUserId !== userId;
     this._hass = hass;
+    const jumps = smonWatchClock(hass).jumps;
+    if (this._clockJumps !== undefined && this._clockJumps !== jumps) {
+      // The phone's clock was set: every pause counted on it is void, so read at once.
+      this._lastDataFetch = this._lastRenderTime = this._backAt = 0; this._addonInfoCache = null;
+      if (this._entry) this._entry.next = 0;
+    }
+    this._clockJumps = jumps;
     if (authorityChanged) { this._nativeStatus = null; this._nativeSourceUuid = undefined; }
     this._authorityAdmin = admin;
     this._authorityUserId = userId;
@@ -3180,7 +3229,7 @@ class HAStorageMonitor extends HTMLElement {
         save: 'Zapisz',
         cancel: 'Anuluj',
         locale: 'pl-PL',
-        addonSizeNote: 'Rozmiary dodatk\u00F3w mog\u0105 nie by\u0107 dost\u0119pne na wszystkich instalacjach HA.',
+        addonSizeNote: 'Home Assistant nie podaje, ile miejsca zajmują dodatki.',
         sort: 'Sortuj:',
         size: 'Rozmiar',
         haConfig: 'Konfiguracja HA',
@@ -3224,7 +3273,7 @@ class HAStorageMonitor extends HTMLElement {
         save: 'Save',
         cancel: 'Cancel',
         locale: 'en-US',
-        addonSizeNote: 'Addon disk sizes may not be available on all HA installations.',
+        addonSizeNote: 'Home Assistant does not report how much space add-ons use.',
         sort: 'Sort:',
         size: 'Size',
         haConfig: 'HA Configuration',
@@ -3232,7 +3281,7 @@ class HAStorageMonitor extends HTMLElement {
         customIntegrations: 'Custom integrations',
         haInternal: 'HA Internal storage',
         backups: 'Backups',
-        addonData: 'Addon data',
+        addonData: 'Add-on data',
         sslCerts: 'SSL certificates',
         mediaFiles: 'Media files',
         sharedFolder: 'Shared folder',
@@ -3240,9 +3289,9 @@ class HAStorageMonitor extends HTMLElement {
         supervisorAccessRequired: 'Administrator access required',
         supervisorAccessRequiredDesc: 'Sign in with an administrator account to view disk, add-on and backup information.',
         requiresSupervisor: 'Requires Home Assistant OS / Supervised',
-        requiresSupervisorDesc: 'Storage Monitor requires the Supervisor API to read disk, addon, and backup information. Install HA OS or HA Supervised.',
+        requiresSupervisorDesc: 'Storage Monitor requires the Supervisor API to read disk, add-on, and backup information. Install HA OS or HA Supervised.',
         addons: 'Add-ons',
-        addon: 'Addon',
+        addon: 'Add-on',
         version: 'Version',
         integrations: 'Integrations',
         estStorage: 'Est. storage',
@@ -3256,7 +3305,7 @@ class HAStorageMonitor extends HTMLElement {
         estBreakdown: 'Estimated breakdown. Actual sizes may differ from supervisor API values.',
         disk: 'Disk:',
         integrationsDetected: 'integrations detected',
-        addonsText: 'addons',
+        addonsText: 'add-ons',
         description: 'Description',
       },
     };
@@ -3346,8 +3395,7 @@ class HAStorageMonitor extends HTMLElement {
       (!this._hasCapacitySelection() && components.includes('ha_storage_monitor') && !components.includes('hassio'));
   }
 
-  // Now on Home Assistant's clock, as far as the last answer of the integration tells.
-  _now() { return Date.now() + (this._usesNativeStorage() ? this._clockSkew || 0 : 0); }
+  _now() { return smonNow(this._hass); }
 
   _backendMissing() { return ['not_loaded', 'integration_required'].includes(this._nativeError); }
 
@@ -3372,7 +3420,8 @@ class HAStorageMonitor extends HTMLElement {
   }
 
   // Why the integration gives nothing here: 'starting', 'disabled', 'absent',
-  // 'not_loaded', 'asking' (a household member's first question is on its way)
+  // 'not_loaded'; for a household member also 'asking' (the first question is on
+  // its way), 'offline' and 'unanswered';
   // or null. Then no control that needs the integration can work.
   _integrationState() {
     const hass = this._hass, admin = this._isAdmin(), none = smonEntitiesState(hass) === 'none';
@@ -3388,8 +3437,9 @@ class HAStorageMonitor extends HTMLElement {
     if (broken) return 'not_loaded';
     // A household member's card does not say "not set up" before Home Assistant has answered.
     if (admin || known?.value) return null;
+    if (!this._storageOnline()) return 'offline';
     // Still unanswered after a failed try: without the integration among the components it is not running here.
-    if (known?.failures) return smonCardOnly(hass) && !hass.config.components.includes('hassio') ? 'not_loaded' : null;
+    if (known?.failures) return smonCardOnly(hass) && !hass.config.components.includes('hassio') ? 'not_loaded' : 'unanswered';
     return hass.connection && typeof hass.callWS === 'function' && hass.user && hass.user.is_active !== false ? 'asking' : null;
   }
 
@@ -3595,7 +3645,7 @@ class HAStorageMonitor extends HTMLElement {
         return Promise.resolve(hass.callWS(message));
       }, 'ha_storage_monitor/status', this._nativeEntryId());
       if (!current()) return;
-      this._clockSkew = smonClockSkew(this._hass, raw?.read_at);
+      smonLearnClock(this._hass, raw?.read_at);
       const checked = _StorageBackend.validateStatus(raw, {entryId: entry, nowMs: this._now()});
       if (!checked.entryId) throw new Error('missing_backend_entry_identity');
       const configured = this._config.backend_entry_id;
@@ -4337,7 +4387,8 @@ class HAStorageMonitor extends HTMLElement {
     if (category.recorderSize) return this._label('Storage Monitor integration · Recorder database size', 'Integracja Storage Monitor · rozmiar bazy Recorder') + (category.engine ? ' (' + category.engine + ')' : '');
     if (category.sourceUnavailable) return this._label('Unavailable for the selected filesystem', 'Niedostępne dla wybranego systemu plików');
     if (category.name === 'Backups' || category.name === this._categoryLabel('Backups')) return this._label('Supervisor /backups · size_bytes · local backup folder', 'Supervisor /backups · size_bytes · lokalny folder kopii');
-    if (category.name === 'Add-ons' || category.name === this._categoryLabel('Add-ons')) return 'Supervisor /addons/<slug>/info · disk_usage';
+    if (category.name === 'Add-ons' || category.name === this._categoryLabel('Add-ons')) return category.measured === false ?
+      this._label('Home Assistant does not report add-on sizes', 'Home Assistant nie podaje rozmiaru dodatków') : 'Supervisor /addons/<slug>/info · disk_usage';
     return this._label('No measured size source', 'Brak źródła zmierzonego rozmiaru');
   }
 
@@ -4445,7 +4496,7 @@ class HAStorageMonitor extends HTMLElement {
       sourceMeasuredAt: times.map(time => Number.isFinite(time) ? time : null),
       // Two independent source timestamps are retained; never invent a measurement time.
       measuredAt: times.every(Number.isFinite) ? Math.min(...times) : null,
-      readAt: Date.now(), freeComputed: valid && !freeMode,
+      readAt: this._now(), freeComputed: valid && !freeMode,
       diskTotal: valid && !freeMode ? total / 1e9 : null, diskUsed: valid ? used / 1e9 : null,
       diskFree: valid ? (freeMode ? total : total - used) / 1e9 : null,
       usedPercent: valid && !freeMode ? smonRoundDown(used / total * 100) : null,
@@ -4552,7 +4603,7 @@ class HAStorageMonitor extends HTMLElement {
 
       // Get addon info — try individual endpoints for size data
       let addons = [];
-      let addonsAvailable = false, addonsMalformed = false;
+      let addonsAvailable = false, addonsMalformed = false, addonSizesReported = true;
       try {
         const addonList = await callWS({ type: 'supervisor/api', endpoint: '/addons', method: 'get' });
         const listedAddons = addonList?.addons ?? addonList?.data?.addons;
@@ -4567,8 +4618,8 @@ class HAStorageMonitor extends HTMLElement {
         const detailTargets = addons.filter(a => a.slug && a.state && a.state !== 'unknown').slice(0, 30);
         const listedSlugs = new Set(detailTargets.map(a => a.slug));
         for (const slug of cache.keys()) if (!listedSlugs.has(slug)) cache.delete(slug);
-        const addonDetails = await Promise.allSettled(
-          detailTargets.map(a => {
+        const readDetails = targets => Promise.allSettled(
+          targets.map(a => {
             const cached = cache.get(a.slug);
             if (cached && cached.version === a.version && Date.now() - cached.at < STORAGE_ADDON_INFO_TTL_MS) return Promise.resolve(cached.detail);
             return callWS({ type: 'supervisor/api', endpoint: '/addons/' + a.slug + '/info', method: 'get' })
@@ -4579,6 +4630,13 @@ class HAStorageMonitor extends HTMLElement {
               });
           })
         );
+        // The add-on info of Supervisor has no disk_usage so far. One answer shows it,
+        // so the other add-ons are asked only when it is there or that answer failed.
+        const addonDetails = await readDetails(detailTargets.slice(0, 1));
+        const without = answer => answer.status === 'fulfilled' && answer.value.disk_usage === undefined;
+        if (addonDetails.length && !without(addonDetails[0])) addonDetails.push(...await readDetails(detailTargets.slice(1)));
+        const answered = addonDetails.filter(answer => answer.status === 'fulfilled');
+        if (answered.length && answered.every(without)) addonSizesReported = false;
         const detailMap = {};
         addonDetails.forEach(r => {
           if (r.status === 'fulfilled' && r.value?.slug) {
@@ -4588,7 +4646,7 @@ class HAStorageMonitor extends HTMLElement {
         addons = addons.map(a => {
           const detail = detailMap[a.slug];
           if (detail) {
-            return { ...a, disk_usage: detail.disk_usage !== undefined ? detail.disk_usage : null, apparmor: detail.apparmor, auto_update: detail.auto_update };
+            return { ...a, disk_usage: detail.disk_usage !== undefined ? detail.disk_usage : null };
           }
           return a;
         });
@@ -4620,6 +4678,8 @@ class HAStorageMonitor extends HTMLElement {
       const diskTotal = measurement(hostInfo?.disk_total ?? hostInfo?.data?.disk_total);
       const diskUsed = measurement(hostInfo?.disk_used ?? hostInfo?.data?.disk_used);
       const diskFree = measurement(hostInfo?.disk_free ?? hostInfo?.data?.disk_free);
+      // Home Assistant OS reports its version; a Supervised install (version: null) names its host system.
+      const osVersion = osInfo?.version || osInfo?.data?.version || hostInfo?.operating_system || hostInfo?.data?.operating_system || null;
       const hostname = hostInfo?.hostname || hostInfo?.data?.hostname || 'homeassistant';
 
       // Build storage breakdown
@@ -4703,13 +4763,14 @@ class HAStorageMonitor extends HTMLElement {
       const totalAddonsMB = addonSizes.reduce((s, a) => s + a.size, 0);
 
       if (!current()) return;
-      // Completeness applies to supported measurements/inventories, never Recorder size.
+      // Completeness applies to supported measurements/inventories, never Recorder size
+      // nor add-on sizes when Supervisor does not report them.
       const hasData = diskTotal != null || diskUsed != null || diskFree != null ||
         addonSizes.length > 0 || backupSizes.length > 0 || integrations.length > 0;
       const complete = diskTotal > 0 && diskUsed != null && diskUsed <= diskTotal &&
         diskFree != null && diskFree <= diskTotal &&
-        Boolean(osInfo?.version || osInfo?.data?.version) && addonsAvailable && backupsAvailable &&
-        integrationsAvailable && addonSizes.every(a => a.measured) && backupSizes.every(b => b.measured && b.localSize !== null);
+        Boolean(osVersion) && addonsAvailable && backupsAvailable &&
+        integrationsAvailable && (!addonSizesReported || addonSizes.every(a => a.measured)) && backupSizes.every(b => b.measured && b.localSize !== null);
       this._storageResult = complete ? 'success' : hasData ? 'partial' : 'no_data';
       this._storageData = {
         source: 'supervisor', scope: hostname, unit: 'GiB', freeComputed: false,
@@ -4718,11 +4779,11 @@ class HAStorageMonitor extends HTMLElement {
         categories: [
           { name: 'Backups', size: totalBackupsMB, color: '#9c27b0', icon: '\u{1F4BE}', items: backupSizes, measured: backupsAvailable && (backupSizes.length === 0 || backupSizes.some(b => b.localSize !== null)), partial: backupsMalformed || backupSizes.some(b => b.localSize === null) },
           { name: 'Database (Recorder)', size: 0, color: '#ff9800', icon: '\u{1F5C4}\uFE0F', measured: false },
-          { name: 'Add-ons', size: totalAddonsMB, color: '#4caf50', icon: '\u{1F9E9}', items: addonSizes, measured: addonsAvailable && (addonSizes.length === 0 || addonSizes.some(a => a.measured)), partial: addonsMalformed || addonSizes.some(a => !a.measured) },
+          { name: 'Add-ons', size: totalAddonsMB, color: '#4caf50', icon: '\u{1F9E9}', items: addonSizes, measured: addonsAvailable && (addonSizes.length === 0 || addonSizes.some(a => a.measured)), partial: addonsMalformed || (addonSizesReported && addonSizes.some(a => !a.measured)) },
           { name: 'Integrations', size: 0, color: '#2196f3', icon: '\u{1F50C}', intCount: intCount, measured: false },
           { name: 'System & Other', size: 0, color: '#607d8b', icon: '\u{1F5A5}', measured: false },
         ],
-        addonsAvailable, backupsAvailable, measuredAt: Date.now(),
+        addonsAvailable, backupsAvailable, measuredAt: this._now(),
         addons: addonSizes,
         backups: backupSizes,
         integrations: integrations,
@@ -4732,8 +4793,7 @@ class HAStorageMonitor extends HTMLElement {
         totalBackupsMB,
         addonCount: addonSizes.length,
         intCount: intCount,
-        // Home Assistant OS reports its version; a Supervised install names its host system.
-        osVersion: osInfo?.version || osInfo?.data?.version || hostInfo?.operating_system || hostInfo?.data?.operating_system || null,
+        osVersion,
         hostname: hostname
       };
     } catch (e) {
@@ -4777,7 +4837,6 @@ class HAStorageMonitor extends HTMLElement {
     if (!source || this._detached || this._readsOwnStorage()) return;
     const nativeAllowed = source._hass === this._hass && this._hass?.user?.is_admin === true && this._hass.user.is_active !== false && source._storageOnline();
     this._nativeStatus = nativeAllowed ? source._nativeStatus : null;
-    this._clockSkew = source._clockSkew;
     this._nativeSourceUuid = nativeAllowed ? source._nativeSourceUuid : undefined;
     this._replacedEntry = nativeAllowed ? source._replacedEntry : null;
     this._nativeError = nativeAllowed ? source._nativeError : null;
@@ -4893,11 +4952,11 @@ class HAStorageMonitor extends HTMLElement {
       });
       footer.append(css,label,button);card.append(footer);
     }
-    footer.querySelector('select').setAttribute('aria-label',this._label('Dashboard card variant','Wariant karty na dashboardzie'));
+    footer.querySelector('select').setAttribute('aria-label',this._label('Dashboard card variant','Wariant karty na pulpicie'));
     // 5.4.6: the sizes use the editor's names in the user's language (Przycisk, Kafelek, Kompaktowa, Pełna).
     const sizes={button:['Button','Przycisk'],tile:['Tile','Kafelek'],compact:['Compact','Kompaktowa'],full:['Full','Pełna']};
     for (const option of footer.querySelectorAll('option')) option.textContent=this._label(...sizes[option.value]);
-    footer.querySelector('[data-storage-dashboard-add]').textContent=this._label('Add to my dashboard','Dodaj do mojego dashboardu');
+    footer.querySelector('[data-storage-dashboard-add]').textContent=this._label('Add to my dashboard','Dodaj do mojego pulpitu');
     if (this._dashboardPlacementMountV53 && !this._dashboardPlacementMountV53.isConnected) root.append(this._dashboardPlacementMountV53);
     this._dashboardPlacementV53?.update();
   }
@@ -5091,7 +5150,7 @@ class HAStorageMonitor extends HTMLElement {
       ['database_size', 'last_backup', 'problem'].find(key => ids[key] === id), this._lang === 'pl');
     const number = id => { const state = _smonLive(states[id]), value = state ? Number(state.state) : NaN; return Number.isFinite(value) ? value : null; };
     const rows = [];
-    const row = (id, value, level, bar = null, why = '') => rows.push('<li><button type="button" data-smon-entity="' + _esc(id) + '" data-level="' + level + '">' +
+    const row = (id, value, level, bar = null, why = '') => rows.push('<li><button type="button" data-smon-entity="' + _esc(id) + '" data-level="' + level + '"' + (why ? ' data-explained' : '') + '>' +
       '<span class="smon-h-name">' + _esc(name(id)) + (why ? '<small class="smon-h-why" data-smon-why>' + _esc(why) + '</small>' : '') + '</span>' +
       (bar === null ? '' : '<span class="smon-h-bar" aria-hidden="true"><span style="width:' + Math.max(0, Math.min(100, bar)) + '%"></span></span>') +
       '<span class="smon-h-value">' + _esc(value) + '</span></button></li>');
@@ -5143,7 +5202,11 @@ class HAStorageMonitor extends HTMLElement {
       '.smon-h-bar{flex:0 0 72px;block-size:6px;border-radius:3px;overflow:hidden;background:var(--divider-color,var(--bento-border))}' +
       '.smon-h-bar span{display:block;block-size:100%;background:var(--success-color,#43a047)}[data-level=warn] .smon-h-bar span{background:var(--warning-color,#ffa600)}' +
       '[data-level=error] .smon-h-bar span{background:var(--error-color,#db4437)}' +
-      '@container (max-width: 360px){.smon-h-bar{display:none}}</style><ul class="smon-household">' + rows.join('') + '</ul>' +
+      '@container (max-width: 360px){.smon-h-bar{display:none}}' +
+      // Narrow: the explanation has the whole width under the name and the value.
+      '@container (max-width: 400px){.smon-household button[data-explained]{display:grid;grid-template-columns:minmax(0,1fr) auto;row-gap:2px}' +
+      '[data-explained] .smon-h-name{display:contents}[data-explained] .smon-h-why{grid-column:1/-1;grid-row:2;margin:0}' +
+      '[data-explained] .smon-h-value{grid-column:2;grid-row:1}}</style><ul class="smon-household">' + rows.join('') + '</ul>' +
       // 5.4.6: why the administrator controls are missing here, as text (no dead controls).
       '<p class="smon-household-note" data-smon-admin-note>' + _esc(this._label('Values are read automatically every 30 minutes. The cleanup review, measured history and notification settings are for administrators.',
         'Wartości są odczytywane automatycznie co 30 minut. Przegląd porządków, zmierzona historia i ustawienia powiadomień są dla administratorów.')) + '</p>';
@@ -5498,7 +5561,8 @@ canvas { width: 100%; height: 200px; border: 1px solid var(--bento-border); bord
 .gauge-info { flex: 1; min-width: 0; width: 100%; }
 .gi-row { display: flex; justify-content: space-between; gap: 12px; min-width: 0; padding: 6px 0; border-bottom: 1px solid var(--bento-border); font-size: 13px; color: var(--bento-text-secondary); }
 .gi-row:last-child { border-bottom: none; }
-.gi-row span:first-child { min-width: 50px; }
+.gi-row span:first-child { min-width: 50px; text-align: start; }
+.gi-why { padding-top: 6px; text-align: start; }
 .gi-val { min-width: 0; font-weight: 600; color: var(--bento-text); white-space: normal; overflow-wrap: anywhere; word-break: break-word; text-align: right; }
 
 /* HA Sections can be narrow inside a wide desktop viewport. Container queries
@@ -5582,7 +5646,7 @@ ${STORAGE_PRESENTATION_CSS}
           </div>${admin ? `
           <div class="tabs" role="tablist">
             <button class="tab-button active" data-tab="overview" role="tab" aria-label="${this._label('Overview', 'Przegląd')}">${this._label('Overview', 'Przegląd')}</button>
-            <button class="tab-button" data-tab="addons" role="tab" aria-label="${this._label('Addons and Integrations', 'Dodatki (aplikacje) i integracje')}">${this._label('Addons & Integrations', 'Dodatki (aplikacje) i integracje')}</button>
+            <button class="tab-button" data-tab="addons" role="tab" aria-label="${this._label('Add-ons and integrations', 'Dodatki (aplikacje) i integracje')}">${this._label('Add-ons & integrations', 'Dodatki (aplikacje) i integracje')}</button>
             <button class="tab-button" data-tab="backups" role="tab" aria-label="${this._label('Backups', 'Kopie zapasowe')}">${this._label('Backups', 'Kopie zapasowe')}</button>
             <button class="tab-button" data-tab="files" role="tab" aria-label="${this._copy('resources')}">${this._copy('resources')}</button>
             <button class="tab-button" data-tab="trend" role="tab" aria-label="${this._label('Measured history', 'Zmierzona historia')}">${this._label('Measured history', 'Zmierzona historia')}</button>
@@ -5934,7 +5998,7 @@ ${STORAGE_PRESENTATION_CSS}
       <div class="treemap">
         ${d.categories.filter(c => c.size > 0 && c.measured !== false).map(c => {
           const pct = Math.max(2, (c.size / percentageBase) * 100);
-          return `<div class="treemap-cell" style="flex:${pct};background:${c.color};${c.color === '#9c27b0' ? '' : 'color:#000;text-shadow:none'}" title="${_esc(c.name)}: ${this._categorySize(c.size)}">${c.icon} ${pct > 10 ? _esc(String(c.name ?? '').split(' ')[0]) : ''}</div>`;
+          return `<div class="treemap-cell" style="flex:${pct};background:${c.color};${c.color === '#9c27b0' ? '' : 'color:#000;text-shadow:none'}" title="${_esc(c.name)}: ${this._categorySize(c.size)}">${pct > 10 ? c.icon + ' ' + _esc(String(c.name ?? '').split(' ')[0]) : ''}</div>`;
         }).join('')}
       </div>
 
@@ -6428,11 +6492,11 @@ class HaStorageMonitorEditor extends HTMLElement {
   }
   set hass(hass) {
     const language = (hass?.locale?.language || hass?.language)?.startsWith('pl') ? 'pl' : 'en';
-    this._hass = hass;
+    this._hass = hass; smonWatchClock(hass);
     const form = this.shadowRoot.querySelector('#smon-layout-form ha-form');
     if (form) form.hass = hass;
     this._nativeEditorGuard?.observe();
-    if (this._nativeEditorStatus && Date.now() + (this._clockSkew || 0) - this._nativeEditorStatus.readAt > 3600000) { this._nativeEditorStatus = null; this._render(); }
+    if (this._nativeEditorStatus && smonNow(hass) - this._nativeEditorStatus.readAt > 3600000) { this._nativeEditorStatus = null; this._render(); }
     this.classList.toggle('bento-dark', hass?.themes?.darkMode === true);
     createUiV3({language}).applyTheme(this);
     const sourceKey = JSON.stringify([hass?.user?.id, hass?.user?.is_admin === true, hass?.user?.is_active !== false, this._editorHistorySources().map(([id, state]) => [id, state.attributes.unit_of_measurement])]);
@@ -6463,8 +6527,8 @@ class HaStorageMonitorEditor extends HTMLElement {
         const {raw, entryId} = await smonAskBackend(this._hass, message => guard.call(token, message, true),
           'ha_storage_monitor/status', this._config.backend_entry_id);
         if (!this.isConnected || !guard.current(token, true)) return;
-        this._clockSkew = smonClockSkew(this._hass, raw?.read_at);
-        this._nativeEditorStatus = _StorageBackend.validateStatus(raw, {entryId, nowMs: Date.now() + this._clockSkew});
+        smonLearnClock(this._hass, raw?.read_at);
+        this._nativeEditorStatus = _StorageBackend.validateStatus(raw, {entryId, nowMs: smonNow(this._hass)});
       } catch (error) {
         if (this.isConnected && guard.current(token, true)) { this._nativeEditorStatus = null; this._nativeEditorError = smonBackendErrorKey(error) || true; }
       } finally {

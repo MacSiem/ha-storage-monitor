@@ -99,11 +99,11 @@ test('a household member sees the Integration entities, each opening its details
   } finally { f.dom.window.close(); }
 });
 
-test('without the Integration a household member gets the access note, still with no controls', async () => {
+test('without an answer about the Integration a household member is told so, still with no controls', async () => {
   const f = setup({ entities: false, language: 'pl' });
   try {
     await f.settle();
-    assert.match(f.root.getElementById('content').textContent, /Wymagane uprawnienia administratora/);
+    assert.match(f.root.getElementById('content').textContent, /Home Assistant nie odpowiedział, czy Storage Monitor działa/);
     assert.equal(f.root.querySelector('#content [data-smon-entity]'), null);
     assert.equal(f.root.querySelectorAll('button').length, 0);
     // Its answer is unusable here, so the note stays as it was.

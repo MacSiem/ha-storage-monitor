@@ -31,12 +31,12 @@ has the Supervisor.** The card needs no configuration:
 2. **Real sizes where the API provides them.** Backup inventory sizes come from the
    main copy's `size_bytes` in `supervisor/api` → `/backups`; the overview
    category sums only proven local-copy sizes and marks incomplete data partial.
-   The local backup folder is not assumed to be on the data filesystem. The card reads `/addons` and up to 30 per-addon info responses; the current
-   Supervisor info schema does not provide add-on disk usage, so these sizes
-   show `N/A`. If a compatible response supplies `disk_usage` in bytes, the
-   card can display it without estimating. The automatic refresh reads the add-on list
-   every time but reuses each add-on's details for up to 15 minutes (until its
-   version changes); the ⟳ Refresh button reads all details again.
+   The local backup folder is not assumed to be on the data filesystem. The card reads `/addons` and the info of one add-on; the current
+   Supervisor info has no add-on disk usage, so these sizes
+   show `N/A` and do not make the result partial. If that answer has `disk_usage` in bytes, the
+   card reads up to 30 add-ons and shows it without estimating. The automatic refresh reads the add-on list
+   every time but reuses the details for up to 15 minutes (until the add-on's
+   version changes); the ⟳ Refresh button reads them again.
 3. **Clear unavailable and estimated values.** The recorder database size is
    not exposed by the `recorder/info` WebSocket call in current Home
    Assistant, so the card shows `N/A` instead of inventing a value. The
@@ -147,7 +147,7 @@ jako **Integration**, uruchom Home Assistant ponownie i dodaj **Storage Monitor*
 w menu Ustawienia → Urządzenia oraz usługi. (Tam, gdzie HACS pokazuje go jeszcze jako
 **Dashboard**, karta działa samodzielnie po odświeżeniu przeglądarki, a
 integrację można dodać później, patrz koniec następnej sekcji.) Integracja sama dodaje kartę do
-dashboardów: odśwież przeglądarkę i dodaj `custom:ha-storage-monitor`.
+pulpitów: odśwież przeglądarkę i dodaj `custom:ha-storage-monitor`.
 
 Bez HACS pobierz archiwum źródeł najnowszego
 [wydania na GitHubie](https://github.com/MacSiem/ha-storage-monitor/releases/latest),
@@ -243,6 +243,25 @@ a successful read does not prove a complete 7- or 30-day history. Requests are
 split into daily intervals; client inspection stops at 12,000 records or 2,400
 events and labels the result partial. Data pages show 50 events at a time.
 
+### When a disk is unplugged, replaced or selected again
+
+- **Unselected and selected again** in the integration options: the disk gets
+  its old ID, sensors and history back (measurements are kept for 30 days).
+- **Another device number** (a USB disk plugged in again, a network share mounted
+  again): the disk keeps its ID and history when the mount point, the folder on the
+  disk, the filesystem type, the device or share name and the size to the byte are the same. A
+  disk such as `/dev/sda1` may come back as `/dev/sdb1`. The forecast starts
+  again, because nothing was measured in between.
+- **Another disk in the same place** does not get the old history: it has to be
+  selected in the options and gets a new ID. ext2, ext3, ext4 and btrfs disks are
+  recognised by the ID of their filesystem. Other types (exFAT, FAT, NTFS, XFS) have
+  no such ID here: another disk of the same type and exactly the same size in the
+  same place cannot be told apart, and neither can one that gets the same device
+  name and number while the old one is selected.
+- If an earlier version already made a second set of sensors (names ending in
+  `_2`), nothing is deleted or merged. The present ones go on; remove the old
+  ones in Home Assistant if you do not need them.
+
 ### Refresh results
 
 The result remains visible after refreshing. **Success** means the supported
@@ -335,6 +354,11 @@ When a value is unknown, the card says why instead of showing a dash: for
 example that the forecast is still collecting data (since when and when the
 first estimate can come), that the Recorder is not running, or that no
 automatic backup has been made yet.
+
+The integration remembers which phones were told in a small file in `.storage`.
+When that file is damaged, it is kept next to the new one with `.corrupt` in its
+name and the Home Assistant log says so; a problem that lasts may then be sent once
+more. A file restored from a backup is read, also while Home Assistant runs.
 
 ### Powiadomienia
 

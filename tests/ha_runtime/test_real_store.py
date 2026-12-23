@@ -3,10 +3,12 @@
 The Store lists the .storage folder once, when Home Assistant starts, and only
 logs a failed write. Both matter for files the user restores and for a full disk.
 """
+import asyncio
 import errno
 import json
 from pathlib import Path
 import shutil
+import threading
 from unittest.mock import patch
 
 import pytest
@@ -66,7 +68,7 @@ def _shown(hass):
 
 async def _as_after_a_restart(hass, manager):
     """A new Home Assistant process: empty hass.data of ours, and the folder is listed again."""
-    for key in (n.MEMORY, n.SHOWN, n.SENDING):
+    for key in (n.MEMORY, n.SHOWN, n.SENDING, getattr(n, "OWN", None)):
         hass.data.pop(key, None)
     manager._invalidated.clear()
     await manager.async_initialize()
@@ -127,3 +129,185 @@ async def test_a_write_that_ha_only_logs_is_not_taken_for_a_success(hass, real, 
     [record] = json.loads(memory.read_text())["data"]["active"].values()
     assert record["dismissed"] is True
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+def _files(entry, storage):
+    history = storage / f"{DOMAIN}.{entry.entry_id}"
+    return history, storage / f"{history.name}.notifications", lambda: sorted(storage.glob(f"{history.name}.notifications.corrupt*"))
+
+
+def _damaged(raw):
+    """Every way in which the file can be there and be of no use."""
+    good = json.loads(raw)
+    record = next(iter(good["data"]["active"].values()))
+    return {
+        "cut": raw[:40], "empty": "", "list": "[]", "null data": json.dumps({**good, "data": None}),
+        "list data": json.dumps({**good, "data": []}), "other key": json.dumps({**good, "key": "other"}),
+        "no version": json.dumps({**good, "data": {"active": {}}}),
+        "newer version": json.dumps({**good, "data": {**good["data"], "version": 9}}),
+        "NaN": json.dumps({**good, "data": {**good["data"], "active": {"disk_critical:x": {**record, "since": float("nan")}}}}),
+        "bad record": json.dumps({**good, "data": {**good["data"], "active": {"disk_critical:x": {"since": "a"}}}}),
+    }
+
+
+@pytest.mark.parametrize("kind", ["cut", "empty", "list", "null data", "list data", "other key", "no version",
+                                  "newer version", "NaN", "bad record"])
+@pytest.mark.parametrize("when", ["at start", "while running"])
+async def test_an_unusable_notification_memory_is_kept_as_a_copy_with_a_warning(hass, real, caplog, kind, when):
+    entry, storage, sent, manager = real
+    _history, memory, copies = _files(entry, storage)
+    bad = _damaged(memory.read_text())[kind]
+    caplog.clear()
+    if when == "at start":
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        memory.write_text(bad)
+        await _as_after_a_restart(hass, manager)
+        assert await hass.config_entries.async_setup(entry.entry_id)
+    else:
+        memory.write_text(bad)
+        await _measure(entry.runtime_data)
+    await hass.async_block_till_done()
+    [kept] = copies()
+    assert kept.read_text() == bad
+    assert "cannot be used" in caplog.text and kept.name in caplog.text
+    [record] = json.loads(memory.read_text())["data"]["active"].values()
+    assert record["pending"] == {}, "a new, usable file"
+    assert len(sent) == (2 if when == "at start" else 1), "a running integration still knows what it sent"
+    await _measure(entry.runtime_data)
+    await hass.async_block_till_done()
+    assert len(copies()) == 1
+
+
+async def test_a_missing_notification_memory_is_written_again_without_a_warning(hass, real, caplog):
+    entry, storage, sent, _manager = real
+    _history, memory, copies = _files(entry, storage)
+    before = memory.read_bytes()
+    memory.unlink()
+    caplog.clear()
+    await _measure(entry.runtime_data)
+    await hass.async_block_till_done()
+    assert json.loads(memory.read_bytes())["data"]["active"].keys() == json.loads(before)["data"]["active"].keys()
+    assert (len(sent), copies()) == (1, []) and "notification memory" not in caplog.text
+
+
+async def test_a_memory_restored_under_a_running_integration_is_read(hass, real):
+    """The problem is new for this run, but the restored file says that the phone was told and the user closed it."""
+    entry, storage, sent, manager = real
+    _history, memory, copies = _files(entry, storage)
+    [shown] = _shown(hass)
+    pn.async_dismiss(hass, shown)
+    await hass.async_block_till_done()
+    backup = memory.read_bytes()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    memory.unlink()
+    await _as_after_a_restart(hass, manager)
+    hass.services.async_remove("notify", "phone")  # not told yet by this run
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert len(_shown(hass)) == 1
+    memory.write_bytes(backup)
+    hass.services.async_register("notify", "phone", lambda call: sent.append(call.data))
+    await _measure(entry.runtime_data)
+    await hass.async_block_till_done()
+    assert len(sent) == 1, "the phone already knows this problem"
+    assert copies() == []
+    [record] = json.loads(memory.read_text())["data"]["active"].values()
+    assert record["pending"] == {}
+
+
+async def test_a_memory_that_cannot_be_read_for_a_moment_is_neither_replaced_nor_sent_again(hass, real, caplog):
+    entry, storage, sent, manager = real
+    _history, memory, copies = _files(entry, storage)
+    before = memory.read_bytes()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await _as_after_a_restart(hass, manager)
+    read = Path.read_bytes
+
+    def failing(path):
+        if path == memory:
+            raise OSError(errno.EIO, "Input/output error")
+        return read(path)
+
+    with patch.object(Path, "read_bytes", failing):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    assert "cannot be read" in caplog.text
+    assert (memory.read_bytes(), len(sent), copies()) == (before, 1, [])
+    await _measure(entry.runtime_data)
+    await hass.async_block_till_done()
+    assert (len(sent), copies()) == (1, []) and not entry.runtime_data.notifier._unsaved
+
+
+async def test_a_damaged_memory_that_cannot_be_set_aside_is_not_overwritten(hass, real, caplog):
+    entry, storage, _sent, _manager = real
+    _history, memory, copies = _files(entry, storage)
+    memory.write_text("{damaged")
+    with patch.object(n, "set_aside", side_effect=OSError(errno.EROFS, "Read-only file system")):
+        for _ in range(2):
+            await _measure(entry.runtime_data)
+            await hass.async_block_till_done()
+    assert memory.read_text() == "{damaged" and entry.runtime_data.notifier._unsaved
+    assert caplog.text.count("cannot be set aside") == 1
+    await _measure(entry.runtime_data)
+    await hass.async_block_till_done()
+    assert copies()[0].read_text() == "{damaged" and json.loads(memory.read_text())["data"]["active"]
+
+
+async def test_two_quick_saves_leave_the_newest_memory_and_history(hass, real):
+    entry, storage, _sent, _manager = real
+    history, memory, copies = _files(entry, storage)
+    notifier, engine = entry.runtime_data.notifier, entry.runtime_data.engine
+    [record] = notifier._records.values()
+
+    async def second():
+        record["dismissed"] = True
+        await notifier._save()
+
+    await asyncio.gather(notifier._save(), second())
+    assert [item["dismissed"] for item in json.loads(memory.read_text())["data"]["active"].values()] == [True]
+    engine._attempts.clear()
+    await asyncio.gather(engine.refresh(), engine.refresh())
+    assert len(json.loads(history.read_text())["data"]["history"]["sources"]) == 1
+    assert copies() == [] and not notifier._unsaved
+
+
+async def test_unloading_during_a_save_keeps_both_files_usable(hass, real):
+    entry, storage, sent, _manager = real
+    history, memory, copies = _files(entry, storage)
+    write, started, release = WRITER.write_utf8_file_atomic, threading.Event(), threading.Event()
+
+    def slow(*args, **kwargs):
+        started.set()
+        release.wait(5)
+        return write(*args, **kwargs)
+
+    [shown] = _shown(hass)
+    with patch.object(WRITER, "write_utf8_file_atomic", slow):
+        pn.async_dismiss(hass, shown)
+        await hass.async_add_executor_job(started.wait, 5)
+        unload = hass.async_create_task(hass.config_entries.async_unload(entry.entry_id))
+        await asyncio.sleep(0)
+        release.set()
+        assert await unload
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    [record] = json.loads(memory.read_text())["data"]["active"].values()
+    assert record["dismissed"] is True and _shown(hass) == []
+    assert (len(sent), copies()) == (1, []) and json.loads(history.read_text())["data"]["version"] == 1
+
+
+async def test_the_stores_do_not_serialize_in_the_event_loop(hass, real):
+    entry, storage, _sent, _manager = real
+    history, _memory, _copies = _files(entry, storage)
+    threads = []
+
+    class Probe:
+        def as_dict(self):  # called by Home Assistant's encoder
+            threads.append(threading.current_thread())
+            return {}
+
+    before = history.read_bytes()
+    for store in (entry.runtime_data._store, entry.runtime_data.notifier._store):
+        await store.async_save({"probe": Probe()})
+    assert len(threads) == 2 and threading.main_thread() not in threads
+    history.write_bytes(before)

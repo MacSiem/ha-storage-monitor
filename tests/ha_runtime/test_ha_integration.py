@@ -1058,6 +1058,58 @@ async def test_options_keep_an_unplugged_disk_with_its_history(hass, disk):
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
+async def _select(hass, entry, *paths):
+    form = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(form["flow_id"], {
+        "mountpoints": list(paths), "show_panel": True, "native_forecast": False})
+    assert result["type"] == "create_entry", result
+    await hass.async_block_till_done()
+
+
+def _of_media(hass, entry):
+    return {item.unique_id: item.entity_id for item in er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
+            if "media" in item.entity_id}
+
+
+async def test_a_disk_unselected_and_selected_again_goes_on_with_its_id_history_and_sensor(hass, disk):
+    assert await async_setup_component(hass, "lovelace", {})
+    entry = await _create_entry(hass, mountpoints=["/config", "/media"])
+    before, entities = entry.data["bindings"][1], _of_media(hass, entry)
+    assert entities
+    await _select(hass, entry, "/config")
+    assert [item["source_uuid"] for item in entry.options["unselected_bindings"]] == [before["source_uuid"]]
+    await _select(hass, entry, "/config", "/media")
+    after = entry.options["bindings"][1]
+    assert after["source_uuid"] == before["source_uuid"] and "unselected_bindings" not in entry.options
+    assert _of_media(hass, entry) == entities, "no sensor with _2"
+    assert all(hass.states.get(entity) is not None and hass.states.get(entity).state != "unavailable"
+               for entity in entities.values() if "used_percent" in entity)
+    rows = entry.runtime_data.engine.history(after["source_uuid"], after["binding_revision"], 7)["rows"]
+    assert len(rows) >= 1 and rows[0]["measured_at"] < entry.runtime_data.engine.status()["sources"][1]["current"]["measured_at"] + 1
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_a_new_device_number_is_saved_without_a_reload(hass, disk):
+    assert await async_setup_component(hass, "lovelace", {})
+    entry = await _create_entry(hass, mountpoints=["/config", "/media"])
+    before, coordinator, sample = entry.data["bindings"], entry.runtime_data, disk.sample
+    disk.sample = None
+    place = {**MOUNTS["/media"], "major_minor": "8:24", "device": "/dev/sdb8"}
+    with patch.object(coordinator_module, "sample_source",
+                      lambda binding: {**sample(binding), "binding": place if binding["mountpoint"] == "/media" else MOUNTS["/config"]}):
+        coordinator.engine._attempts.clear()
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+    assert entry.runtime_data is coordinator and coordinator.active, "no reload"
+    after = entry.data["bindings"][1]
+    assert (after["major_minor"], after["device"], after["source_uuid"]) == ("8:24", "/dev/sdb8", before[1]["source_uuid"])
+    assert not entry.options
+    hass.config_entries.async_update_entry(entry, options={**entry.data, "show_panel": False})
+    await hass.async_block_till_done()
+    assert entry.runtime_data is not coordinator, "a real change still reloads"
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
 async def test_a_disk_that_does_not_answer_blocks_neither_measuring_nor_unloading(hass, disk):
     import asyncio
 

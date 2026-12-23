@@ -3,6 +3,8 @@ DOMAIN = "ha_storage_monitor"
 NAME = "Storage Monitor"
 VERSION = "5.4.7"
 CONF_BINDINGS = "bindings"
+# Disks that were selected before. 5.4.6 ignores this option and drops it when its options are saved.
+CONF_UNSELECTED = "unselected_bindings"
 CONF_SHOW_PANEL = "show_panel"
 CONF_NATIVE_FORECAST = "native_forecast"
 SERVICE_REFRESH = "refresh"

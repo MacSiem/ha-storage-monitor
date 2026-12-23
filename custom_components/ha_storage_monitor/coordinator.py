@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import timedelta
+import inspect
 import logging
 
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
@@ -23,17 +24,33 @@ from .runtime import RuntimeUnavailable, StorageRuntime
 _LOGGER = logging.getLogger(__name__)
 
 
+def _store(hass, key):
+    options = {"private": True, "atomic_writes": True}
+    # Newer Home Assistant versions serialize in the event loop unless told otherwise; 2025.2 never does.
+    if "serialize_in_event_loop" in inspect.signature(Store.__init__).parameters:
+        options["serialize_in_event_loop"] = False
+    return Store(hass, 1, key, **options)
+
+
+def _with_devices(bindings, measured):
+    """The saved bindings with the device numbers, sizes and IDs that were measured."""
+    return [dict(measured.get(binding["source_uuid"], binding)) for binding in bindings]
+
+
 class StorageCoordinator(DataUpdateCoordinator):
     """Explicit timer samples even when the optional native entity is disabled."""
 
     def __init__(self, hass, entry):
         super().__init__(hass, _LOGGER, name=DOMAIN, config_entry=entry)
         self.entry = entry
-        self._store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}", private=True, atomic_writes=True)
+        self._store = _store(hass, f"{DOMAIN}.{entry.entry_id}")
         self._verified = VerifiedStore(self._store.path, self._store.key,
                                        self._async_save, hass.async_add_executor_job)
         bindings = entry.options.get(CONF_BINDINGS, entry.data.get(CONF_BINDINGS, []))
-        self.engine = StorageRuntime(bindings, self._async_sample, self._verified.save)
+        self.engine = StorageRuntime(bindings, self._async_sample, self._verified.save,
+                                     executor=hass.async_add_executor_job)
+        # The options this run works with; a change of anything else in them needs a reload.
+        self.applied_options = {**entry.data, **entry.options}
         self._cancel_timer = None
         self._cancel_stop = None
         self._cancel_backup = None
@@ -43,7 +60,7 @@ class StorageCoordinator(DataUpdateCoordinator):
         self._stopped = asyncio.Event()
         # 5.4.6: problem notifications (own small Store) and the database Repair.
         self.notifier = ProblemNotifier(
-            hass, Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.notifications", private=True, atomic_writes=True),
+            hass, _store(hass, f"{DOMAIN}.{entry.entry_id}.notifications"),
             {**entry.data, **entry.options})
         self.database_issue = DatabaseIssue(hass)
         # Recorder size and backup results; refreshed with every sample tick.
@@ -146,6 +163,7 @@ class StorageCoordinator(DataUpdateCoordinator):
     async def _async_update_data(self):
         try:
             await self.engine.refresh()
+            self._save_devices()
             status = self.engine.status()
         except RuntimeUnavailable as err:
             if str(err) == "storage_error":
@@ -159,6 +177,19 @@ class StorageCoordinator(DataUpdateCoordinator):
         self.database = await async_measure_database(self.hass)
         self.backup = backup_status(self.hass)
         return status
+
+    @callback
+    def _save_devices(self):
+        """A disk is back under another device number: keep it for the next start. No reload."""
+        if not self.active or not self.engine.bindings_changed:
+            return
+        self.engine.bindings_changed = False
+        measured = {binding["source_uuid"]: binding for binding in self.engine.bindings}
+        self.applied_options[CONF_BINDINGS] = _with_devices(self.applied_options.get(CONF_BINDINGS, []), measured)
+        place = "options" if CONF_BINDINGS in self.entry.options else "data"
+        saved = getattr(self.entry, place)
+        self.hass.config_entries.async_update_entry(self.entry, **{
+            place: {**saved, CONF_BINDINGS: _with_devices(saved.get(CONF_BINDINGS, []), measured)}})
 
     async def async_stop(self):
         self.active = False

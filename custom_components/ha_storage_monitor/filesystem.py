@@ -21,6 +21,10 @@ _SKIP = frozenset({"proc", "sysfs", "tmpfs", "devtmpfs", "devpts", "cgroup",
                    "mqueue", "hugetlbfs", "configfs", "fusectl", "autofs"})
 _BINDING_KEYS = ("mountpoint", "root", "major_minor", "fstype", "device")
 _OCTAL = re.compile(r"\\([0-7]{3})")
+# Names the kernel gives out in the order in which disks appear: (kind, partition).
+_NUMBERED = re.compile(r"/dev/(?:(sd|hd|vd|xvd)[a-z]+(\d*)|(nvme)\d+n\d+(?:p(\d+))?|(mmcblk)\d+(?:p(\d+))?)")
+# Filesystems whose statvfs ID comes from their own UUID, not from the device number.
+_OWN_ID = frozenset({"ext2", "ext3", "ext4", "btrfs"})
 
 
 class SourceUnavailable(Exception):
@@ -80,6 +84,54 @@ def _binding_identity(mount: dict) -> tuple:
     return tuple(mount.get(key) for key in _BINDING_KEYS)
 
 
+def _numbered(device):
+    match = _NUMBERED.fullmatch(device) if isinstance(device, str) else None
+    return tuple(part or "" for part in match.groups()) if match else None
+
+
+def _same_place(saved: dict, seen: dict) -> bool:
+    """Same mount point, root, type and device; a numbered disk may have another number or letter."""
+    if any(not saved.get(key) or saved.get(key) != seen.get(key) for key in ("mountpoint", "root", "fstype")):
+        return False
+    device = saved.get("device")
+    return bool(device) and (device == seen.get("device")
+                             or _numbered(device) is not None and _numbered(device) == _numbered(seen.get("device")))
+
+
+def other_filesystem(saved: dict, seen: dict) -> bool:
+    """Proven: both have an ID of their own and the IDs differ."""
+    return bool(saved.get("filesystem_id") and seen.get("filesystem_id")
+                and saved["filesystem_id"] != seen["filesystem_id"])
+
+
+def same_binding(saved: dict, seen: dict) -> bool:
+    return _binding_identity(saved) == _binding_identity(seen)
+
+
+def same_disk(saved: dict, seen: dict) -> bool:
+    """The saved disk under a new device number (USB plugged in again, NFS mounted again).
+
+    The place and the size must be the same to the byte, and the filesystem's own
+    ID must not differ. Without such an ID (exFAT, NTFS, XFS, network) another
+    disk of exactly the same type and size in the same place cannot be told apart.
+    """
+    return (_same_place(saved, seen) and saved.get("total_bytes") is not None
+            and saved["total_bytes"] == seen.get("total_bytes") and not other_filesystem(saved, seen))
+
+
+def same_unselected(saved: dict, seen: dict) -> bool:
+    """A disk that was unselected and is selected again gets its ID and history back.
+
+    An unchanged number is not enough for a numbered disk: another USB stick gets
+    the same one. Its size or its own ID has to agree as well.
+    """
+    if not same_binding(saved, seen):
+        return same_disk(saved, seen)
+    return not other_filesystem(saved, seen) and (
+        _numbered(saved.get("device")) is None or saved.get("total_bytes") in (None, seen.get("total_bytes"))
+        or bool(saved.get("filesystem_id") and saved["filesystem_id"] == seen.get("filesystem_id")))
+
+
 def _runtime_identity(mount: dict, device: int, namespace: str) -> str:
     payload = [_binding_identity(mount), mount["mount_id"], device, namespace]
     return hashlib.sha256(json.dumps(payload, ensure_ascii=True).encode()).hexdigest()
@@ -95,13 +147,17 @@ def sample_source(binding: dict, *, read_mounts: Callable = read_mounts,
     run cannot silently extend a forecasting segment. It changes on every restart;
     the runtime decides separately whether a stored segment goes on. This is *not*
     a physical disk UUID and must not be presented as one.
+
+    The same disk under a new device number is accepted (same_disk); ``binding``
+    in the result is what is mounted now, so that the runtime starts a new segment.
     """
     try:
         path = binding.get("mountpoint")
         before = read_mounts().get(path)
         if before is None:
             raise SourceUnavailable("source_not_mounted")
-        if _binding_identity(before) != _binding_identity(binding):
+        unchanged = same_binding(binding, before)
+        if not unchanged and not _same_place(binding, before):
             raise SourceChanged("source_binding_changed")
         namespace_before = namespace()
         stat_before = stat(path)
@@ -129,11 +185,18 @@ def sample_source(binding: dict, *, read_mounts: Callable = read_mounts,
         total = blocks * block_size
         used = (blocks - free_blocks) * block_size
         free = available_blocks * block_size
+        own_id = getattr(usage, "f_fsid", None) if before["fstype"] in _OWN_ID else None
+        own_id = f"{own_id:x}" if type(own_id) is int and own_id else None
+        seen = {**before, "total_bytes": total, "filesystem_id": own_id}
+        # Another disk must not go on with this history, also when it got the same number.
+        if other_filesystem(binding, seen) or not unchanged and not same_disk(binding, seen):
+            raise SourceChanged("source_binding_changed")
         return {"timestamp": measured_at, "identity": identity,
                 "total_bytes": total, "used_bytes": used, "free_bytes": free,
                 "reserved_bytes": total - used - free,
                 "free_semantics": "available_to_process",
-                "scope": "ha_process_filesystem"}
+                "scope": "ha_process_filesystem", "filesystem_id": own_id,
+                "binding": {key: before[key] for key in _BINDING_KEYS}}
     except SourceUnavailable:
         raise
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as err:
@@ -150,5 +213,5 @@ def enumerate_sources() -> list[dict]:
             continue
         sources.append({**binding, "scope": sample["scope"],
                         "identity_quality": "process_mount_namespace",
-                        "total_bytes": sample["total_bytes"]})
+                        "total_bytes": sample["total_bytes"], "filesystem_id": sample["filesystem_id"]})
     return sorted(sources, key=lambda source: source["mountpoint"])

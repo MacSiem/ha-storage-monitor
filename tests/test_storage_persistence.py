@@ -38,6 +38,34 @@ class FilePersistenceTests(unittest.IsolatedAsyncioTestCase):
         await store.save({"history": [1]})
         self.assertEqual(await self.store().load(), ({"history": [1]}, True))
 
+    async def test_json_is_made_outside_the_event_loop_and_nobody_can_change_what_is_written(self):
+        payload, threads = {"history": {"a": [1]}}, []
+        async def executor(function, *args):
+            result = await asyncio.to_thread(function, *args)
+            payload["history"]["a"].append(2)  # the owner goes on while it is being saved
+            return result
+        real = self.m.json
+        class Json:
+            JSONDecodeError = real.JSONDecodeError
+            def __getattr__(self, name):
+                threads.append(threading.current_thread())
+                return getattr(real, name)
+        written = []
+        async def writer(data):
+            written.append(real.dumps(data))
+            await self.write(data)
+        store = self.m.VerifiedStore(self.path, self.key, writer, executor)
+        await store.load()
+        payload["history"]["a"] = [1]
+        self.m.json = Json()
+        try:
+            await store.save(payload)
+        finally:
+            self.m.json = real
+        self.assertEqual(written, ['{"history": {"a": [1]}}'])
+        self.assertTrue(threads)
+        self.assertNotIn(threading.main_thread(), threads)
+
     async def test_silently_failed_store_write_is_not_ack(self):
         async def noop(data):
             pass

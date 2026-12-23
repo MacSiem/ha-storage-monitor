@@ -187,6 +187,60 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         rows = e.history("disk-a", "1", 7)["rows"]
         self.assertNotEqual(rows[0]["segment_id"], rows[-1]["segment_id"])
 
+    async def test_a_new_device_number_keeps_the_history_and_starts_a_segment(self):
+        place = {"mountpoint": "/config", "root": "/", "major_minor": "8:17", "fstype": "ext4", "device": "/dev/sdb1"}
+        asked = []
+        async def sampler(binding):
+            asked.append(binding)
+            return {**await RuntimeTests.sampler(self, binding), "binding": dict(place), "filesystem_id": "aa"}
+        e = self.m.StorageRuntime([{**BINDING, **place}], sampler, self.save, clock=lambda: self.now)
+        await e.start(None, file_exists=False)
+        await e.refresh()
+        self.assertTrue(e.bindings_changed)
+        self.assertEqual((e.bindings[0]["total_bytes"], e.bindings[0]["filesystem_id"]), (1000, "aa"))
+        e.bindings_changed = False
+        self.now += 1800
+        await e.refresh()
+        self.assertFalse(e.bindings_changed)
+        place.update(major_minor="8:33", device="/dev/sdc1")
+        self.now += 1800
+        await e.refresh()
+        self.assertTrue(e.bindings_changed)
+        self.assertEqual((e.bindings[0]["major_minor"], e.bindings[0]["source_uuid"]), ("8:33", "disk-a"))
+        self.assertEqual(asked[-1]["total_bytes"], 1000, "the sampler is told the last size")
+        segments = [row["segment_id"] for row in e.history("disk-a", "1", 7)["rows"]]
+        self.assertEqual((len(segments), segments[0] == segments[1], segments[1] == segments[2]), (3, True, False))
+
+    async def test_a_slow_disk_does_not_cost_the_others_every_second_measurement(self):
+        slow = {**BINDING, "source_uuid": "slow", "mountpoint": "/media"}
+        delay = [20, 1, 15, 0, 40, 2]
+        async def sampler(binding):
+            if binding["source_uuid"] == "slow":
+                self.now += delay[len(self.saved)]
+            return await RuntimeTests.sampler(self, binding)
+        e = self.m.StorageRuntime([slow, BINDING], sampler, self.save, clock=lambda: self.now)
+        await e.start(None, file_exists=False)
+        for tick in range(len(delay)):
+            self.now = BASE + tick * 1800 - (0.01 if tick % 2 else 0)
+            await e.refresh()
+        for source in ("slow", "disk-a"):
+            self.assertEqual(len(e.history(source, "1", 7)["rows"]), len(delay), source)
+        self.now += 600
+        await e.refresh()
+        self.assertEqual(len(e.history("disk-a", "1", 7)["rows"]), len(delay), "still once per half hour")
+
+    async def test_the_payload_is_prepared_by_the_executor(self):
+        used = []
+        async def executor(function, *args):
+            used.append(getattr(function, "func", function).__name__)
+            return function(*args)
+        e = self.m.StorageRuntime([BINDING], self.sampler, self.save, clock=lambda: self.now, executor=executor)
+        await e.start(None, file_exists=False)
+        await e.refresh()
+        other = self.m.StorageRuntime([BINDING], self.sampler, self.save, clock=lambda: self.now, executor=executor)
+        await other.start(self.saved[-1], file_exists=True)
+        self.assertEqual(used, ["_payload", "load_store"])
+
     async def test_failed_save_latches_error_without_later_empty_flush(self):
         async def failed(payload):
             self.saved.append(copy.deepcopy(payload))

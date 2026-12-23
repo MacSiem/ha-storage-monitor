@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import asyncio
 import copy
+from functools import partial
 import math
 import time
 from uuid import uuid4
 
+from .filesystem import same_binding
 from .model import MAX_GAP_SECONDS, FutureClockError, History, Sample, ValidationError, dump_store, forecast, history_window, load_store
 from .persistence import StoreWriteFailed
 
@@ -20,16 +22,26 @@ MAX_SOURCES = 32
 MAX_STORED_SOURCES = 64
 MAX_FAILURES = 128
 SAMPLE_SECONDS = 1800
+# The 30 minute timer and the clock do not agree to the millisecond.
+TIMER_TOLERANCE = 60
 
 
 class RuntimeUnavailable(Exception):
     """Sanitized machine-readable failure, safe for API and native sensors."""
 
 
+async def _here(function, *args):
+    return function(*args)
+
+
+def _payload(histories, failures):
+    return {"version": 1, "history": dump_store(histories), "failures": failures}
+
+
 class StorageRuntime:
     """Owns source segments, bounded histories and the single persistence writer."""
 
-    def __init__(self, bindings, sampler, save, *, clock=time.time):
+    def __init__(self, bindings, sampler, save, *, clock=time.time, executor=_here):
         if not isinstance(bindings, (tuple, list)) or not 1 <= len(bindings) <= MAX_SOURCES:
             raise ValueError("invalid_source_bindings")
         self.bindings = copy.deepcopy(bindings)
@@ -42,11 +54,15 @@ class StorageRuntime:
                 raise ValueError("ambiguous_source_binding")
             identifiers.add(binding["source_uuid"])
         self._sampler, self._save, self._clock = sampler, save, clock
+        # Checking and preparing a long history takes a while: not in the event loop.
+        self._executor = executor
         self._lock = asyncio.Lock()
         self._active = False
         self._storage_error = False
         # The last measurements are in memory only: the next refresh saves them.
         self.unsaved = False
+        # A device number, size or filesystem ID in self.bindings is newer than the saved one.
+        self.bindings_changed = False
         self._histories = {}
         self._failures = {}
         self._current, self._errors, self._identities, self._attempts = {}, {}, {}, {}
@@ -72,7 +88,7 @@ class StorageRuntime:
                 if (not isinstance(payload, dict) or set(payload) != {"version", "history", "failures"}
                         or type(payload["version"]) is not int or payload["version"] != 1):
                     raise ValidationError("invalid_store_envelope")
-                histories = load_store(payload["history"], now=now)
+                histories = await self._executor(partial(load_store, payload["history"], now=now))
                 failures = payload["failures"]
                 if not isinstance(failures, dict):
                     raise ValidationError("invalid_failures")
@@ -150,6 +166,29 @@ class StorageRuntime:
                 and 0 < raw["timestamp"] - last.measured_at <= MAX_GAP_SECONDS):
             self._segments[source] = last.segment_id
 
+    def _with_last_size(self, binding):
+        rows = self._histories[binding["source_uuid"]].samples
+        return {**copy.deepcopy(binding), **({"total_bytes": rows[-1].total_bytes} if rows else {})}
+
+    def last_sizes(self):
+        """{source: size in bytes} of the latest measurement of each selected disk."""
+        return {binding["source_uuid"]: binding["total_bytes"] for binding in map(self._with_last_size, self.bindings)
+                if "total_bytes" in binding}
+
+    @staticmethod
+    def _seen(raw):
+        """What is mounted now, as far as the sampler says."""
+        facts = {**(raw.get("binding") or {}), "total_bytes": raw["total_bytes"], "filesystem_id": raw.get("filesystem_id")}
+        return {key: value for key, value in facts.items() if value is not None}
+
+    def _remember_device(self, binding, seen):
+        """Keep the number under which the disk is mounted now, and what it is recognised by."""
+        saved = {key: binding.get(key) for key in seen if key != "total_bytes"}
+        if "mountpoint" not in seen or (saved == {key: seen[key] for key in saved} and "total_bytes" in binding):
+            return
+        binding.update(seen)
+        self.bindings_changed = True
+
     def _clock_rollback(self):
         for binding in self.bindings:
             self._split(binding["source_uuid"], "future_clock")
@@ -165,7 +204,10 @@ class StorageRuntime:
                          for source, history in self._histories.items()}
             failures = copy.deepcopy(self._failures)
             current, errors = copy.deepcopy(self._current), dict(self._errors)
-            changed = False
+            changed, seen = False, {}
+            # One time for the whole round: a disk that answers slowly must not move the turn
+            # of the next ones past the timer, which would skip every second measurement.
+            started = self._clock()
             for binding in self.bindings:
                 if not self._active:
                     return
@@ -176,11 +218,11 @@ class StorageRuntime:
                     if now < last_attempt:
                         self._split(source, "future_clock", current, errors)
                         continue
-                    if now-last_attempt < SAMPLE_SECONDS:
+                    if started-last_attempt < SAMPLE_SECONDS-TIMER_TOLERANCE:
                         continue
-                self._attempts[source] = now
+                self._attempts[source] = started
                 try:
-                    raw = await self._sampler(copy.deepcopy(binding))
+                    raw = await self._sampler(self._with_last_size(binding))
                     if not self._active:
                         return
                     if self._clock() < now:
@@ -204,7 +246,9 @@ class StorageRuntime:
                     identity = raw["identity"]
                     if not isinstance(identity, str) or not identity or len(identity) > 512:
                         raise ValidationError("invalid_identity")
-                    if self._identities.get(source, identity) != identity:
+                    seen[source] = self._seen(raw)
+                    moved = "mountpoint" in seen[source] and not same_binding(binding, seen[source])
+                    if moved or self._identities.get(source, identity) != identity:
                         self._split(source, "source_identity_changed", current, errors)
                     self._continue_segment(source, binding, raw)
                     sample = Sample(
@@ -221,6 +265,7 @@ class StorageRuntime:
                     }
                     errors.pop(source, None)
                 except (ValidationError, KeyError, TypeError, ValueError, OverflowError):
+                    seen.pop(source, None)
                     self._split(source, "invalid_sample", current, errors)
                     failures[source] = (failures.get(source, []) + [
                         {"timestamp": now, "reason": "invalid_sample"}])[-MAX_FAILURES:]
@@ -236,7 +281,10 @@ class StorageRuntime:
                     any(rows and rows[-1]["timestamp"] > checked_now for rows in failures.values())):
                 self._clock_rollback()
                 return
-            payload = {"version": 1, "history": dump_store(histories), "failures": failures}
+            # Nothing changes these two any more: the next round works on copies of its own.
+            payload = await self._executor(_payload, histories, failures)
+            if not self._active:
+                return
             try:
                 await self._save(payload)
                 self.unsaved = False
@@ -257,6 +305,9 @@ class StorageRuntime:
                 raise RuntimeUnavailable("storage_error") from err
             self._histories, self._failures = histories, failures
             self._current, self._errors = current, errors
+            for binding in self.bindings:
+                if binding["source_uuid"] in seen:
+                    self._remember_device(binding, seen[binding["source_uuid"]])
             # Estimate the new measurements here, one disk per turn of the event
             # loop, so the reads that follow only look the results up.
             for binding in self.bindings:

@@ -15,7 +15,7 @@ only past a margin, so values around the limit do not ring again and again.
 from __future__ import annotations
 
 import asyncio
-from collections import Counter
+from collections import Counter, deque
 import copy
 from datetime import datetime
 import json
@@ -24,7 +24,7 @@ import time
 
 from .const import DOMAIN
 from .health import DISK_ERROR_PERCENT, FULL_ERROR_DAYS, FULL_WARN_DAYS, round_down, used_percent
-from .persistence import stored_payload
+from .persistence import read_payload, set_aside
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -59,6 +59,9 @@ SENDING = f"{DOMAIN}_notifications_sending"
 # hass.data: the notification memory as it is now, in the form of the Store. A
 # reload reads it first: on a full disk the Store may hold an older one.
 MEMORY = f"{DOMAIN}_notifications_memory"
+# hass.data: what our writes may have left in the file, {store key: latest contents}.
+# Anything else in it was put there by someone else, for example restored from a backup.
+OWN = f"{DOMAIN}_notifications_own"
 
 TEXT = {
     "en": {
@@ -390,6 +393,25 @@ def _clean_memory(data):
     return records, legacy
 
 
+def _known_record(version, key, record):
+    if not isinstance(record, dict) or not _is_number(record.get("since")):
+        return False
+    return key in EVENTS and isinstance(record.get("sent"), bool) if version == 1 else key.split(":", 1)[0] in EVENTS
+
+
+def _read_memory(path, key):
+    """(data or None, why the file cannot be used or None); both when only some of its records are damaged."""
+    data, reason = read_payload(path, key)
+    if data is None:
+        return None, reason
+    version, active = data.get("version"), data.get("active")
+    if type(version) is not int or version not in (1, STORE_VERSION) or not isinstance(active, dict):
+        return None, "its content is not known to this version"
+    if not all(_known_record(version, name, record) for name, record in active.items()):
+        return data, "some of its records are damaged"
+    return data, None
+
+
 def _shown(hass):
     return hass.data.setdefault(SHOWN, {})
 
@@ -409,6 +431,7 @@ def _take_down(hass, key):
 def async_forget(hass):
     """Removed: an integration added again starts with an empty memory."""
     hass.data.pop(MEMORY, None)
+    hass.data.pop(OWN, None)
 
 
 def async_withdraw(hass):
@@ -456,6 +479,10 @@ class ProblemNotifier:
         self._task = None
         self._again = self._stopped = False
         self._unsaved = self._reported_unsaved = False
+        # This run has not been able to read the file: {"since": first try, "why": error}.
+        self._unread = None
+        # Nothing is known yet about earlier problems: the file is the only memory.
+        self._blank = True
         self._saving = asyncio.Lock()
         self._source = None
         self._unsubscribe = []
@@ -466,20 +493,79 @@ class ProblemNotifier:
         data = self._newest()
         # The run before may have been stopped while saving, so save once more.
         self._unsaved = data is not None
-        if data is None:
-            try:
-                # The file itself first: Home Assistant lists .storage only when it starts, so for
-                # a file restored since then its Store would say that there is none.
-                data = await self.hass.async_add_executor_job(stored_payload, self._store.path, self._store.key)
-                if data is None:  # missing or damaged: Home Assistant sets a damaged one aside
-                    data = await self._store.async_load()
-            except Exception:  # noqa: BLE001 - worst case one problem is announced again
-                _LOGGER.warning("Storage Monitor: notification memory unreadable; starting empty")
         self._records, self._legacy = _clean_memory(copy.deepcopy(data))
+        self._blank = data is None
+        async with self._saving:
+            await self._check_file()
         if SHOWN not in self.hass.data:
             # Home Assistant started again, so every notify service went away and came back.
             self._forget_failures(lambda _service, state: state["failures"] > len(RETRY_AFTER))
         self._listen()
+
+    async def _check_file(self):
+        """Never write over a file somebody else changed: use a restored one, set an unusable one aside.
+
+        Called with the saving lock held. False: the file may not be written now.
+        """
+        read, writable = await self.hass.async_add_executor_job(self._inspect)
+        own = self._own()
+        if read is not None and (self._blank or read not in own):
+            own.append(read)
+            self._take_in(*_clean_memory(copy.deepcopy(read)))
+            self._unsaved = self._unsaved or not self._blank
+        elif read is None and own and self._records:
+            self._unsaved = True  # the file is gone or unusable
+        if writable:
+            self._unread = None
+        self._blank = self._blank and self._unread is not None and not self._unread["failed"]
+        return writable
+
+    def _inspect(self):
+        """Executor: (content of the file or None, may the file be written)."""
+        data, why = _read_memory(self._store.path, self._store.key)
+        if why is None:
+            return data, True
+        unread = self._unread
+        if isinstance(why, OSError):
+            # Perhaps only for a moment (a disk error, too many open files): the file may be sound.
+            if unread is None:
+                self._unread = {"since": self._clock(), "failed": False}
+                _LOGGER.warning("Storage Monitor: the notification memory %s cannot be read (%s); trying again in %s "
+                                "minutes", self._store.path, why, SAVE_AGAIN_AFTER // 60)
+            if unread is None or 0 <= self._clock() - unread["since"] < SAVE_AGAIN_AFTER:
+                self._unsaved = True
+                return None, False
+        self._unsaved = True
+        try:
+            kept = set_aside(self._store.path)
+        except OSError as err:
+            if unread is None or not unread["failed"]:
+                _LOGGER.warning("Storage Monitor: the notification memory %s cannot be used (%s) and cannot be set aside "
+                                "(%s); it is not overwritten, new changes are kept in memory only",
+                                self._store.path, why, err)
+            self._unread = {"since": 0.0, "failed": True}
+            return data, False
+        _LOGGER.warning("Storage Monitor: the notification memory %s cannot be used (%s). It is kept as %s and a new "
+                        "one is written; a problem that lasts may be sent to phones once more",
+                        self._store.path, why, kept)
+        return data, True
+
+    def _own(self):
+        return self.hass.data.setdefault(OWN, {}).setdefault(self._store.key, deque(maxlen=32))
+
+    def _take_in(self, records, legacy):
+        """The file is the memory of a new run; later a restored file adds what this run does not know."""
+        for key, record in records.items():
+            mine = self._records.get(key)
+            if self._blank or mine is None:
+                self._records[key] = record
+                if record["dismissed"]:
+                    _take_down(self.hass, key)
+            else:
+                # Phones that the file says were told are not told again.
+                mine["pending"] = {name: state for name, state in mine["pending"].items() if name in record["pending"]}
+        known = {key.split(":", 1)[0] for key in self._records}
+        self._legacy.update({event: since for event, since in legacy.items() if self._blank or event not in known})
 
     def _listen(self):
         from homeassistant.core import callback  # noqa: PLC0415
@@ -590,6 +676,10 @@ class ProblemNotifier:
         if self._legacy:
             data["legacy"] = dict(self._legacy)  # not matched to a disk yet
         self.hass.data[MEMORY] = {self._store.key: data}  # only of this entry
+        own, content = self._own(), json.loads(json.dumps(data))
+        if content in own:
+            own.remove(content)
+        own.append(content)
         return data
 
     def _newest(self):
@@ -601,24 +691,31 @@ class ProblemNotifier:
             if self._stopped:
                 return  # the next run has a newer memory
             self._unsaved = True
+            self._remember()  # at once: also when this is stopped before the file is written
+            writable = await self._check_file()
             data = self._remember()
-            writing = asyncio.ensure_future(self._store.async_save(data))
+            writing = asyncio.ensure_future(self._write(data)) if writable else None
             try:
-                await asyncio.shield(writing)
-                # Home Assistant only logs a failed write, so the file itself is asked.
-                written = self.hass.is_stopping or json.loads(json.dumps(data)) == await self.hass.async_add_executor_job(
-                    stored_payload, self._store.path, self._store.key)
+                written = writing is not None and await asyncio.shield(writing)
             except asyncio.CancelledError:
                 self.hass.async_create_background_task(self._after_late_write(writing, data), f"{DOMAIN}_late_write")
                 raise
             except Exception:  # noqa: BLE001 - any storage error
                 written = False
             self._unsaved = not written
-            if self._unsaved and not self._reported_unsaved:
+            if self._unsaved and writable and not self._reported_unsaved:
                 _LOGGER.warning("Storage Monitor: the notification memory could not be saved; trying again every "
                                 "%s minutes", SAVE_AGAIN_AFTER // 60)
             self._reported_unsaved = self._unsaved
         self._plan_retry()
+
+    async def _write(self, data):
+        await self._store.async_save(data)
+        # Home Assistant only logs a failed write, so the file itself is asked.
+        return self.hass.is_stopping or await self.hass.async_add_executor_job(self._is_on_disk, data)
+
+    def _is_on_disk(self, data):
+        return json.loads(json.dumps(data)) == read_payload(self._store.path, self._store.key)[0]
 
     async def _after_late_write(self, writing, data):
         """A write nobody waited for has ended: it must not leave an older memory on disk than the newest."""
@@ -639,6 +736,8 @@ class ProblemNotifier:
 
     async def async_evaluate(self, status, backup, labels):
         async with self._lock:
+            async with self._saving:
+                await self._check_file()
             before = copy.deepcopy(self._records)
             self._notice_closed_during_reload()
             events = evaluate(status, backup, labels, self.config["full_soon_days"], self._records,
@@ -697,6 +796,8 @@ class ProblemNotifier:
 
     async def _send_pending(self):
         """Only phones that have not got the message; the record is saved before and after."""
+        if self._blank:
+            return self._plan_retry()  # the file may say that the phones were told
         lang, sending = language(self.hass), self.hass.data.setdefault(SENDING, {})
         wanted = {(key, service, record["since"]) for key, record in self._records.items() for service in record["pending"]}
         for item in [item for item, task in sending.items() if task.done() and item not in wanted]:
@@ -706,6 +807,8 @@ class ProblemNotifier:
             if not text:
                 continue
             for service, state in list(record["pending"].items()):
+                if service not in record["pending"]:
+                    continue  # a file restored in the meantime says that this phone was told
                 now, item = self._clock(), (key, service, record["since"])
                 task = sending.get(item)
                 if task is not None and not task.cancelled():

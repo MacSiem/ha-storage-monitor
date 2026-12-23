@@ -36,6 +36,46 @@ class BindingTests(unittest.TestCase):
         self.assertEqual(after, saved)
         self.assertEqual(self.m.confirm_bindings([self.a], ["/config"], saved), saved[:1], "unselecting removes it")
 
+    def test_a_disk_selected_again_gets_its_id_back(self):
+        usb = dict(self.a, mountpoint="/media/usb", root="/", device="/dev/sdb1", major_minor="8:17", total_bytes=500)
+        saved = self.m.confirm_bindings([self.a, usb], ["/config", "/media/usb"], [])
+        without = self.m.confirm_bindings([self.a, usb], ["/config"], saved)
+        remembered = self.m.unselected_bindings(without, saved, [])
+        self.assertEqual([item["mountpoint"] for item in remembered], ["/media/usb"])
+        # Also under another number, but not another stick in the same place.
+        for item, same in ((usb, True), (dict(usb, major_minor="8:33", device="/dev/sdc1"), True),
+                           (dict(usb, total_bytes=501), False), (dict(usb, fstype="exfat"), False),
+                           (dict(usb, major_minor="8:33", total_bytes=501), False)):
+            again = self.m.confirm_bindings([self.a, item], ["/config", "/media/usb"], without, remembered)
+            self.assertEqual(again[1]["source_uuid"] == saved[1]["source_uuid"], same, item)
+            left = self.m.unselected_bindings(again, without, remembered)
+            self.assertEqual([item["source_uuid"] for item in left], [] if same else [saved[1]["source_uuid"]])
+
+    def test_a_duplicate_made_by_an_earlier_version_keeps_its_present_id(self):
+        first = self.m.confirm_bindings([self.a], ["/config"], [])[0]
+        second = dict(first, source_uuid="duplicate")
+        after = self.m.confirm_bindings([self.a], ["/config"], [second], [first])
+        self.assertEqual(after[0]["source_uuid"], "duplicate")
+
+    def test_a_new_device_number_keeps_the_id_and_another_disk_does_not_get_it(self):
+        usb = dict(self.a, mountpoint="/media/usb", root="/", device="/dev/sdb1", major_minor="8:17", filesystem_id="aa")
+        nas = dict(self.a, mountpoint="/media/nas", root="/", device="nas:/share", major_minor="0:50", fstype="nfs4")
+        for item, change, same in (
+                (usb, {"major_minor": "8:33", "device": "/dev/sdc1"}, True), (nas, {"major_minor": "0:61"}, True),
+                (usb, {"major_minor": "8:33", "total_bytes": 1001}, False), (usb, {"filesystem_id": "bb"}, False),
+                (usb, {"major_minor": "8:34", "device": "/dev/sdc2"}, False),
+                (usb, {"major_minor": "8:33", "filesystem_id": "bb"}, False),
+                (nas, {"major_minor": "0:61", "device": "nas:/other"}, False)):
+            with self.subTest(change=change):
+                saved = self.m.confirm_bindings([item], [item["mountpoint"]], [])
+                after = self.m.confirm_bindings([dict(item, **change)], [item["mountpoint"]], saved)
+                self.assertEqual(after[0]["source_uuid"] == saved[0]["source_uuid"], same)
+
+    def test_the_number_of_remembered_disks_is_limited(self):
+        old = [dict(source_uuid=str(i)) for i in range(40)]
+        self.assertEqual([item["source_uuid"] for item in self.m.unselected_bindings([], old[-1:], old)][-2:], ["38", "39"])
+        self.assertEqual(len(self.m.unselected_bindings([], [], old)), 32)
+
     def test_inventory_ambiguity_is_rejected(self):
         with self.assertRaises(ValueError):
             self.m.confirm_bindings([self.a, self.a], ["/config"], [])

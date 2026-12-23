@@ -8,8 +8,8 @@ from homeassistant.core import callback
 from homeassistant.helpers.selector import (
     NumberSelector, NumberSelectorConfig, NumberSelectorMode, SelectOptionDict, SelectSelector, SelectSelectorConfig)
 
-from .bindings import confirm_bindings
-from .const import CONF_BINDINGS, CONF_NATIVE_FORECAST, CONF_SHOW_PANEL, DOMAIN, NAME
+from .bindings import confirm_bindings, unselected_bindings
+from .const import CONF_BINDINGS, CONF_NATIVE_FORECAST, CONF_SHOW_PANEL, CONF_UNSELECTED, DOMAIN, NAME
 from .disk_reads import async_read
 from .filesystem import SourceUnavailable, enumerate_sources
 from .notifications import (
@@ -65,8 +65,9 @@ async def _form(handler, step_id, user_input, previous, options):
     if not inventory and not previous:
         return handler.async_abort(reason="no_readable_sources")
     if user_input is not None:
+        unselected = options.get(CONF_UNSELECTED, [])
         try:
-            bindings = confirm_bindings(inventory, user_input.get("mountpoints"), previous)
+            bindings = confirm_bindings(inventory, user_input.get("mountpoints"), previous, unselected)
         except ValueError:
             errors["base"] = "source_changed"
         else:
@@ -75,6 +76,8 @@ async def _form(handler, step_id, user_input, previous, options):
                     CONF_SHOW_PANEL: user_input.get(CONF_SHOW_PANEL, True)}
             if step_id == "init":
                 data.update(notification_options(user_input, options))
+                if remembered := unselected_bindings(bindings, previous, unselected):
+                    data[CONF_UNSELECTED] = remembered
                 if user_input.get(CONF_SEND_TEST):
                     await async_send_test(handler.hass, notification_config(data))
             return handler.async_create_entry(title=NAME if step_id == "user" else "", data=data)
@@ -126,4 +129,11 @@ class StorageConfigFlow(ConfigFlow, domain=DOMAIN):
 class StorageOptionsFlow(OptionsFlow):
     async def async_step_init(self, user_input=None):
         options = {**self.config_entry.data, **self.config_entry.options}
-        return await _form(self, "init", user_input, options.get(CONF_BINDINGS, []), options)
+        return await _form(self, "init", user_input, self._bindings(options), options)
+
+    def _bindings(self, options):
+        """The saved disks with the size last measured, which can be newer than the saved one."""
+        coordinator = getattr(self.config_entry, "runtime_data", None)
+        sizes = coordinator.engine.last_sizes() if coordinator is not None and coordinator.active else {}
+        return [{**binding, "total_bytes": sizes[binding["source_uuid"]]} if binding["source_uuid"] in sizes else binding
+                for binding in options.get(CONF_BINDINGS, [])]

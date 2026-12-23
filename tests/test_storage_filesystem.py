@@ -78,6 +78,26 @@ class FilesystemTests(unittest.TestCase):
         with self.assertRaises(self.m.SourceChanged):
             self.sample(read_mounts=lambda: changed)
 
+    def test_the_same_disk_under_a_new_number_is_measured_and_another_one_is_not(self):
+        size, own = 1000 * 4096, "2a"
+        def seen(binding, fsid=0x2A, device=2049):
+            return self.m.sample_source(
+                binding, read_mounts=lambda: self.mounts, clock=lambda: 1.0, namespace=lambda: "mnt:[42]",
+                stat=lambda path: SimpleNamespace(st_dev=device, st_mode=stat.S_IFDIR | 0o700),
+                statvfs=lambda path: SimpleNamespace(f_blocks=1000, f_bfree=400, f_bavail=350, f_frsize=4096, f_fsid=fsid))
+        old = dict(self.binding(), major_minor="8:17", device="/dev/sdb1", total_bytes=size, filesystem_id=own)
+        result = seen(old)
+        self.assertEqual((result["binding"]["major_minor"], result["binding"]["device"]), ("8:1", "/dev/sda1"))
+        self.assertEqual(result["filesystem_id"], own)
+        self.assertTrue(seen(dict(old, filesystem_id=None)))
+        for change in ({"total_bytes": size + 1}, {"total_bytes": None}, {"filesystem_id": "2b"}, {"device": "/dev/sdb2"},
+                       {"device": "/dev/mapper/a"}, {"root": "/other"}, {"fstype": "btrfs"}):
+            with self.subTest(change=change), self.assertRaises(self.m.SourceChanged):
+                seen(dict(old, **change))
+        # Another disk with the same number: the ID of its filesystem gives it away.
+        with self.assertRaises(self.m.SourceChanged):
+            seen(dict(self.binding(), filesystem_id="2b"))
+
     def test_remount_during_sampling_rejects_result(self):
         after = {**self.mounts, "/config": dict(self.binding(), mount_id="123")}
         snapshots = iter([self.mounts, after])

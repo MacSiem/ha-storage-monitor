@@ -1,6 +1,7 @@
 """5.4.6 problem notifications and Repairs, without a running Home Assistant."""
 import asyncio
 import copy
+from datetime import timedelta, timezone
 import importlib
 import json
 from pathlib import Path
@@ -96,7 +97,7 @@ class HungStore:
 
     def __init__(self, store):
         self.store, self.path, self.key, self.go = store, store.path, store.key, None
-        self.async_load, self.async_remove = store.async_load, store.async_remove
+        self.async_remove = store.async_remove
 
     async def async_save(self, data):
         if self.go is None:
@@ -115,11 +116,11 @@ class FakeStore:
         self.data, self.broken, self.saves, self.full = copy.deepcopy(data), broken, 0, None
         self.folder, self.key = tempfile.TemporaryDirectory(), "ha_storage_monitor.x.notifications"
         self.path = str(Path(self.folder.name) / self.key)
-
-    async def async_load(self):
-        if self.broken:
-            raise ValueError("corrupt")
-        return copy.deepcopy(self.data)
+        # The memory is read from the file itself.
+        if broken:
+            Path(self.path).write_text("{broken")
+        elif data is not None:
+            Path(self.path).write_text(json.dumps({"version": 1, "minor_version": 1, "key": self.key, "data": data}))
 
     async def async_remove(self):
         Path(self.path).unlink(missing_ok=True)
@@ -246,8 +247,13 @@ class TextTest(unittest.TestCase):
         title, message = n.texts("disk_critical", details, "pl")
         self.assertEqual(title, "Dysk prawie pełny: /config")
         self.assertIn("91,3%, wolne 8,7 GiB, zapełni się za około 12 dni", message)
-        _, message = n.texts("backup_failed", {"attempted": "2026-12-07T04:25:00+00:00", "completed": None}, "en")
-        self.assertIn("2026-12-07", message)
+        # The time is shown in the time zone of Home Assistant, whatever that is here.
+        for hours, shown in ((0, "2026-12-07 04:25"), (-8, "2026-12-06 20:25"), (13, "2026-12-07 17:25")):
+            zone = timezone(timedelta(hours=hours))
+            dt = SimpleNamespace(as_local=lambda moment, zone=zone: moment.astimezone(zone))
+            with patch.dict(sys.modules, {"homeassistant": SimpleNamespace(), "homeassistant.util": SimpleNamespace(dt=dt)}):
+                _, message = n.texts("backup_failed", {"attempted": "2026-12-07T04:25:00+00:00", "completed": None}, "en")
+            self.assertIn(shown, message)
         self.assertIn("none yet", message)
         self.assertIn("Settings → System → Backups", message)
         _, message = n.texts("full_soon", {"label": "/config", "percent": 70.0, "free": GIB, "days": 45.2}, "pl",

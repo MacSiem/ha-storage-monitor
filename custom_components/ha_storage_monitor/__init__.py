@@ -169,6 +169,8 @@ async def async_setup_entry(hass, entry):
 
 
 async def _async_options_updated(hass, entry):
+    if entry.runtime_data.applied_options == {**entry.data, **entry.options}:
+        return  # our own note of a device number; this run already works with it
     await hass.config_entries.async_reload(entry.entry_id)
 
 

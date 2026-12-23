@@ -203,16 +203,19 @@ def _coverage(samples):
     Slots are half-open [first+k*1800, first+(k+1)*1800), including the final
     occupied slot. This describes scheduled observation coverage, NOT filesystem
     continuity. Several successes in one slot count once. No backfill occurs.
+    A sample counts for the nearest slot: with readings that take now 1 s, now 10 s
+    the plain half-open slot would hold two samples and the next one none.
     """
     if not samples:
         return {"successful_slots": 0, "expected_slots": 0, "ratio": None,
                 "longest_gap_seconds": None, "schedule_seconds": SCHEDULE_SECONDS}
     start = samples[0].measured_at
-    occupied = {int((p.measured_at-start)//SCHEDULE_SECONDS) for p in samples}
+    occupied = {int((p.measured_at-start)/SCHEDULE_SECONDS+0.5) for p in samples}
     expected = int((samples[-1].measured_at-start)//SCHEDULE_SECONDS)+1
     longest = max((b.measured_at-a.measured_at for a, b in zip(samples, samples[1:])), default=0)
-    return {"successful_slots": len(occupied), "expected_slots": expected,
-            "ratio": len(occupied)/expected, "longest_gap_seconds": longest,
+    successful = min(len(occupied), expected)
+    return {"successful_slots": successful, "expected_slots": expected,
+            "ratio": successful/expected, "longest_gap_seconds": longest,
             "schedule_seconds": SCHEDULE_SECONDS}
 
 

@@ -8,6 +8,7 @@ This detects pre-existing conflicts, not an atomic CAS against external editors.
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -78,13 +79,54 @@ def _snapshot(path: Path, key: str):
         raise PersistenceError("stored_file_rejected") from err
 
 
-def stored_payload(path, key):
-    """The data of any version really on disk; None when the file is missing or cannot be used."""
+def read_payload(path, key):
+    """(data, reason) of a small Store file of ours, whatever the version of its data.
+
+    (None, None) without a file; a reason says why an existing one cannot be used,
+    an OSError when it could not even be read. Read here and not with Store.async_load:
+    Home Assistant lists .storage only when it starts, so for a file restored since
+    then its Store says that there is none.
+    """
     try:
-        stored = json.loads(Path(path).read_bytes())
-    except (OSError, ValueError):
-        return None
-    return stored.get("data") if isinstance(stored, dict) and stored.get("key") == key else None
+        raw = Path(path).read_bytes()
+    except FileNotFoundError:
+        return None, None
+    except OSError as err:
+        return None, err
+    try:
+        stored = json.loads(raw, parse_constant=_constant)
+    except (ValueError, RecursionError):
+        return None, "it is not valid JSON"
+    if not isinstance(stored, dict) or stored.get("key") != key or not isinstance(stored.get("data"), dict):
+        return None, "it is not the file of this integration entry"
+    return stored["data"], None
+
+
+def set_aside(path):
+    """Keep an unusable file next to the new one, like Home Assistant does; returns its path."""
+    kept = f"{path}.corrupt.{datetime.now(timezone.utc):%Y-%m-%dT%H%M%S.%f}"
+    os.rename(path, kept)
+    return kept
+
+
+def _json(value, depth=3):
+    """One disk at a time: a single call for the whole history would stop every other thread."""
+    if depth and type(value) is dict and all(type(key) is str for key in value):
+        return "{" + ",".join(f"{json.dumps(key)}:{_json(item, depth-1)}" for key, item in value.items()) + "}"
+    return json.dumps(value, allow_nan=False)
+
+
+def _prepared(payload):
+    """Validate the serialization and return a copy that nobody else holds."""
+    raw = _json(payload)
+    if len(raw.encode()) > MAX_BYTES-1024:
+        raise ValueError("store_limit")
+    return json.loads(raw, object_pairs_hook=_pairs)
+
+
+def _compared(path, key, expected):
+    actual, identity = _snapshot(path, key)
+    return actual == expected, identity
 
 
 class VerifiedStore:
@@ -118,12 +160,9 @@ class VerifiedStore:
             if self._failed:
                 raise PersistenceError("store_unavailable")
             try:
-                # Validate serialization before invoking HA and capture an
-                # immutable payload; do not hold a mutable caller object.
-                raw = json.dumps(payload, allow_nan=False)
-                if len(raw.encode()) > MAX_BYTES-1024:
-                    raise ValueError("store_limit")
-                expected = json.loads(raw)
+                # All of it outside the event loop. The caller hands the payload over
+                # and must not change it any more; HA gets a copy of our own.
+                expected = await self._executor(_prepared, payload)
                 _, observed = await self._executor(_snapshot, self._path, self._key)
                 if observed != self._identity:
                     raise PersistenceError("store_external_change")
@@ -137,11 +176,11 @@ class VerifiedStore:
                         if identity == self._identity:
                             raise StoreWriteFailed("store_write_failed") from err
                         raise
-                    actual, identity = await self._executor(_snapshot, self._path, self._key)
-                    if identity == self._identity and actual != expected:
+                    same, identity = await self._executor(_compared, self._path, self._key, expected)
+                    if identity == self._identity and not same:
                         # Home Assistant only logs a failed write (no space, read-only disk).
                         raise StoreWriteFailed("store_write_failed")
-                    if actual != expected or identity is None:
+                    if not same or identity is None:
                         raise PersistenceError("store_write_not_confirmed")
                     self._identity = identity
 

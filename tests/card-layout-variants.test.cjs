@@ -163,6 +163,8 @@ const TAB_BAR_546=[
 // taken out; each changed rule must be present once before it is compared.
 const CONTRAST_TOKENS_547=/\n {2,4}(?:\/\* Text needs 4\.5:1 [^\n]*|--(?:primary|success|warning|error|note)-text: [^\n]*;)(?=\n)/g;
 const CONTRAST_547=[
+ // Not a colour: under a centred gauge the labels of the rows start at one line; the reason of a missing system name is a row too.
+ ['.gi-row span:first-child { min-width: 50px; }','.gi-row span:first-child { min-width: 50px; text-align: start; }\n.gi-why { padding-top: 6px; text-align: start; }'],
  [':host .tabs button[aria-selected=true] {color:var(--primary-color,var(--_hat-primary))!important;border-bottom:3px solid currentColor!important;}',
   ':host .tabs button[aria-selected=true] {color:var(--primary-text)!important;border-bottom:3px solid var(--primary-color,var(--_hat-primary))!important;}'],
  ['border-color: var(--bento-primary); color: var(--bento-primary); }','border-color: var(--bento-primary); color: var(--primary-text); }'],
@@ -201,6 +203,9 @@ test('YAML without variant renders the 5.3 full card byte for byte',{skip:OLD?fa
   assert.equal(after.shell.split(now).length,2,`5.4.7 rule present once: ${now}`);
   before.shell=before.shell.replace(was,now);
  }
+ // 5.4.7: the tab says "Add-ons", as Home Assistant does.
+ const was='aria-label="Addons and Integrations">Addons & Integrations<',now='aria-label="Add-ons and integrations">Add-ons & integrations<';
+ assert.equal(before.shell.split(was).length,2);assert.equal(after.shell.split(now).length,2);before.shell=before.shell.replace(was,now);
  // 5.4.6 (V8): the markup stays byte for byte. The stylesheet may only lose
  // rules whose selectors match no element the card renders (dead CSS of the
  // shared design system); no rule is added or changed.
