@@ -16,7 +16,7 @@
       "no_readable_sources": "No readable filesystems in the HA process namespace."
     },
     "error": {
-      "nothing_selected": "Select at least one place. To stop measuring the only one, select another place first.",
+      "nothing_selected": "Select at least one place.",
       "source_changed": "Source changed. Select an available filesystem again."
     }
   },

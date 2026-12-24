@@ -64,7 +64,10 @@ def confirm_bindings(inventory, selected, previous, unselected=(), config_dir=No
             old = (_one(saved for saved in previous if tuple(saved.get(key) for key in _KEYS) == identity
                         and not other_filesystem(saved, item))
                    or _one(saved for saved in previous if same_disk(saved, item))
-                   or next((saved for saved in (*previous, *reversed(unselected))
+                   # An unselected folder is taken for the folder of this disk only when that
+                   # was measured: without with_configuration it may have been on a USB disk.
+                   or next((saved for saved in (*previous, *(old for old in reversed(unselected)
+                                                             if old.get("with_configuration")))
                             if same_system_folder(saved, item, system)), None)
                    or next((saved for saved in reversed(unselected) if same_unselected(saved, item)), None)
                    or _one(saved for saved in previous if saved.get("mountpoint") == path

@@ -7,7 +7,9 @@ const { existsSync, readFileSync } = require('node:fs');
 const { join } = require('node:path');
 let chromium; try { ({ chromium } = require(process.env.SMON_PLAYWRIGHT_CORE || 'playwright-core')); } catch (_) {}
 const executablePath = process.env.SMON_CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const skip = !(chromium && existsSync(executablePath));
+// CI has no browser: there tests/press_focus.test.cjs guards a held Enter and the double tap with jsdom.
+const skip = chromium && existsSync(executablePath) ? false
+  : 'needs playwright-core and Chrome (SMON_PLAYWRIGHT_CORE, SMON_CHROME); CI covers this in press_focus.test.cjs';
 const SOURCE = readFileSync(process.env.SMON_CARD || join(__dirname, '..', 'ha-storage-monitor.js'), 'utf8');
 
 async function withCard(config, run, { admin = true, native = false } = {}) {

@@ -36,3 +36,34 @@ for (const [language, error, value] of [['en', 'source_unavailable', 'Unavailabl
     assert.doesNotMatch(seen.label, /Waiting|Oczekiwanie/);
   });
 }
+
+// Home Assistant gives no attributes of an unavailable sensor, so no disk ID either.
+async function member(chosen, language, variant, others = {}) {
+  const dom = new JSDOM('', { runScripts: 'dangerously', pretendToBeVisual: true, url: 'http://localhost/' }), w = dom.window;
+  for (const level of ['info', 'warn', 'debug']) w.console[level] = () => {};
+  w.eval(SOURCE);
+  const states = { 'sensor.usb_used': { state: 'unavailable', attributes: {} }, ...others };
+  const hass = { language, locale: { language, time_zone: 'server' }, themes: { darkMode: false }, user: { id: 'm', is_admin: false, is_active: true },
+    connection: Object.assign(new w.EventTarget(), { connected: true }), connected: true, config: { version: '2026.12.0', time_zone: 'UTC', components: ['ha_storage_monitor'], state: 'RUNNING' },
+    states, entities: Object.fromEntries(Object.keys(states).map(id => [id, { entity_id: id, platform: 'ha_storage_monitor', translation_key: 'used_percent' }])), devices: {}, callWS: async () => ({}) };
+  const card = w.document.createElement('ha-storage-monitor');
+  card.setConfig({ type: 'custom:ha-storage-monitor', variant, show_support: false, backend_entry_id: 'entry-1', backend_source: chosen });
+  w.document.body.append(card); card.hass = hass; await flush();
+  const value = card.shadowRoot.querySelector('.hat-l-value')?.textContent, label = card.shadowRoot.querySelector('[data-hat-open]')?.getAttribute('aria-label');
+  w.close();
+  return { value, label };
+}
+const OTHER = { 'sensor.config_used': { state: '40', attributes: { source_uuid: 'other' } } };
+for (const [language, value] of [['en', 'Unavailable'], ['pl', 'Niedostępny']]) for (const variant of ['tile', 'button', 'compact'])
+  for (const [what, chosen, others] of [['the chosen disk', 'd', {}], ['the chosen disk beside a live one', 'd', OTHER], ['the only disk ("auto")', 'auto', {}]])
+    test(`household: ${what}, unavailable, on a ${variant} card (${language}) says ${value}`, async () => {
+      const seen = await member(chosen, language, variant, others);
+      assert.equal(seen.value, value);
+      assert.doesNotMatch(seen.label, /Waiting|Oczekiwanie|Czeka/);
+    });
+
+// Only a disk that is away or replaced is "Unavailable": the other codes are about the measurement.
+for (const error of ['stale', 'future_clock', 'invalid_sample']) for (const [language, value] of [['en', 'Waiting for data'], ['pl', 'Czeka na pomiar']])
+  test(`${error} does not call a connected disk unavailable (${language})`, async () => {
+    assert.equal((await small(error, language, 'tile')).value, value);
+  });

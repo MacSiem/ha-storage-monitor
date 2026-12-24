@@ -212,7 +212,7 @@ for(const value of [0,'unknown','unavailable'])for(const variant of ['tile','com
   assert.equal(s.status,value===0?'partial':'no_data');
   const surface=card.shadowRoot.getElementById('storage-small-surface');
   if(value===0)assert.match(surface.textContent,/0%/);
-  else {assert.doesNotMatch(surface.textContent,/\b0%/);assert.doesNotMatch(surface.textContent,/No data/);assert.match(surface.textContent,/Waiting for a measurement/);}
+  else {assert.doesNotMatch(surface.textContent,/\b0%/);assert.doesNotMatch(surface.textContent,/No data/);assert.match(surface.textContent,/Waiting for data/);}
  }finally{dom.window.close();}
 });
 test('small variants preserve Supervisor disk_free as measured, not total minus used',async()=>{

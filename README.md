@@ -269,7 +269,7 @@ events and labels the result partial. Data pages show 50 events at a time.
   new or bigger disk, its ID, sensors, history and notifications go on by
   themselves; only the forecast starts again. The same goes for the other folders on that disk,
   such as `/media`, `/share` and `/backup` of Home Assistant OS. A folder that was on another disk
-  (a USB disk, for example) when it was last measured is not one of them, also under the same path.
+  (a USB disk, for example) when it was last measured is not one of them, even under the same path.
 - **Another device number** (a USB disk plugged in again, a network share mounted
   again): the disk keeps its ID and history when the mount point, the folder on the
   disk, the filesystem type and the device or share name are the same, and either the
@@ -280,6 +280,13 @@ events and labels the result partial. Data pages show 50 events at a time.
   the card says so: open Settings → Devices & services → Storage Monitor → Configure,
   leave the place selected and submit; the new disk gets a new ID and its own history.
   If the previous disk comes back, its measurements go on.
+  The new disk gets **new sensors**, with `_2` (then `_3`, …) at the end of their entity IDs,
+  and the old sensors stay *unavailable*. Automations, scripts and dashboards are not changed.
+  To move them, open each old sensor under Settings → Devices & services → Entities and see
+  under *Related* what uses it, then choose the new sensor there; dashboards that name the
+  sensor in their cards have to be edited too. Do not give the new sensor the old entity ID:
+  the history of two disks would then be under one name, and the previous disk, when it is
+  back, uses the old sensors again.
 - **A disk or network share that is only away** counts as *unavailable*, not as another
   disk, also when the folder it was mounted on shows in its place (a USB disk not mounted
   before a container started, a network share that does not answer). It keeps its ID, also when
@@ -291,7 +298,7 @@ events and labels the result partial. Data pages show 50 events at a time.
   container) or a folder under another path counts as another disk after a new installation:
   submit the options. The old history is kept for 30 days. In two cases a folder under
   another path looks like a disk that is only away and stays *unavailable* after a new
-  installation, also when you submit: the new path ends with the old one (`/media`, now
+  installation, even when you submit: the new path ends with the old one (`/media`, now
   `/data/media`), or the old folder was on a btrfs disk. Then unselect it, submit, and select it again.
 - **Disks that cannot be told apart.** ext2, ext3, ext4 and btrfs disks are recognised by
   the ID of their filesystem. Other types (exFAT, FAT, NTFS, XFS, ZFS) have no such ID
@@ -303,6 +310,16 @@ events and labels the result partial. Data pages show 50 events at a time.
 - If an earlier version already made a second set of sensors (names ending in
   `_2`), nothing is deleted or merged. The present ones go on; remove the old
   ones in Home Assistant if you do not need them.
+
+### Inny dysk w tym samym miejscu (po polsku)
+
+Nowy dysk w tym samym miejscu nie przejmuje historii poprzedniego. Po zatwierdzeniu w opcjach
+dostaje **nowe sensory** z końcówką `_2` (potem `_3`, …) w identyfikatorze encji, a stare
+zostają *niedostępne*. Automatyzacje, skrypty i pulpity nie zmieniają się same. Aby je przenieść,
+otwórz każdy stary sensor w menu Ustawienia → Urządzenia oraz usługi → Encje, sprawdź w sekcji
+*Powiązane*, co go używa, i wybierz tam nowy sensor; karty pulpitu, które mają wpisany sensor,
+też trzeba poprawić. Nie nadawaj nowemu sensorowi starego identyfikatora encji: historia dwóch
+dysków byłaby wtedy pod jedną nazwą, a poprzedni dysk po powrocie znów używa starych sensorów.
 
 ### Refresh results
 

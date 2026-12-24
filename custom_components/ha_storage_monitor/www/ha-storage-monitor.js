@@ -3155,7 +3155,7 @@ function smonSummary(hass, config = {}, snapshot = null, state = null) {
     value = t('No data', 'Brak danych'); secondary ||= t('Integration not set up', 'Integracja nieskonfigurowana');
   }
   else if (!snapshot && !data.integration) { value = t('No access', 'Brak dostępu'); secondary ||= t('Administrator only', 'Tylko dla administratora'); }
-  else value = t('Waiting for a measurement', 'Oczekiwanie na pomiar');
+  else value = t('Waiting for data', 'Czeka na pomiar');
   return {icon:'mdi:harddisk', name, value, secondary, state:level, actions:Array.isArray(data.actions) ? data.actions : []};
 }
 
@@ -5109,8 +5109,13 @@ class HAStorageMonitor extends HTMLElement {
     const choice = this._nativeSourceChoice(), entities = smonEntitySnapshot(this._hass, choice);
     if (!entities.disks) return null;
     if (entities.outdated) return {...blocked('Storage Monitor is being updated', 'Trwa aktualizacja Storage Monitora'), calm: true};
-    if (choice) return entities.missing ? blocked('The disk chosen for this card is not available', 'Dysk wybrany dla tej karty jest niedostępny') : entities;
-    return entities.disks > 1 ? blocked('No disk is chosen for this card', 'Dla tej karty nie wybrano dysku') : null;
+    // Home Assistant gives no attributes of an unavailable sensor, so no disk ID either: with a
+    // chosen disk that is not among the live ones, an unavailable sensor is taken for it.
+    const away = id => this._hass.states?.[id]?.state === 'unavailable', unavailable = () => this._label('Unavailable', 'Niedostępny');
+    if (choice) return entities.missing ? blocked('The disk chosen for this card is not available', 'Dysk wybrany dla tej karty jest niedostępny',
+      smonEntityIds(this._hass).used_percent.some(away) ? unavailable() : undefined) : entities;
+    if (entities.disks > 1) return blocked('No disk is chosen for this card', 'Dla tej karty nie wybrano dysku');
+    return away(entities.entityId) ? {...blocked('This disk cannot be read now', 'Tego dysku nie można teraz odczytać', unavailable()), entityId: entities.entityId} : null;
   }
 
   // Administrator: the card's own measurement (Supervisor, integration or the
@@ -5132,8 +5137,8 @@ class HAStorageMonitor extends HTMLElement {
         reason: this._label('Restart Home Assistant to finish the update', 'Uruchom ponownie Home Assistant, aby dokończyć aktualizację'), actions};
       // A disk that is away or replaced is not waiting for a measurement; the full card says what to do.
       const failed = native && this._nativeItem()?.error;
-      if (failed) return {pct: null, blocked: true, value: failed === 'source_replaced' ? this._label('Another disk', 'Inny dysk') : this._label('Unavailable', 'Niedostępny'),
-        reason: this._label('Open the card to see why', 'Otwórz kartę po szczegóły'), actions};
+      if (['source_unavailable', 'source_replaced'].includes(failed)) return {pct: null, blocked: true, value: failed === 'source_replaced' ? this._label('Another disk', 'Inny dysk') : this._label('Unavailable', 'Niedostępny'),
+        reason: this._label('Open the card to see why', 'Otwórz kartę, aby zobaczyć szczegóły'), actions};
       // Without the integration and without Supervisor no measurement will come, so do not say "Waiting".
       const final = s.status === 'error' || !this._storageOnline() || (s.d?.noSupervisor && this._needsIntegration());
       return {pct: null, value: final ? s.qualityLabel : '', reason: s.reason, actions};

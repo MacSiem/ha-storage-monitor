@@ -193,6 +193,36 @@ async def test_what_is_in_the_place_of_a_selected_disk(hass, host, case, home): 
         assert first <= {row["sample_id"] for row in _rows(entry, 1)}
 
 
+# An unselected folder saved before 5.4.7, without with_configuration: which disk it was on is not known.
+# saved, the key is there, what is in its place when it is selected again, the old ID and history come back
+UNSELECTED = {
+    "usb folder, the system disk has the same path and root": (usb("/srv/media"), False, FOLDER, False),
+    "system folder, unchanged": (FOLDER, False, FOLDER, True),
+    "system folder, reinstalled": (FOLDER, False, system("/srv/media", fsid=2), False),
+    "system folder measured by 5.4.7, reinstalled": (FOLDER, True, system("/srv/media", fsid=2), True),
+}
+
+
+@pytest.mark.parametrize("case", UNSELECTED)
+async def test_an_unselected_folder_saved_before_5_4_7(hass, host, case):  # noqa: F811
+    saved, known, seen, back = UNSELECTED[case]
+    _put(host, saved, "system disk")
+    entry = await _create_entry(hass, mountpoints=[host.home, PLACE])
+    source = _source(entry, 1)["source"]["source_uuid"]
+    await _select(hass, entry, host.home)
+    [kept] = entry.options["unselected_bindings"]
+    assert "with_configuration" in kept, "the first measurement saves it"
+    if not known:
+        kept = {key: value for key, value in kept.items() if key != "with_configuration"}
+        hass.config_entries.async_update_entry(entry, options={**entry.options, "unselected_bindings": [kept]})
+        await hass.async_block_till_done()
+    _put(host, seen, "system disk")
+    await _restart(hass, entry, host)
+    await _select(hass, entry, host.home, PLACE)
+    assert _source(entry, 1)["error"] is None
+    assert (_source(entry, 1)["source"]["source_uuid"] == source) is back
+
+
 @pytest.mark.parametrize("seen", [system("/mnt/usb"), NOTHING], ids=["its folder shows", "nothing"])
 async def test_the_only_selected_disk_does_not_come_back(hass, host, seen):  # noqa: F811
     """At least one place stays selected: the form says so, and the way out leads over another place."""

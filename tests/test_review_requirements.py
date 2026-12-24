@@ -106,6 +106,15 @@ console.log(JSON.stringify(result));d.window.close();
         self.assertIn("localStorage.getItem('ha-storage-monitor-settings')", source)
         self.assertIn("localStorage.setItem('ha-storage-monitor-' + k", source)
 
+    def test_the_setup_form_does_not_speak_about_a_place_that_is_already_measured(self) -> None:
+        folder = ROOT / "custom_components" / "ha_storage_monitor"
+        for name in ("strings.json", "translations/en.json", "translations/pl.json"):
+            with self.subTest(file=name):
+                texts = json.loads((folder / name).read_text(encoding="utf-8"))
+                first, full = (texts[part]["error"]["nothing_selected"] for part in ("config", "options"))
+                self.assertEqual(first.count("."), 1)
+                self.assertTrue(full.startswith(first + " "), full)
+
 
 if __name__ == "__main__":
     unittest.main()

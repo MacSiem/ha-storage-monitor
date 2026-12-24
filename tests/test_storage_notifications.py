@@ -98,6 +98,7 @@ class HungStore:
     def __init__(self, store):
         self.store, self.path, self.key, self.go = store, store.path, store.key, None
         self.async_remove = store.async_remove
+        self.done = threading.Event()
 
     async def async_save(self, data):
         if self.go is None:
@@ -108,6 +109,7 @@ class HungStore:
         def write():
             go.wait(5)
             Path(self.path).write_text(text)
+            self.done.set()
         await asyncio.get_running_loop().run_in_executor(None, write)
 
 
@@ -771,7 +773,10 @@ class NotifierTest(unittest.IsolatedAsyncioTestCase):
                     await second.async_evaluate(status(source(97)), None, {})
                     newest = json.loads(Path(store.path).read_text())["data"]
                 go.set()
-                await asyncio.sleep(0.2)
+                self.assertTrue(await asyncio.to_thread(hung.done.wait, 5), "the old write ended")
+                # And what runs after a write that nobody waited for.
+                await asyncio.wait_for(asyncio.gather(*(task for task in asyncio.all_tasks()
+                                                        if task.get_coro().__name__ == "_after_late_write")), 5)
                 if removed:
                     self.assertFalse(Path(store.path).exists(), "removed stays removed")
                     if removed is not True:

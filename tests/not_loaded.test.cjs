@@ -253,25 +253,34 @@ test('live entities with a lasting "not loaded" answer do not cause a flood of r
 });
 
 // Home Assistant changes something every few milliseconds, also while an answer is on its way.
-async function busy(f, ms, look = () => {}) {
-  const end = Date.now() + ms;
-  while (Date.now() < end) { f.card.hass = { ...f.hass }; look(shown(f)); await new Promise(resolve => setTimeout(resolve, 4)); }
+// Time is counted in rounds, not on the wall clock: a slow answer comes eight rounds after it was asked for.
+const unanswered = [];
+const slowly = () => new Promise(resolve => unanswered.push({ resolve, age: 0 }));
+async function round() {
+  for (const asked of [...unanswered]) if (++asked.age >= 8) { unanswered.splice(unanswered.indexOf(asked), 1); asked.resolve(); }
+  await new Promise(resolve => setTimeout(resolve, 1));
 }
-const slowly = async (ms = 30) => new Promise(resolve => setTimeout(resolve, ms));
+const idle = async (rounds = 50) => { for (let i = 0; i < rounds; i++) await round(); };
+// A new `hass` in every round, until `done` or the limit.
+async function busy(f, rounds, look = () => {}, done = () => false) {
+  for (let i = 0; i < rounds && !done(); i++) { f.card.hass = { ...f.hass }; look(shown(f)); await round(); }
+}
+const sleep = async ms => new Promise(resolve => setTimeout(resolve, ms));
 
 for (const variant of SIZES) test(`a slow "not loaded" answer in a busy Home Assistant: no flood and the reason stays on screen (${variant})`, async () => {
   const f = await setup({ language: 'pl', config: { variant }, ws: async () => { await slowly(); throw notLoaded(); } }).mount();
   const now = f.dom.window.Date.now; let ahead = 0;
   try {
     f.dom.window.Date.now = () => now() + ahead;
-    await busy(f, 300); // the first answer and the read right after it
+    await busy(f, 1000, () => {}, () => statusReads(f) >= 2); await busy(f, 50); // the first answer and the read right after it
     const before = statusReads(f), texts = new Set();
-    await busy(f, 400, text => texts.add(text));
+    await busy(f, 100, text => texts.add(text));
     assert.ok(statusReads(f) - before <= 1, `${statusReads(f) - before} reads`);
     for (const step of [6000, 11000, 21000, 41000]) {
-      const reads = statusReads(f); ahead += step; await busy(f, 200, text => texts.add(text));
+      const reads = statusReads(f); ahead += step;
+      await busy(f, 1000, text => texts.add(text), () => statusReads(f) > reads); await busy(f, 50, text => texts.add(text));
       assert.equal(statusReads(f) - reads, 1, `one read after ${step} ms`);
-      ahead += step / 4; await busy(f, 60, text => texts.add(text));
+      ahead += step / 4; await busy(f, 20, text => texts.add(text));
       assert.equal(statusReads(f) - reads, 1, 'and each pause is longer');
     }
     assert.equal(texts.size, 1, [...texts].join(' | '));
@@ -287,8 +296,8 @@ for (const variant of SIZES) for (const admin of [true, false]) test(`a slow ans
       if (fails) throw new Error('offline'); return [{ ...ENTRY, disabled_by: 'user' }]; } });
     f.hass.entities = {}; await f.mount();
     try {
-      await busy(f, 100);
-      const texts = new Set(); await busy(f, 200, text => texts.add(text));
+      await busy(f, 30);
+      const texts = new Set(); await busy(f, 60, text => texts.add(text));
       assert.equal(entryReads(f), 1); assert.ok(statusReads(f) <= 1);
       assert.equal(texts.size, 1, [...texts].join(' | '));
       if (!fails) assert.match([...texts][0], /jest wyłączony/);
@@ -315,11 +324,11 @@ test('another error between two "not loaded" answers does not start the pauses a
 for (const variant of SIZES) test(`the first read after the start is not announced as "not loaded" (${variant})`, async () => {
   let loaded = false;
   const f = setup({ config: { variant }, ws: async () => { await slowly(); if (!loaded) throw notLoaded(); return status(); } });
-  f.hass.config = { ...f.hass.config, state: 'STARTING' }; await f.mount(); await busy(f, 200);
+  f.hass.config = { ...f.hass.config, state: 'STARTING' }; await f.mount(); await busy(f, 60);
   try {
     assert.match(shown(f), /Home Assistant is starting/);
     loaded = true; f.hass.config = { ...f.hass.config, state: 'RUNNING' };
-    await busy(f, 200, text => assert.doesNotMatch(text, /not loaded/));
+    await busy(f, 1000, text => assert.doesNotMatch(text, /not loaded/), () => /40/.test(shown(f)));
     assert.match(shown(f), /40/);
   } finally { f.close(); }
 });
@@ -330,12 +339,12 @@ test('an answer slower than the pause between two tries does not end the trying'
   const timers = [], real = f.dom.window.setTimeout, now = f.dom.window.Date.now; let ahead = 0;
   f.dom.window.setTimeout = (action, delay) => { timers.push([delay, action]); return delay > 1000 || delay === 50 ? timers.length : real(action, delay); };
   f.dom.window.Date.now = () => now() + ahead;
-  await f.mount(); await slowly(200);
+  await f.mount(); await idle();
   try {
     f.card.hass = { ...f.hass }; ahead += 6000; // the pause is over before the answer
-    timers.filter(([delay]) => delay === 5050).at(-1)[1](); await slowly(200);
+    timers.filter(([delay]) => delay === 5050).at(-1)[1](); await idle();
     loaded = true; const wake = timers.filter(([delay]) => delay === 50).at(-1);
-    assert.ok(wake, 'a new wake-up after the answer'); wake[1](); await slowly(200);
+    assert.ok(wake, 'a new wake-up after the answer'); wake[1](); await idle();
     assert.match(shown(f), /40/);
   } finally { f.dom.window.Date.now = now; f.close(); }
 });
@@ -448,7 +457,7 @@ for (const language of ['en', 'pl']) for (const variant of SIZES) test(`no size 
 });
 
 test('before the first answer a small size shows only the entity of the chosen disk', async () => {
-  for (const [backend_source, expected] of [['disk-config', /40%/], ['disk-old', /Waiting for a measurement/], ['auto', /Waiting for a measurement/]]) {
+  for (const [backend_source, expected] of [['disk-config', /40%/], ['disk-old', /Waiting for data/], ['auto', /Waiting for data/]]) {
     const f = disks({ variant: 'tile', backend_source }); f.hass.callWS = () => new Promise(() => {}); await f.mount();
     try { assert.match(shown(f), expected); assert.doesNotMatch(shown(f), /70/); } finally { f.close(); }
   }
@@ -644,10 +653,10 @@ test('a request that never ends: the next one is sent after the time limit, and 
   try {
     assert.equal(f.asked.length, 1);
     f.card._loadStorageData({ background: true }); await f.settle(); assert.equal(f.asked.length, 1, 'not twice before the limit');
-    f.card._trendDeadlineMs = 20; await slowly(1100); f.card._doUpdateContent();
+    f.card._trendDeadlineMs = 20; await sleep(1100); f.card._doUpdateContent();
     assert.match(shown(f), /timed out/);
     let at = start; f.dom.window.Date.now = () => at;
-    for (let second = 0; second < 600; second++) { at = start + second * 1000; f.card.hass = { ...f.hass }; if (second % 5 === 0) await slowly(25); }
+    for (let second = 0; second < 600; second++) { at = start + second * 1000; f.card.hass = { ...f.hass }; if (second % 5 === 0) await sleep(25); }
     assert.ok(f.asked.length >= 4 && f.asked.length <= 7, `${f.asked.length} requests in 10 minutes`);
     f.dom.window.Date.now = now;
     f.card._loadStorageData(); await f.settle(); const last = f.asked.at(-1);
@@ -694,7 +703,7 @@ test('a history request of the integration that never ends does not hold up the 
   try {
     f.card._trendDeadlineMs = 20; f.card._loadStorageHistory(); f.card._loadStorageHistory(); await f.settle();
     assert.equal(asked.length, 1);
-    await slowly(40); assert.equal(f.card._trendState, 'timeout'); await f.set(live()); assert.equal(asked.length, 1, 'nothing by itself');
+    await sleep(40); assert.equal(f.card._trendState, 'timeout'); await f.set(live()); assert.equal(asked.length, 1, 'nothing by itself');
     f.card._trendDeadlineMs = 5000; f.card._loadStorageHistory(); await f.settle(); assert.equal(asked.length, 2);
     asked[0]({}); await f.settle(); assert.equal(f.card._trendState, 'loading', 'the late answer is ignored');
   } finally { f.close(); }

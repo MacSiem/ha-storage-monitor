@@ -126,7 +126,7 @@ for (const language of ['en', 'pl']) {
       assert.match(state.reason, language === 'pl' ? /nie ma Supervisora\. Pomiar dysku zapewnia tu integracja Storage Monitor/ : /has no Supervisor\. Disk measurements here come from the Storage Monitor integration/);
       assert.doesNotMatch(state.reason, /Install|Zainstaluj/);
       const surface = small.shadowRoot.getElementById('storage-small-surface').textContent;
-      assert.doesNotMatch(surface, /Waiting for a measurement|Oczekiwanie na pomiar|No capacity source|Nie znaleziono źródła/);
+      assert.doesNotMatch(surface, /Waiting for data|Czeka na pomiar|No capacity source|Nie znaleziono źródła/);
     } finally { dom.window.close(); }
   });
 }

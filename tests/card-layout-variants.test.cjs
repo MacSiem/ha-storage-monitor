@@ -115,7 +115,7 @@ test('before its first read an administrator tile shows the last known entity va
   assert.equal(surface(f).querySelector('.hat-l-value').textContent,'72.4%');assert.doesNotMatch(surface(f).textContent,/No data|No measurement/);
   const g=setup({states:{},entities:{}});try{
    g.hass.callWS=()=>new Promise(()=>{});g.card.setConfig({variant:'tile'});g.dom.window.document.body.append(g.card);g.card.hass=g.hass;
-   assert.match(g.card.shadowRoot.querySelector('.hat-l').textContent,/Waiting for a measurement/);
+   assert.match(g.card.shadowRoot.querySelector('.hat-l').textContent,/Waiting for data/);
    assert.doesNotMatch(g.card.shadowRoot.querySelector('.hat-l').textContent,/No data/);
   }finally{g.dom.window.close();}
  }finally{release?.({});f.dom.window.close();}

@@ -140,7 +140,8 @@ def config_mountpoint(mountpoints, config_dir) -> str | None:
 def same_system_folder(saved: dict, seen: dict, system: dict | None) -> bool:
     """The same folder of the disk that holds the configuration (``system``), as /media and
     /backup of Home Assistant OS. Like the configuration it goes on after a new installation.
-    A folder that was on another disk when last measured (``with_configuration`` False) does not."""
+    A folder that was on another disk when last measured (``with_configuration`` False) does not.
+    Saved before 5.4.7 means no answer: a selected folder goes on, see confirm_bindings for the others."""
     return bool(system and seen.get("major_minor") == system.get("major_minor") and saved.get("root") != "/"
                 and saved.get("root") == seen.get("root") and saved.get("mountpoint") == seen.get("mountpoint")
                 and saved.get("fstype") not in _NETWORK and saved.get("with_configuration") is not False)
