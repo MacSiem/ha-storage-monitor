@@ -340,10 +340,11 @@ function createFormatUi(language = 'en', timeZone = 'UTC', preferences = {}) {
   const dateLanguage = preferences.dateLanguage || language;
   const clockLanguage = preferences.clockLanguage || language;
   const stamp = value => typeof value === 'number' ? (Number.isFinite(value) ? value : NaN) : typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value) ? Date.parse(value) : NaN;
+  const made = {}; // a new formatter costs far more than using one
   const localized = (value, options, locale = language) => {
     const time = stamp(value);
     if (!Number.isFinite(time)) return null;
-    try { return new Intl.DateTimeFormat(locale, {timeZone, ...options}).format(time); } catch (_) { return null; }
+    try { return (made[locale + JSON.stringify(options)] ||= new Intl.DateTimeFormat(locale, {timeZone, ...options})).format(time); } catch (_) { return null; }
   };
   const clock = (value, withOffset = false) => localized(value, {hour:'2-digit', minute:'2-digit', hourCycle, ...(withOffset ? {timeZoneName:'shortOffset'} : {})}, clockLanguage);
   const date = (value, short = false) => localized(value, {day:'numeric', month:'short', ...(short ? {} : {year:'numeric'})}, dateLanguage);
@@ -830,10 +831,9 @@ const STORAGE_HISTORY_CSS = `
 .trend-dates span { max-width:48%; }
 .trend-detail { padding:12px; border:1px solid var(--divider-color,#ddd); border-radius:8px; font-size:13px; line-height:1.6; overflow-wrap:anywhere; }
 .trend-data { padding:0; margin:12px 0; list-style:none; display:grid; gap:6px; }
-.trend-data button { width:100%; display:grid; grid-template-columns:1fr 1fr; gap:8px; text-align:start; font-size:13px; overflow-wrap:anywhere; }
+.trend-data button { width:100%; text-align:start; font-size:13px; overflow-wrap:anywhere; }
 .category-data { display:grid; gap:8px; }.category-data-row { display:grid; gap:5px; padding:12px; border:1px solid var(--divider-color,#ddd); border-radius:8px; overflow-wrap:anywhere; font-size:13px; }
 .category-data-row small { color:var(--secondary-text-color,#555); }
-@container (max-width:500px) { .trend-data button { grid-template-columns:1fr; } }
 :host { container-type:inline-size; }
 `;
 
@@ -4226,7 +4226,8 @@ class HAStorageMonitor extends HTMLElement {
   _trendValue(row) {
     if (row.bytes === null) return this._label('Missing measurement', 'Brak pomiaru');
     const gib = row.bytes / 2 ** 30;
-    return `${new Intl.NumberFormat(this._t.locale, {maximumSignificantDigits: 4, notation: gib > 0 && gib < 0.001 ? 'scientific' : 'standard'}).format(gib)} GiB`;
+    const {locale} = this._t, notation = gib > 0 && gib < 0.001 ? 'scientific' : 'standard';
+    return `${((this._gib ||= {})[locale + notation] ||= new Intl.NumberFormat(locale, {maximumSignificantDigits: 4, notation})).format(gib)} GiB`;
   }
 
   _trendText(key) {

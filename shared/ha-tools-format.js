@@ -4,10 +4,11 @@ function createFormatUi(language = 'en', timeZone = 'UTC', preferences = {}) {
   const dateLanguage = preferences.dateLanguage || language;
   const clockLanguage = preferences.clockLanguage || language;
   const stamp = value => typeof value === 'number' ? (Number.isFinite(value) ? value : NaN) : typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value) ? Date.parse(value) : NaN;
+  const made = {}; // a new formatter costs far more than using one
   const localized = (value, options, locale = language) => {
     const time = stamp(value);
     if (!Number.isFinite(time)) return null;
-    try { return new Intl.DateTimeFormat(locale, {timeZone, ...options}).format(time); } catch (_) { return null; }
+    try { return (made[locale + JSON.stringify(options)] ||= new Intl.DateTimeFormat(locale, {timeZone, ...options})).format(time); } catch (_) { return null; }
   };
   const clock = (value, withOffset = false) => localized(value, {hour:'2-digit', minute:'2-digit', hourCycle, ...(withOffset ? {timeZoneName:'shortOffset'} : {})}, clockLanguage);
   const date = (value, short = false) => localized(value, {day:'numeric', month:'short', ...(short ? {} : {year:'numeric'})}, dateLanguage);

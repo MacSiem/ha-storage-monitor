@@ -12,9 +12,10 @@ const SOURCE = readFileSync(join(__dirname, '..', 'ha-storage-monitor.js'), 'utf
 const flush = async () => { for (let i = 0; i < 14; i++) await new Promise(resolve => setImmediate(resolve)); };
 
 // rows: [{ used, total }], one every 30 minutes, or a number for a hole of that many half hours.
-function chart(rows, run) {
+function chart(rows, run, setup) {
   const dom = new JSDOM('', { runScripts: 'dangerously', pretendToBeVisual: true, url: 'http://localhost/' }), w = dom.window;
   for (const level of ['info', 'warn', 'debug']) w.console[level] = () => {};
+  setup?.(w);
   w.eval(SOURCE);
   const card = w.document.createElement('ha-storage-monitor');
   card.setConfig({ type: 'custom:ha-storage-monitor', show_support: false, backend_entry_id: 'entry-1', backend_source: 'auto' });
@@ -45,9 +46,10 @@ function chart(rows, run) {
     return { kind: index ? 'total' : 'used', segments, gaps: [] };
   });
   card.setActiveTab('trend');
-  const trend = card._renderTrendChart({ rows: sorted, start: points[0].time, end: points.at(-1).time, series: [], recordedStateSeries: recorded, recordedStateMaxGapMs: 2700000 });
+  const result = { rows: sorted, start: points[0].time, end: points.at(-1).time, series: [], missing: [], invalid: 0, recordedStateSeries: recorded, recordedStateMaxGapMs: 2700000 };
+  const trend = card._renderTrendChart(result);
   const box = w.document.createElement('div'); box.innerHTML = trend;
-  try { run({ box, card, marks: [...box.querySelectorAll('.trend-mark')], sorted }); } finally { w.close(); }
+  try { run({ box, card, marks: [...box.querySelectorAll('.trend-mark')], sorted, result, window: w }); } finally { w.close(); }
 }
 const week = Array.from({ length: 336 }, (_, i) => ({ used: 50e9 + i * 1e7, total: 100e9 }));
 const squares = marks => marks.filter(mark => mark.textContent === '□');
@@ -89,3 +91,22 @@ test('a missing value: its cross, the label and the legend', () => chart([week[0
   assert.equal(box.querySelector('.trend-gap-label').textContent, 'Missing values');
   assert.match(box.querySelector('figcaption').textContent, /× Missing values/);
 }));
+
+// Making an Intl formatter costs far more than using one: one per measurement froze the browser for seconds.
+test('337 samples: the history is built with a handful of Intl formatters, not some for every measurement', () => {
+  let made = 0;
+  chart(Array.from({ length: 337 }, (_, i) => ({ used: 50e9 + i * 1e7, total: 100e9 })), ({ card, result }) => {
+    card._trendResult = result; card._trendState = 'loaded'; card._trendSelected = 3;
+    for (const view of ['chart', 'data']) {
+      card._trendView = view; made = 0;
+      const html = card._renderStorageHistory();
+      assert.match(html, view === 'chart' ? /class="trend-mark / : /<table>/);
+      assert.ok(made <= 12, `${view}: ${made} formatters`);
+    }
+  }, w => {
+    for (const name of ['DateTimeFormat', 'NumberFormat']) {
+      const Real = w.Intl[name];
+      w.Intl[name] = function (...args) { made++; return new Real(...args); };
+    }
+  });
+});
