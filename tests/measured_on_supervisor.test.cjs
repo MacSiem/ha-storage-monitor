@@ -276,6 +276,57 @@ for (const [name, components, config] of [['HA OS, data_source native', HAOS, {d
   });
 }
 
+// A wrapper card may rebuild hass with a new callWS function every time.
+const MODES = [['HA OS, data_source native', HAOS, {data_source: 'native'}], ['Core without Supervisor', ['ha_storage_monitor'], {}],
+  ['HA OS, automatic', HAOS, {}]];
+async function openTrend(components, config, inWindow) {
+  const f = await fixture({components, config: inWindow ? {variant: 'button', default_tab: undefined, ...config} : config});
+  if (inWindow) { f.card.shadowRoot.getElementById('storage-open-full').click(); await f.settle(); }
+  const card = inWindow ? f.card._fullView._card : f.card;
+  const tab = async name => { card.shadowRoot.querySelector(`.tab-button[data-tab="${name}"]`).click(); await f.settle(); };
+  if (inWindow) await tab('trend');
+  return {f, card, tab, reads: () => f.asked('ha_storage_monitor/history'), charts: () => card.shadowRoot.querySelectorAll('svg').length};
+}
+for (const [name, components, config] of MODES) for (const inWindow of [false, true]) {
+  const where = (inWindow ? 'window' : 'full card') + ', ' + name;
+  test('a new callWS with every hass reads no more history and keeps the chart: ' + where, async () => {
+    const {f, card, reads, charts} = await openTrend(components, config, inWindow);
+    try {
+      const drawn = charts(), call = f.card._hass.callWS;
+      assert.ok(drawn);
+      for (let i = 0; i < 20; i++) {
+        f.advance(1500);
+        f.card.hass = {...f.card._hass, states: {}, callWS: message => call(message)};
+        assert.equal(charts(), drawn, 'the chart stays during update ' + i);
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
+      await f.settle();
+      assert.equal(reads(), 1);
+      assert.ok(f.asked('ha_storage_monitor/status') <= 1);
+      assert.equal(card._trendState, 'loaded');
+    } finally { f.close(); }
+  });
+  test('the history reads itself once for each visit, range or connection, whatever cancels it: ' + where, async () => {
+    const {f, card, tab, reads} = await openTrend(components, config, inWindow);
+    try {
+      const cancel = async () => { for (let i = 0; i < 5; i++) { card._cancelStorageHistory(); card._paintTrend(); await f.settle(); } };
+      await cancel();
+      assert.equal(reads(), 1, 'a cancelled result is not read again by itself');
+      await tab('overview'); await tab('trend');
+      assert.equal(reads(), 2, 'another visit reads it');
+      await tab('overview'); await tab('trend');
+      assert.equal(reads(), 2, 'a loaded result is kept');
+      for (const [days, count] of [['30', 3], ['7', 4]]) {
+        const select = card.shadowRoot.querySelector('.trend-range');
+        select.value = days; select.dispatchEvent(new select.ownerDocument.defaultView.Event('change')); await f.settle();
+        assert.equal(reads(), count);
+      }
+      card._trendReadyHandler(); await f.settle();
+      assert.equal(reads(), 5, 'a reconnection reads it again');
+    } finally { f.close(); }
+  });
+}
+
 test('a household member on HA OS asks for no measurement and reads no setup instruction', async () => {
   const f = await fixture({admin: false});
   try {

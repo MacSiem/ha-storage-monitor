@@ -3447,6 +3447,7 @@ class HAStorageMonitor extends HTMLElement {
     this._trendReadyHandler = () => {
       this._storageDisconnectedConnection = null;
       this._trendReady = this._hass?.connection?.connected === true;
+      this._asked = 0;
       this._cancelStorageHistory('not_checked', false);
       this._paintTrend();
     };
@@ -3459,6 +3460,7 @@ class HAStorageMonitor extends HTMLElement {
     };
     this._trendOnlineHandler = () => {
       this._trendOnline = true;
+      this._asked = 0;
       this._cancelStorageHistory('not_checked', false);
       this._paintTrend();
     };
@@ -3480,7 +3482,7 @@ class HAStorageMonitor extends HTMLElement {
   _usesNativeStorage() {
     if (this._config.data_source === 'legacy') return false;
     if (this._config.data_source === 'native') return true;
-    // Auto on HA OS: Supervisor tabs, Integration history (_readMeasured).
+    // HA OS auto: see _readMeasured.
     const components = this._hass?.config?.components || [];
     return typeof this._config.backend_source === 'string' ||
       (!this._hasCapacitySelection() && components.includes('ha_storage_monitor') && !components.includes('hassio'));
@@ -3638,7 +3640,7 @@ class HAStorageMonitor extends HTMLElement {
     const age = minutes < 1 ? this._label('less than a minute ago', 'sprzed mniej niż minuty')
       : this._label(minutes + ' min ago', 'sprzed ' + minutes + ' min');
     const read = ' ' + this._label('Measurement from ', 'Pomiar ') + age + ' (' + clock(at) + '). ';
-    // Refresh above reads the Supervisor too, so automatic mode gives the age only.
+    // Refresh also reads the Supervisor: age only.
     return auto ? read : read +
       this._label('Refresh reads the latest measurement; a new one is taken every 30 minutes, ',
         'Odśwież odczytuje ostatni pomiar; nowy powstaje co 30 minut, ') +
@@ -3911,7 +3913,7 @@ class HAStorageMonitor extends HTMLElement {
         this._trendConnection.removeEventListener('disconnected', this._trendDisconnectHandler);
       }
       if (this._trendConnection) { this._cancelStorageHistory(); this._trendWire = null; }
-      this._trendListenersBound = false;
+      this._trendListenersBound = false; this._asked = 0;
       this._trendConnection = connection;
       this._trendReady = connection?.connected === true;
     }
@@ -3934,7 +3936,7 @@ class HAStorageMonitor extends HTMLElement {
     this._bindTrendConnection();
     const key = this._trendContextKey();
     if ((this._trendContext !== undefined && this._trendContext !== key) ||
-        (this._trendCallWS !== undefined && this._trendCallWS !== this._hass?.callWS)) this._cancelStorageHistory();
+        (this._trendCallWS !== undefined && this._trendCallWS !== this._hass?.callWS && !this._trendNative())) this._cancelStorageHistory();
     if (this._hass?.connection?.connected !== true && this._trendReady) {
       this._trendReady = false;
       this._cancelStorageHistory('offline', false);
@@ -4447,9 +4449,9 @@ class HAStorageMonitor extends HTMLElement {
     const focus = active?.dataset?.trendRow !== undefined ? '[data-trend-row]:not([tabindex="-1"])' :
       active?.dataset?.trendView ? `[data-trend-view="${active.dataset.trendView}"]` :
       active?.classList ? ['trend-load','trend-range','trend-prev-record','trend-next-record','trend-prev-page','trend-next-page'].find(name => active.classList.contains(name)) : null;
-    // Integration history reads itself once; a failed read is not repeated.
+    // Reads itself once per context, visit and connection.
     if (this._trendState === 'not_checked' && !this._trendWire && this._trendNative() && !this._trendSupportState() &&
-        this._trendContext === this._trendContextKey()) return this._loadStorageHistory();
+        this._trendContext === this._trendContextKey() && this._asked !== this._trendContext) return this._loadStorageHistory(this._asked = this._trendContext);
     const html = this._renderStorageHistory();
     // Routine HA updates must not replace a pressed control between pointer
     // down and up. Rebind only when the actual history presentation changes.
@@ -4981,7 +4983,7 @@ class HAStorageMonitor extends HTMLElement {
     this._storageData = data;
     this._storageResult = allowed ? source._storageResult : 'not_checked';
     this._loading = allowed && source._loading;
-    // Adopted values are not a change: the next hass must not drop them.
+    // Adopted values are no change.
     this._storageContext = this._storageContextKey();
     this._syncTrendContext();
     this._doUpdateContent();
@@ -5019,7 +5021,7 @@ class HAStorageMonitor extends HTMLElement {
   _fullCardConfig() {
     const out = SMON_L.fullConfigFor(this._raw || {});
     const tabs = this._layout?.tabs || SMON_TABS;
-    // Overview first, as the small card; an explicit default_tab is kept.
+    // Overview first; an explicit default_tab stays.
     if (out.default_tab === undefined) out.default_tab = tabs.includes('overview') ? 'overview' : tabs[0];
     out.show_support = false;
     return out;
@@ -5937,6 +5939,7 @@ ${STORAGE_PRESENTATION_CSS}
     }
     if (!this._isAdmin()) { content._storageTrendHtml = null; this._paintContent(content, this._householdHtml()); return; }
     if (this._activeTab === 'trend' && !this._cleanupOpen) { this._paintTrend(); return; }
+    this._asked = 0;
     content._storageTrendHtml = null;
 
     if (this._loading) {
