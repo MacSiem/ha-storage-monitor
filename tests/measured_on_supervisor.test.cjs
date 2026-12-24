@@ -89,6 +89,19 @@ test('HA OS with the integration: history and forecast from it, the other tabs s
   } finally { f.close(); }
 });
 
+test('opening the card asks the integration once; a small card never asks', async () => {
+  const full = await fixture();
+  try { assert.equal(full.asked('ha_storage_monitor/status'), 1); } finally { full.close(); }
+  for (const variant of ['compact', 'tile', 'button']) {
+    const f = await fixture({config: {variant}});
+    try {
+      f.card.hass = {...f.card._hass};
+      await f.settle();
+      assert.equal(f.asked('ha_storage_monitor/status'), 0, variant);
+    } finally { f.close(); }
+  }
+});
+
 test('HA OS with several disks: the one holding the configuration is preselected', async () => {
   const f = await fixture({labels: ['/media/usb', '/config']});
   try {

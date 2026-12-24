@@ -3493,10 +3493,10 @@ class HAStorageMonitor extends HTMLElement {
 
   _readMeasured() {
     const hass = this._hass, epoch = this._storageEpoch;
-    if (this._measuredFor === epoch || !this._isAdmin() || this._usesNativeStorage() || this._config.data_source === 'legacy' ||
+    if (this._measuredFor === epoch || this._variant() !== 'full' || !this._isAdmin() || this._usesNativeStorage() || this._config.data_source === 'legacy' ||
         this._hasCapacitySelection() || !hass.config?.components?.includes('ha_storage_monitor')) return;
     this._measuredFor = epoch;
-    hass.callWS({type: 'ha_storage_monitor/status'}).then(raw => {
+    Promise.resolve().then(() => this._storageEpoch === epoch && hass.callWS({type: 'ha_storage_monitor/status'})).then(raw => {
       smonLearnClock(hass, raw?.read_at);
       const status = _StorageBackend.validateStatus(raw, {nowMs: this._now()});
       return {...status, own: status.sources.find(item => item.source.label === hass.config.config_dir)?.source.source_uuid};

@@ -228,7 +228,8 @@ With the automatic data source, Home Assistant OS and Supervised installations k
 the Supervisor view even when the integration is installed, except the **Measured
 history** tab, which shows the integration's history and fill forecast for the
 filesystem that holds your configuration; other installations use
-the integration. Choose the integration in the card editor to use it explicitly.
+the integration. If the integration measures several filesystems and not the one
+with your configuration, that tab asks you to choose a filesystem. Choose the integration in the card editor to use it explicitly.
 
 If the integration is installed, the editor can also find System Monitor sensor
 pairs per filesystem. Review a unique active **used / free** pair and explicitly
