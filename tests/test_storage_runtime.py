@@ -2,6 +2,7 @@
 import asyncio
 import copy
 import importlib
+import json
 from pathlib import Path
 import sys
 import types
@@ -119,6 +120,29 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         await other.refresh()
         await other.refresh()
         return other.status()["sources"][0]["forecast"], len(self.saved) - writes
+
+    async def test_the_first_measurement_after_an_update_from_5_4_6_goes_on_in_its_segment(self):
+        # The fixture was written by the v5.4.6 engine: a day of samples in one segment.
+        stored = json.loads((Path(__file__).parent / "fixtures/storage_store_5_4_6.json").read_text())
+        rows = stored["history"]["sources"]["disk-a"]["samples"]
+        self.assertEqual((len(rows), len({row["segment_id"] for row in rows})), (49, 1))
+        self.now, self.used = rows[-1]["measured_at"] + 840, rows[-1]["used_bytes"]
+
+        async def sampler(binding):
+            # 5.4.6 saved neither the size nor the filesystem ID with the disk; this version reads both.
+            mount = {"mountpoint": "/config", "root": "/", "major_minor": "8:1", "fstype": "ext4", "device": "/dev/sda1"}
+            return {"timestamp": self.now, "identity": "new-process", "used_bytes": self.used,
+                    "total_bytes": 1_000_000, "free_bytes": 950_000 - self.used, "reserved_bytes": 50_000,
+                    "filesystem_id": "1234abcd", "binding": mount}
+
+        old = {**BINDING, "root": "/", "major_minor": "8:1", "fstype": "ext4", "device": "/dev/sda1", "label": "/config"}
+        e = self.m.StorageRuntime([old], sampler, self.save, clock=lambda: self.now)
+        await e.start(copy.deepcopy(stored), file_exists=True)
+        await e.refresh()
+        after = self.saved[-1]["history"]["sources"]["disk-a"]["samples"]
+        self.assertEqual(after[:-1], rows)
+        self.assertEqual(after[-1]["segment_id"], rows[-1]["segment_id"])
+        self.assertIsNotNone(e.status()["sources"][0]["forecast"]["full_in_days"])
 
     async def test_forecast_survives_a_short_restart_without_extra_writes(self):
         result, writes = await self._day_then_restart()
