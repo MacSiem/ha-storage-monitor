@@ -703,7 +703,7 @@ test('a history request of the integration that never ends does not hold up the 
   f.card._trendDeadlineMs = 20;
   await f.mount();
   try {
-    f.card._loadStorageHistory(); await f.settle();
+    await f.settle(); // the history tab reads by itself, this request never ends
     assert.equal(asked.length, 1);
     await sleep(40); assert.equal(f.card._trendState, 'timeout'); await f.set(live()); assert.equal(asked.length, 1, 'nothing by itself');
     f.card._trendDeadlineMs = 5000; f.card._loadStorageHistory(); await f.settle(); assert.equal(asked.length, 2);
