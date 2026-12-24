@@ -232,6 +232,18 @@ test('the window of a small card follows the same rule as the full card', async 
   } finally { f.close(); }
 });
 
+test('the window of a small card that reads the integration (Core) reads the history by itself too', async () => {
+  const f = await fixture({components: ['ha_storage_monitor'], config: {variant: 'button', default_tab: undefined}});
+  try {
+    f.card.shadowRoot.getElementById('storage-open-full').click(); await f.settle();
+    const full = f.card._fullView._card;
+    assert.equal(f.asked('ha_storage_monitor/history'), 0);
+    full.shadowRoot.querySelector('.tab-button[data-tab="trend"]').click(); await f.settle();
+    assert.equal(f.asked('ha_storage_monitor/history'), 1);
+    assert.doesNotMatch(full.shadowRoot.textContent, /Refresh the measured Storage Monitor history/);
+  } finally { f.close(); }
+});
+
 test('a household member on HA OS asks for no measurement and reads no setup instruction', async () => {
   const f = await fixture({admin: false});
   try {

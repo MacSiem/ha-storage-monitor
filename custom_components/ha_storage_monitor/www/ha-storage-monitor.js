@@ -4981,6 +4981,7 @@ class HAStorageMonitor extends HTMLElement {
     this._storageData = data;
     this._storageResult = allowed ? source._storageResult : 'not_checked';
     this._loading = allowed && source._loading;
+    this._syncTrendContext();
     this._doUpdateContent();
   }
 
