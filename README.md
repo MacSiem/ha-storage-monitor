@@ -283,8 +283,9 @@ events and labels the result partial. Data pages show 50 events at a time.
   The new disk gets **new sensors**, with `_2` (then `_3`, …) at the end of their entity IDs,
   and the old sensors stay *unavailable*. Automations, scripts and dashboards are not changed.
   To move them, open each old sensor under Settings → Devices & services → Entities and see
-  under *Related* what uses it, then choose the new sensor there; dashboards that name the
-  sensor in their cards have to be edited too. Do not give the new sensor the old entity ID:
+  under *Related* what uses it. *Related* only lists them: open each automation or script and
+  choose the new sensor (`..._2`) in its editor; dashboards that name the sensor in their
+  cards have to be edited too. Do not give the new sensor the old entity ID:
   the history of two disks would then be under one name, and the previous disk, when it is
   back, uses the old sensors again.
 - **A disk or network share that is only away** counts as *unavailable*, not as another
@@ -317,7 +318,8 @@ Nowy dysk w tym samym miejscu nie przejmuje historii poprzedniego. Po zatwierdze
 dostaje **nowe sensory** z końcówką `_2` (potem `_3`, …) w identyfikatorze encji, a stare
 zostają *niedostępne*. Automatyzacje, skrypty i pulpity nie zmieniają się same. Aby je przenieść,
 otwórz każdy stary sensor w menu Ustawienia → Urządzenia oraz usługi → Encje, sprawdź w sekcji
-*Powiązane*, co go używa, i wybierz tam nowy sensor; karty pulpitu, które mają wpisany sensor,
+*Powiązane*, co go używa. Ta sekcja tylko to wskazuje: otwórz każdą automatyzację i skrypt
+i w ich edytorze wybierz nowy sensor (`..._2`); karty pulpitu, które mają wpisany sensor,
 też trzeba poprawić. Nie nadawaj nowemu sensorowi starego identyfikatora encji: historia dwóch
 dysków byłaby wtedy pod jedną nazwą, a poprzedni dysk po powrocie znów używa starych sensorów.
 
