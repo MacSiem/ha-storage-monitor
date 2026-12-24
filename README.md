@@ -240,8 +240,9 @@ This fallback displays the two measured values; total capacity, percentage and
 Recorder history remain unavailable. Missing, disabled or ambiguous pairs are not
 suggested. A missing or unavailable selected sensor does not switch filesystems.
 
-In **Measured history**, choose 7 or 30 days and select **Refresh history**.
-The range ends at the time of the request. Select a plotted point, use the
+In **Measured history**, choose 7 or 30 days. History from the integration loads
+by itself; select **Refresh history** to read Recorder history of selected sensors
+or to read again. The range ends at the time of the request. Select a plotted point, use the
 previous/next buttons or switch to **Data** to inspect the same recorded event.
 Dates follow Home Assistant profile preferences, including its display time zone; details also include UTC, the source
 entity, original value and unit, and exact bytes. The plot uses GiB for both space
@@ -603,7 +604,7 @@ install links, which only open if you click them.
 | `tap_target`, `hold_action`, `double_tap_action` | `full`, `more-info`, `navigate`, `none` | Tap opens the Full card in a dialog by default. |
 | `tabs`, `show_help` | tab list, true/false | Full card only: visible tabs and help sections. |
 | `show_title` | true/false | Full card only: `false` hides the card title; Refresh, the cleanup review and the tabs stay. The older `show_header: false` does the same and keeps working. |
-| `default_tab` | `overview`, `addons`, `backups`, `files`, `trend` | An explicit value selects the initial Full tab. Otherwise the saved tab or Overview is used. The window a small size opens starts on Overview with the occupancy the small size shows; with the Integration it reads the measured filesystem, as the sidebar panel does (also on HA OS). |
+| `default_tab` | `overview`, `addons`, `backups`, `files`, `trend` | An explicit value selects the initial Full tab. Otherwise the saved tab or Overview is used. The window a small size opens starts on Overview with the occupancy the small size shows and reads the same sources as the Full card: the Integration on Core / Container; on HA OS / Supervised the Supervisor, with measured history and forecast from the Integration. |
 | Legacy `top` | Saved key or `default_tab` | Opens Resources and folders with the measured ranking expanded. |
 | Legacy `cleanup` | Saved key or `default_tab` | Opens Overview with a notice about the cleanup review action. It performs no cleanup. |
 

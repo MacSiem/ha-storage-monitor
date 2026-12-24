@@ -50,7 +50,7 @@ for (const variant of ['full', 'compact', 'tile']) test(`native ${variant} uses 
     assert.equal(f.card._storageData.diskFree, 4); // total-used is 6, reserved is 2.
     assert.equal(f.card._storageData.diskReserved, 2);
     assert.equal(f.card._storageData.freeComputed, false);
-    assert.ok(f.calls.every(msg => msg.type === 'ha_storage_monitor/status'));
+    assert.ok(f.calls.every(msg => msg.type.startsWith('ha_storage_monitor/')));
     f.card._doUpdateContent();
     const detail = variant === 'full' ? f.card.shadowRoot.textContent : f.card.shadowRoot.querySelector('#storage-open-full').getAttribute('aria-label');
     assert.match(detail, /QA local filesystem/);
@@ -76,7 +76,7 @@ test('auto mode requires a disk choice when several confirmed sources exist', as
     await f.card._loadStorageData();
     assert.equal(f.card._storageData.sourceUuid, 'disk-b');
     assert.equal(f.card._storageData.hostname, 'QA mounted NAS');
-    assert.ok(f.calls.every(msg => msg.type === 'ha_storage_monitor/status'));
+    assert.ok(f.calls.every(msg => msg.type.startsWith('ha_storage_monitor/')));
   } finally { f.close(); }
 });
 
@@ -126,9 +126,10 @@ test('backend history works without Recorder and verifies all pages before the r
       gaps: [], last_success: now, capped: false, confirmed_intervals: [], physical_continuity: 'unknown'};
   }});
   try {
-    f.mount(); await f.card._loadStorageData();
-    f.card._trendDays = 30; f.card._syncTrendContext();
-    await f.card._loadStorageHistory();
+    f.mount(); await f.card._loadStorageData(); await f.card._trendWire;
+    // Another range is read by itself on the open history tab.
+    f.card._trendDays = 30; f.card._cancelStorageHistory(); f.card._syncTrendContext(); f.card._paintTrend();
+    await f.card._trendWire;
     assert.equal(f.card._trendResult.rawSamples.length, 2500);
     assert.equal(f.card._trendResult.rows.length, 2400);
     assert.equal(f.card._trendResult.rows[0].backendSampleId, 'sample-1300');
@@ -140,7 +141,7 @@ test('backend history works without Recorder and verifies all pages before the r
     f.card._lastRenderTime = 0; f.card.hass = {...f.hass};
     assert.equal(f.card.shadowRoot.querySelectorAll('.trend-recorded-state').length, before);
     assert.equal(f.card._trendResult.rawSamples.length, 2500);
-    assert.equal(f.calls.filter(msg => msg.type === 'ha_storage_monitor/history').length, 2);
+    assert.equal(f.calls.filter(msg => msg.type === 'ha_storage_monitor/history').length, 4);
     assert.ok(f.calls.every(msg => msg.type.startsWith('ha_storage_monitor/')));
   } finally { f.close(); }
 });
@@ -298,7 +299,7 @@ test('history refresh button sends a request after user selects a filesystem', a
     f.mount(); await f.card._nativeWire;
     const picker = f.card.shadowRoot.querySelector('[data-storage-native-source]');
     picker.value = 'disk-a'; picker.dispatchEvent(new f.dom.window.Event('change', {bubbles:true}));
-    await f.card._nativeWire;
+    await f.card._nativeWire; await f.card._trendWire;
     const button = f.card.shadowRoot.querySelector('.trend-load');
     assert.equal(button.disabled, false);
     // A routine HA repaint between pointer-down and pointer-up must not
@@ -310,7 +311,7 @@ test('history refresh button sends a request after user selects a filesystem', a
     button.click();
     assert.equal(f.card._trendState, 'loading');
     await f.card._trendWire;
-    assert.equal(f.calls.filter(msg => msg.type === 'ha_storage_monitor/history').length, 1);
+    assert.equal(f.calls.filter(msg => msg.type === 'ha_storage_monitor/history').length, 2, 'the first view and the click');
     assert.equal(f.card._trendState, 'unsupported');
   } finally { f.close(); }
 });

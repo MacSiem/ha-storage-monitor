@@ -104,7 +104,7 @@ console.log(JSON.stringify(result));d.window.close();
                 self.assertNotIn(forbidden, source)
 
         self.assertIn("localStorage.getItem('ha-storage-monitor-settings')", source)
-        self.assertIn("localStorage.setItem('ha-storage-monitor-' + k", source)
+        self.assertIn("localStorage.setItem('ha-storage-monitor-settings'", source)
 
     def test_the_setup_form_does_not_speak_about_a_place_that_is_already_measured(self) -> None:
         folder = ROOT / "custom_components" / "ha_storage_monitor"

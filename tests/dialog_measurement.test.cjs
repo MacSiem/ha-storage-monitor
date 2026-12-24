@@ -1,7 +1,6 @@
-// The full card a small card opens shows the measurement first: with the
-// Integration the measured filesystem (as in the panel) on Overview, so the
-// occupancy the small card shows is there at once; measured history waits for
-// an explicit read. An explicit default_tab wins.
+// The full card a small card opens shows the measurement first (Overview, with
+// the occupancy the small card shows) and reads its sources as a full card does.
+// An explicit default_tab wins.
 'use strict';
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
@@ -39,7 +38,8 @@ function setup({components = ['hassio', 'ha_storage_monitor'], states = {}} = {}
       return {'/host/info': {disk_total: 457.7, disk_used: 158, disk_free: 281.1, hostname: 'qa'}, '/os/info': {version: 'QA'},
         '/addons': {addons: []}, '/backups': {backups: []}, 'config_entries/get': []}[key] || {}; }};
   const card = dom.window.document.createElement('ha-storage-monitor');
-  const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); };
+  // Timers, not only microtasks: a tab click repaints on the next animation frame.
+  const settle = async () => { for (let i = 0; i < 5; i++) await new Promise(r => setTimeout(r, 20)); };
   const open = async config => {
     card.setConfig(config); dom.window.document.body.append(card); card.hass = hass; await settle();
     card.shadowRoot.getElementById('storage-open-full').click(); await settle();
@@ -49,36 +49,35 @@ function setup({components = ['hassio', 'ha_storage_monitor'], states = {}} = {}
 }
 const SETUP_HINT = /W edytorze karty wybierz istniejące sensory rozmiaru/;
 
-test('with the Integration the "Dyski" window opens on Overview with the measured filesystem and its occupancy', async () => {
+test('on HA OS the "Dyski" window follows the full card: Supervisor on Overview, the Integration on Measured history', async () => {
   const f = setup();
   try {
     const full = await f.open({variant: 'button', name: 'Dyski'});
-    assert.equal(f.card._usesNativeStorage(), false, 'The small card keeps the Supervisor read on HA OS');
-    assert.equal(full._usesNativeStorage(), true);
+    const q = selector => full.shadowRoot.querySelector(selector);
+    assert.equal(full._usesNativeStorage(), false);
     assert.equal(full._activeTab, 'overview');
-    assert.match(full.shadowRoot.querySelector('#content').textContent, /35(,0)?\s?%/, 'The occupancy is shown at once');
-    const surface = full.shadowRoot.querySelector('[data-storage-native-surface]');
-    assert.ok(surface, 'The Integration measurement is shown');
-    const picker = surface.querySelector('[data-storage-native-source]');
-    assert.equal(picker.selectedOptions[0].textContent, '/config');
-    assert.match(surface.textContent, /Prognoza zapełnienia/);
-    assert.equal(full._storageData.diskUsed, 35);
+    assert.equal(full._storageData, f.card._storageData, 'The window reuses the small card measurement');
+    assert.equal(q('[data-storage-native-surface]'), null);
+    q('.tab-button[data-tab="trend"]').click(); await f.settle();
+    assert.equal(q('[data-storage-native-source]').selectedOptions[0].textContent, '/config');
+    assert.match(q('[data-storage-native-surface]').textContent, /Prognoza zapełnienia/);
     assert.doesNotMatch(full.shadowRoot.textContent, SETUP_HINT);
-    assert.ok(f.calls.includes('ha_storage_monitor/status'));
+    assert.equal(f.calls.filter(c => c === 'ha_storage_monitor/history').length, 1);
   } finally { f.dom.window.close(); }
 });
 
-test('the window reads the Integration itself, so a refresh there reads it again and the small card keeps its own read', async () => {
+test('a new hass or a Refresh keeps the measured history of the window', async () => {
   const f = setup();
   try {
     const full = await f.open({variant: 'button', name: 'Dyski'});
-    const small = f.card._storageData;
+    full.shadowRoot.querySelector('.tab-button[data-tab="trend"]').click(); await f.settle();
     f.calls.length = 0;
     f.card.hass = {...f.hass}; await f.settle();
-    assert.equal(full._storageData.diskUsed, 35, 'A new hass on the small card does not replace the window measurement');
-    assert.equal(f.card._storageData, small);
-    await full._refreshStorageData();
-    assert.deepEqual(f.calls, ['ha_storage_monitor/status']);
+    assert.ok(full.shadowRoot.querySelector('[data-storage-native-surface]'));
+    await full._refreshStorageData(); await f.settle();
+    assert.ok(full.shadowRoot.querySelector('[data-storage-native-surface]'));
+    assert.ok(f.calls.includes('/host/info'), 'Refresh reads the Supervisor through the small card');
+    assert.equal(f.calls.includes('ha_storage_monitor/history'), false);
   } finally { f.dom.window.close(); }
 });
 

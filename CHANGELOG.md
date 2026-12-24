@@ -5,7 +5,8 @@
 **Fixed**
 
 - The time-to-full forecast no longer starts from zero after a short Home Assistant restart (up to 90 minutes between two samples, same disk size).
-- On Home Assistant OS and Supervised with the integration running, a card with the automatic data source now shows the integration's measured history and fill forecast on the **Measured history** tab, naming the filesystem, while the other tabs keep the Supervisor view; before, the tab asked for sensors.
+- On Home Assistant OS and Supervised with the integration running, a card with the automatic data source now shows the integration's measured history and fill forecast on the **Measured history** tab, naming the filesystem, while the other tabs keep the Supervisor view; before, the tab asked for sensors. The window opened from a small card does the same.
+- History measured by the integration now loads when you open **Measured history**, and again after you change the range or the disk; before, you had to select **Refresh history**.
 - The note that compares the card with *Settings → System → Storage* now says at what time its numbers were read.
 - When an integration or add-on list is missing, the card says plainly what happened and where to find the list.
 - Messages that mention HACS also name *Marketplace*, as Home Assistant 2026.11 and newer call it.

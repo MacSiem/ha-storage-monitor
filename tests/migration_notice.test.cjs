@@ -191,9 +191,4 @@ test('the card preferences use the same browser keys with and without the integr
   const [cardOnly, integration] = Object.values(seen);
   assert.deepEqual(cardOnly, integration);
   assert.deepEqual(cardOnly, ['ha-storage-monitor-settings', 'ha-storage-monitor-support-dismissed']);
-  // The component-local persistence helper keys on the card name alone (ha-storage-monitor-<k>), never on the install.
-  const source = readFileSync(join(__dirname, '..', 'ha-storage-monitor.js'), 'utf8');
-  const persistence = source.split('\n').find(line => line.startsWith('const haToolsPersistence'));
-  assert.equal([...persistence.matchAll(/localStorage\.(?:get|set)Item\('ha-storage-monitor-' \+ k\b/g)].length, 3);
-  assert.doesNotMatch(persistence, /components|ha_storage_monitor|hass\.config/);
 });

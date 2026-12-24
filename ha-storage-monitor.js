@@ -2,9 +2,6 @@
 (function() {
 'use strict';
 
-// Component-local persistence retains this card's existing localStorage keys.
-const haToolsPersistence = { _cache: {}, _hass: null, setHass(h) { this._hass = h; }, async save(k, d) { try { localStorage.setItem('ha-storage-monitor-' + k, JSON.stringify(d)); } catch(e) { console.debug('[ha-storage-monitor] caught:', e); } }, async load(k) { try { const r = localStorage.getItem('ha-storage-monitor-' + k); return r ? JSON.parse(r) : null; } catch(e) { return null; } }, loadSync(k) { try { const r = localStorage.getItem('ha-storage-monitor-' + k); return r ? JSON.parse(r) : null; } catch(e) { return null; } } };
-
 const _esc = ((s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]));
 
 /**
@@ -3492,16 +3489,16 @@ class HAStorageMonitor extends HTMLElement {
   _trendNative() { return this._usesNativeStorage() || Boolean(this._nativeStatus); }
 
   _readMeasured() {
-    const hass = this._hass, epoch = this._storageEpoch;
+    const hass = this._hass, epoch = this._storageEpoch || 0;
     if (this._measuredFor === epoch || this._variant() !== 'full' || !this._isAdmin() || this._usesNativeStorage() || this._config.data_source === 'legacy' ||
         this._hasCapacitySelection() || !hass.config?.components?.includes('ha_storage_monitor')) return;
     this._measuredFor = epoch;
-    Promise.resolve().then(() => this._storageEpoch === epoch && hass.callWS({type: 'ha_storage_monitor/status'})).then(raw => {
+    Promise.resolve().then(() => (this._storageEpoch || 0) === epoch && hass.callWS({type: 'ha_storage_monitor/status'})).then(raw => {
       smonLearnClock(hass, raw?.read_at);
       const status = _StorageBackend.validateStatus(raw, {nowMs: this._now()});
       return {...status, own: status.sources.find(item => item.source.label === hass.config.config_dir)?.source.source_uuid};
     }).catch(() => null).then(status => {
-      if (this._storageEpoch !== epoch) return;
+      if ((this._storageEpoch || 0) !== epoch) return;
       this._nativeStatus = status; this._nativeError = null;
       this._syncTrendContext(); this._doUpdateContent();
     });
@@ -3625,20 +3622,24 @@ class HAStorageMonitor extends HTMLElement {
     if (reason === 'access_denied') return this._label('Home Assistant denied access. An active administrator is required.', 'Home Assistant odmówił dostępu. Wymagany jest aktywny administrator.');
     if (reason === 'timeout') return this._label('The read timed out. Refresh to try again.', 'Przekroczono czas odczytu. Odśwież, aby spróbować ponownie.');
     if (reason) return this._label('The filesystem measurement is unavailable. Refresh to check again.', 'Pomiar systemu plików jest niedostępny. Odśwież, aby sprawdzić ponownie.');
-    return this._label('Storage Monitor measurements · filesystems visible to the HA process. Category sizes are not measured.', 'Pomiary Storage Monitor · systemy plików widoczne dla procesu HA. Rozmiary kategorii nie są mierzone.') +
-      this._nativeSampleAge(measured);
+    const auto = !this._usesNativeStorage();
+    return (auto ? this._label('History and forecast come from Storage Monitor measurements. The other tabs use the Supervisor.', 'Historia i prognoza pochodzą z pomiarów Storage Monitor. Pozostałe zakładki korzystają z Supervisora.') :
+      this._label('Storage Monitor measurements · filesystems visible to the HA process. Category sizes are not measured.', 'Pomiary Storage Monitor · systemy plików widoczne dla procesu HA. Rozmiary kategorii nie są mierzone.')) +
+      this._nativeSampleAge(measured, auto);
   }
 
   // 5.4.6: the Integration samples each filesystem every 30 minutes; Refresh
   // reads the latest sample and does not measure again. Say how old the shown
   // value is and when the next one is due, so an unchanged value is expected.
-  _nativeSampleAge(measured) {
+  _nativeSampleAge(measured, auto) {
     if (!Number.isFinite(measured)) return '';
     const now = this._now(), at = measured * 1000, next = at + SMON_SAMPLE_MS;
     const minutes = Math.max(0, Math.floor((now - at) / 60000)), clock = time => this._formatUi().clock(time);
     const age = minutes < 1 ? this._label('less than a minute ago', 'sprzed mniej niż minuty')
       : this._label(minutes + ' min ago', 'sprzed ' + minutes + ' min');
-    return ' ' + this._label('Measurement from ', 'Pomiar ') + age + ' (' + clock(at) + '). ' +
+    const read = ' ' + this._label('Measurement from ', 'Pomiar ') + age + ' (' + clock(at) + '). ';
+    // Refresh above reads the Supervisor too, so automatic mode gives the age only.
+    return auto ? read : read +
       this._label('Refresh reads the latest measurement; a new one is taken every 30 minutes, ',
         'Odśwież odczytuje ostatni pomiar; nowy powstaje co 30 minut, ') +
       (next > now ? this._label('next around ', 'następny około ') + clock(next) + '.'
@@ -3694,9 +3695,8 @@ class HAStorageMonitor extends HTMLElement {
       surface = this.ownerDocument.createElement('section');
       surface.dataset.storageNativeSurface = '';
     }
-    const header = [...target.children].find(child => child.classList?.contains('card-header'));
-    const anchor = header ? header.nextSibling : target.firstChild;
-    if (anchor !== surface) target.insertBefore(surface, anchor);
+    const anchor = this._usesNativeStorage() ? root.querySelector('.card-header').nextSibling : root.getElementById('content');
+    if (anchor !== surface && surface.nextSibling !== anchor) target.insertBefore(surface, anchor);
     const sources = this._nativeStatus?.sources || [], item = this._nativeItem();
     const selected = item?.source.source_uuid || this._nativeSourceChoice() || '';
     const html = '<p role="status">' + _esc(this._nativeReason()) + '</p>' +
@@ -4208,7 +4208,6 @@ class HAStorageMonitor extends HTMLElement {
 
   _formatUi() { return smonFormatFor(this._hass); }
 
-  _trendZone() { return this._formatUi().timeZone; }
 
   _trendDate(time, exact = false) {
     if (!Number.isFinite(time)) return this._copy('timeUnknown');
@@ -4448,6 +4447,9 @@ class HAStorageMonitor extends HTMLElement {
     const focus = active?.dataset?.trendRow !== undefined ? '[data-trend-row]:not([tabindex="-1"])' :
       active?.dataset?.trendView ? `[data-trend-view="${active.dataset.trendView}"]` :
       active?.classList ? ['trend-load','trend-range','trend-prev-record','trend-next-record','trend-prev-page','trend-next-page'].find(name => active.classList.contains(name)) : null;
+    // Integration history reads itself once; a failed read is not repeated.
+    if (this._trendState === 'not_checked' && !this._trendWire && this._trendNative() && !this._trendSupportState() &&
+        this._trendContext === this._trendContextKey()) return this._loadStorageHistory();
     const html = this._renderStorageHistory();
     // Routine HA updates must not replace a pressed control between pointer
     // down and up. Rebind only when the actual history presentation changes.
@@ -4964,14 +4966,19 @@ class HAStorageMonitor extends HTMLElement {
     const source = this._sourceCard;
     if (!source || this._detached || this._readsOwnStorage()) return;
     const nativeAllowed = source._hass === this._hass && this._hass?.user?.is_admin === true && this._hass.user.is_active !== false && source._storageOnline();
-    this._nativeStatus = nativeAllowed ? source._nativeStatus : null;
     this._nativeSourceUuid = nativeAllowed ? source._nativeSourceUuid : undefined;
-    this._replacedEntry = nativeAllowed ? source._replacedEntry : null;
-    this._nativeError = nativeAllowed ? source._nativeError : null;
+    // A Supervisor source card has no measurement: the window reads its own.
+    if (!nativeAllowed || source._usesNativeStorage()) {
+      this._nativeStatus = nativeAllowed ? source._nativeStatus : null;
+      this._replacedEntry = nativeAllowed ? source._replacedEntry : null;
+      this._nativeError = nativeAllowed ? source._nativeError : null;
+    }
     const allowed = source._hass === this._hass && this._hass?.user?.is_admin === true &&
       this._hass.user.is_active !== false && source._storageOnline() &&
       source._storageContextKey() === this._storageContextKey();
-    this._storageData = allowed ? source._storageData : this._hass?.user?.is_admin === true ? null : {permissionDenied: true};
+    const data = allowed ? source._storageData : this._hass?.user?.is_admin === true ? null : {permissionDenied: true};
+    if (data !== this._storageData) this._measuredFor = null;
+    this._storageData = data;
     this._storageResult = allowed ? source._storageResult : 'not_checked';
     this._loading = allowed && source._loading;
     this._doUpdateContent();
@@ -5009,10 +5016,6 @@ class HAStorageMonitor extends HTMLElement {
   _fullCardConfig() {
     const out = SMON_L.fullConfigFor(this._raw || {});
     const tabs = this._layout?.tabs || SMON_TABS;
-    // The window reads the measured filesystem, also on HA OS; a YAML source is kept.
-    const components = this._hass?.config?.components || [];
-    if (!this._usesNativeStorage() && out.data_source === undefined && out.backend_source === undefined &&
-        !this._hasCapacitySelection() && components.includes('ha_storage_monitor')) out.backend_source = 'auto';
     // Overview first, as the small card; an explicit default_tab is kept.
     if (out.default_tab === undefined) out.default_tab = tabs.includes('overview') ? 'overview' : tabs[0];
     out.show_support = false;
@@ -6166,7 +6169,6 @@ ${STORAGE_PRESENTATION_CSS}
     `;
   }
 
-  _renderAddons(d) { return this._renderAddonsAndIntegrations(d); }
 
   _renderAddonsAndIntegrations(d) {
     const L = this._lang === 'pl';
