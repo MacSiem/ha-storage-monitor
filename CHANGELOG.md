@@ -55,6 +55,7 @@
 - After the phone slept, the age of the data is no longer shown too short; the card asks again at once.
 - A held Enter or space bar or a double tap counts once: it no longer closes the full card that it opened, and in *Add to my dashboard* it no longer adds and removes the card. The focus stays in the window while saving and returns to the button that opened it.
 - The history chart is one stop for the Tab key, and the arrow keys move between the measurements. Before, Tab went through every one of them.
+- The measured history stays readable with many measurements (also in 5.4.6): the capacity is a thin line instead of a black band of squares on every sample (a mark stays where it changes), the selected measurement has a small ring inside the chart instead of a large circle, and *Missing values* appears only when a value is missing.
 - A value that was not measured is called *Not measured* everywhere (before also *N/A*), and the description of the categories no longer touches the first frame.
 - Polish texts say *pulpit* instead of *dashboard*, and English texts say *Add-ons* everywhere.
 

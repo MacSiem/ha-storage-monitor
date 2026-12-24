@@ -174,6 +174,18 @@ const CONTRAST_547=[
  // A long disk name in the picker no longer makes this area wider than the card.
  ['[data-storage-native-surface] {display:grid;gap:8px;','[data-storage-native-surface] {display:grid;grid-template-columns:minmax(0,1fr);gap:8px;'],
 ];
+// 5.4.7: a readable measured history with many samples, see history_chart.test.cjs.
+const CHART_547=[
+ ['.trend-mark[aria-pressed="true"],.trend-mark:focus-visible { z-index:2; background:var(--card-background-color,#fff); }',
+  String.raw`.trend-plot-complete { margin-bottom:40px; }
+/* A small ring for the selected measurement; the 44 px around it stays the touch target. */
+.trend-mark[aria-pressed="true"],.trend-mark:focus-visible { z-index:2; }
+.storage-history .trend-mark[aria-pressed="true"] { outline:0; }
+.trend-mark[aria-pressed="true"]::after { content:""; position:absolute; left:13px; top:13px; width:18px; height:18px; box-sizing:border-box; border:2px solid var(--primary-color,#4263b3); border-radius:50%; }
+.storage-history .trend-mark:focus-visible { outline:2px solid var(--primary-color,#4263b3); outline-offset:-10px; }`],
+ ['.trend-step-total {stroke:var(--primary-text-color,var(--_hat-text));stroke-width:2;stroke-dasharray:5 3;}',
+  '.trend-step-total {stroke:var(--secondary-text-color,var(--_hat-text-2));stroke-width:1;}'],
+];
 let OLD=null;try{OLD=execFileSync('git',['show','229ebcc:ha-storage-monitor.js'],{cwd:ROOT,encoding:'utf8',stdio:['ignore','pipe','ignore']});}catch(_){}
 test('YAML without variant renders the 5.3 full card byte for byte',{skip:OLD?false:'5.3.0 source not in this checkout'},async()=>{
  const old=OLD;
@@ -198,7 +210,7 @@ test('YAML without variant renders the 5.3 full card byte for byte',{skip:OLD?fa
  }
  assert.equal((after.shell.match(CONTRAST_TOKENS_547)||[]).length,10,'one light and one dark set of text colours');
  after.shell=after.shell.replace(CONTRAST_TOKENS_547,'');
- for(const [was,now] of CONTRAST_547){
+ for(const [was,now] of [...CONTRAST_547,...CHART_547]){
   assert.equal(before.shell.split(was).length,2,`5.3 rule present once: ${was}`);
   assert.equal(after.shell.split(now).length,2,`5.4.7 rule present once: ${now}`);
   before.shell=before.shell.replace(was,now);

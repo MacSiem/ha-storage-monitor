@@ -823,7 +823,12 @@ const STORAGE_HISTORY_CSS = `
 .trend-gap-label { position:absolute; top:calc(100% + 66px); left:0; font-size:11px; color:var(--secondary-text-color,#555); overflow-wrap:anywhere; }
 .trend-mark { position:absolute; transform:translate(-50%,-50%); width:44px; height:44px; min-width:44px; min-height:44px; border:0; padding:0; border-radius:50%; background:transparent; font-size:18px; color:var(--primary-color,#4263b3); }
 .trend-capacity { color:var(--primary-text-color,#222); font-weight:700; }
-.trend-mark[aria-pressed="true"],.trend-mark:focus-visible { z-index:2; background:var(--card-background-color,#fff); }
+.trend-plot-complete { margin-bottom:40px; }
+/* A small ring for the selected measurement; the 44 px around it stays the touch target. */
+.trend-mark[aria-pressed="true"],.trend-mark:focus-visible { z-index:2; }
+.storage-history .trend-mark[aria-pressed="true"] { outline:0; }
+.trend-mark[aria-pressed="true"]::after { content:""; position:absolute; left:13px; top:13px; width:18px; height:18px; box-sizing:border-box; border:2px solid var(--primary-color,#4263b3); border-radius:50%; }
+.storage-history .trend-mark:focus-visible { outline:2px solid var(--primary-color,#4263b3); outline-offset:-10px; }
 .trend-dates { display:flex; justify-content:space-between; gap:12px; font-size:11px; }
 .trend-dates span { max-width:48%; }
 .trend-detail { padding:12px; border:1px solid var(--divider-color,#ddd); border-radius:8px; font-size:13px; line-height:1.6; overflow-wrap:anywhere; }
@@ -995,7 +1000,7 @@ ha-icon {--mdc-icon-size:22px;color:var(--hat-s4,var(--primary-color,#2563eb));}
 .trend-unknown {fill:var(--secondary-text-color,var(--_hat-text-2));fill-opacity:.10;}
 .trend-step-used {stroke:var(--hat-s4,var(--primary-color,#2563eb));stroke-width:2;}
 .trend-recorded-note {font-size:13px;line-height:1.5;color:var(--secondary-text-color,var(--_hat-text-2));}
-.trend-step-total {stroke:var(--primary-text-color,var(--_hat-text));stroke-width:2;stroke-dasharray:5 3;}
+.trend-step-total {stroke:var(--secondary-text-color,var(--_hat-text-2));stroke-width:1;}
 .trend-axis-top,.trend-axis-bottom,.trend-gap-label,.trend-dates,.trend-figure small {font-size:12px!important;}
 .trend-data {overflow:auto;max-width:100%;padding:4px;display:block;box-sizing:border-box;}
 .trend-data table {width:100%;border-collapse:collapse;font-size:14px;}
@@ -4312,20 +4317,23 @@ class HAStorageMonitor extends HTMLElement {
 
   _renderTrendChart(r) {
     const max = Math.max(1, ...r.rows.map(row => row.bytes === null ? 0 : row.bytes));
-    const x = row => Math.max(0, Math.min(100, (row.time - r.start) / Math.max(1, r.end - r.start) * 100));
-    const y = row => row.bytes === null ? 120 : 100 - row.bytes / max * 100;
+    // Inset from the sides and the top, so the ring of the first, last and highest mark stays inside.
+    const x = row => 4 + Math.max(0, Math.min(1, (row.time - r.start) / Math.max(1, r.end - r.start))) * 92;
+    const y = row => row.bytes === null ? 120 : 100 - row.bytes / max * 96;
+    // Measurements that a line goes through; one that stands alone keeps its mark.
+    const drawn = new Set(), line = (segment, path) => { if (path) segment.points.forEach(point => drawn.add(point)); return path; };
     const series = (r.recordedStateSeries || r.series || []).map(series => '<g data-trend-series="' + series.kind + '">' +
       series.gaps.map(gap => '<rect class="trend-unknown" x="' + x({time: gap.from}) + '" y="' +
         (series.kind === 'used' ? 0 : 50) + '" width="' + Math.max(0, x({time: gap.to}) - x({time: gap.from})) +
         '" height="50"/>').join('') +
       series.segments.map(segment => {
-        const path = this._trendStepPath(segment, x, y);
+        const path = line(segment, this._trendStepPath(segment, x, y));
         return path ? '<path class="trend-step trend-step-' + series.kind + '" d="' + path +
           '" fill="none" vector-effect="non-scaling-stroke"/>' : '';
       }).join('') + '</g>').join('');
     const recorded = (r.recordedStateSeries || []).map(series => series.segments.map(segment => {
-      const path = r.recordedStateProducer === 'recorder' ? this._trendRecorderStatePath(segment, x, y) :
-        this._trendRecordedStatePath(segment, x, y, r.recordedStateMaxGapMs);
+      const path = line(segment, r.recordedStateProducer === 'recorder' ? this._trendRecorderStatePath(segment, x, y) :
+        this._trendRecordedStatePath(segment, x, y, r.recordedStateMaxGapMs));
       return path ? '<path class="trend-step trend-recorded-state trend-step-' + series.kind +
         '" data-recorded-state="' + (r.recordedStateProducer === 'recorder' ? 'recorder_last_state' : 'last_recorded_state') + '" d="' + path +
         '" fill="none" vector-effect="non-scaling-stroke"/>' : '';
@@ -4335,19 +4343,24 @@ class HAStorageMonitor extends HTMLElement {
       'Schodki: ostatni zapisany stan między obserwacjami odległymi o najwyżej 45 minut. Zmiany fizyczne między próbkami są nieznane; linia nie wychodzi przed pierwszą ani za ostatnią próbkę.')) + '</p>' : '';
     // One Tab stop for up to 1200 measurements: the arrow keys move it, the Data view lists every value.
     const stop = this._trendStop(r);
+    // With many measurements a square on each one makes a black band: the line shows the capacity,
+    // a mark only where it changes (Δ).
+    const many = r.rows.filter(row => row.kind === 'total').length > 30;
+    const quiet = row => many && row.kind === 'total' && row.bytes !== null && !row.attributeOnly && !row.capacityChanged && drawn.has(row);
+    const missing = r.rows.some(row => row.bytes === null);
     const marks = r.rows.map((row, i) => '<button type="button" ' + (i === stop ? '' : 'tabindex="-1" aria-hidden="true" ') + 'class="trend-mark ' +
       (row.kind === 'total' ? 'trend-capacity' : '') + '" style="left:' + x(row) + '%;top:' + y(row) +
       '%" data-trend-row="' + i + '" aria-pressed="' + (this._trendSelected === i) + '" aria-label="' +
       _esc(this._copy(row.kind === 'used' ? 'used' : 'capacity') + ': ' + this._trendValue(row) + ', ' +
         this._trendDate(row.time, true) + ', ' + row.utc + (row.capacityChanged ? ', ' + this._copy('capacityChanged') : '')) +
-      '">' + (row.bytes === null ? '×' : row.attributeOnly ? '◇' : row.capacityChanged ? 'Δ' : row.kind === 'total' ? '□' : '●') + '</button>').join('');
-    return '<figure class="trend-figure"><figcaption>● ' + this._copy('used') + ' · □ ' + this._copy('capacity') +
-      ' · × ' + this._copy('gaps') + ' · ◇ ' + this._copy('attributeUpdate') + ' · GiB<br><small>' +
+      '">' + (quiet(row) ? '' : row.bytes === null ? '×' : row.attributeOnly ? '◇' : row.capacityChanged ? 'Δ' : row.kind === 'total' ? '□' : '●') + '</button>').join('');
+    return '<figure class="trend-figure"><figcaption>● ' + this._copy('used') + (many ? ' · ─ ' : ' · □ ') + this._copy('capacity') +
+      (missing ? ' · × ' + this._copy('gaps') : '') + ' · ◇ ' + this._copy('attributeUpdate') + ' · GiB<br><small>' +
       (r.recordedStateSeries ? this._label('Grey: no usable recorded state. Physical continuity is unknown.', 'Szary: brak użytecznego zapisanego stanu. Ciągłość fizyczna jest nieznana.') : this._copy('unknownIntervals')) +
-      '</small></figcaption><div class="trend-plot" role="group" aria-label="' +
+      '</small></figcaption><div class="trend-plot' + (missing ? '' : ' trend-plot-complete') + '" role="group" aria-label="' +
       _esc(this._label('Chart, measurements: ', 'Wykres, pomiary: ') + r.rows.length + '. ' + this._label('Arrow keys move between them; the Data view lists every value.', 'Strzałki przechodzą między nimi; widok Dane pokazuje wszystkie wartości.')) + '"><span class="trend-axis-top">' +
       _esc(this._trendValue({bytes: max})) + '</span><span class="trend-axis-bottom">0 GiB</span>' +
-      '<span class="trend-gap-label">' + this._copy('gaps') + '</span>' +
+      (missing ? '<span class="trend-gap-label">' + this._copy('gaps') + '</span>' : '') +
       '<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">' + series +
       '<line x1="0" y1="100" x2="100" y2="100" stroke="currentColor" vector-effect="non-scaling-stroke"/>' +
       r.rows.filter(row => row.capacityChanged).map(row => '<line x1="' + x(row) + '" y1="0" x2="' + x(row) +

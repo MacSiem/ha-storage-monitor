@@ -37,10 +37,11 @@ test('every shipped version marker and documented cache-bust URL matches the man
 // 5.4.6 (V8): the card bundle has a size limit; dead shared CSS was removed instead
 // of adding a build step. 5.4.7 raised it from 450 000 to 460 000 bytes, because the
 // texts for every state of the integration (EN and PL) used up the last reserve, and then
-// to 470 000 for the measured add-on sizes, after 6 000 bytes of unused code were removed.
-test('the card bundle is smaller than 470 000 bytes and both copies are identical', () => {
+// to 470 000 for the measured add-on sizes, after 6 000 bytes of unused code were removed,
+// and to 472 000 for the readable history chart.
+test('the card bundle is smaller than 472 000 bytes and both copies are identical', () => {
   const card = readFileSync(join(root, 'ha-storage-monitor.js'));
   const installed = readFileSync(join(root, 'custom_components/ha_storage_monitor/www/ha-storage-monitor.js'));
-  assert.ok(card.length < 470000, `card is ${card.length} bytes`);
+  assert.ok(card.length < 472000, `card is ${card.length} bytes`);
   assert.ok(card.equals(installed));
 });
