@@ -1,7 +1,7 @@
 # How the screenshots were made
 
 All images show the 5.4.7 card from this repository (`ha-storage-monitor.js`),
-rendered in Chrome by `marketing/harness.html` on 23 December 2026. The harness
+rendered in Chrome by `marketing/harness.html` on 24 December 2026. The harness
 stands in for Home Assistant: the disk, add-ons, backups and the measured
 history are example data, not a real household. The images show how the card
 looks; they are not test evidence.
