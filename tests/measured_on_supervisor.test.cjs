@@ -22,6 +22,9 @@ function source(id, label, now) {
 
 async function fixture({components = HAOS, config = {}, admin = true, labels = ['/config'], broken = false, language = 'en'} = {}) {
   const dom = new JSDOM('', {runScripts: 'dangerously', pretendToBeVisual: true, url: 'http://localhost/'});
+  let ahead = 0; // the card's clock, moved by the test
+  const date = dom.window.Date.now, clock = dom.window.performance.now.bind(dom.window.performance);
+  dom.window.Date.now = () => date() + ahead; dom.window.performance.now = () => clock() + ahead;
   dom.window.eval(readFileSync(join(__dirname, '../ha-storage-monitor.js'), 'utf8'));
   const now = Math.floor(Date.now() / 1000) - 1, calls = [];
   const hass = {language, locale: {language}, user: {id: 'u', is_admin: admin, is_active: true},
@@ -61,7 +64,7 @@ async function fixture({components = HAOS, config = {}, admin = true, labels = [
   card.hass = hass;
   const settle = async () => { for (let i = 0; i < 5; i++) await new Promise(resolve => setTimeout(resolve, 20)); };
   await settle();
-  return {card, calls, settle, text: () => card.shadowRoot.textContent,
+  return {card, calls, settle, advance: ms => { ahead += ms; }, text: () => card.shadowRoot.textContent,
     asked: type => calls.filter(msg => msg.type === type).length,
     tab: async name => { card.shadowRoot.querySelector(`.tab-button[data-tab="${name}"]`).click(); await settle(); },
     loadHistory: async () => { card.shadowRoot.querySelector('.trend-load').click(); await settle(); },
@@ -243,6 +246,35 @@ test('the window of a small card that reads the integration (Core) reads the his
     assert.doesNotMatch(full.shadowRoot.textContent, /Refresh the measured Storage Monitor history/);
   } finally { f.close(); }
 });
+
+// The window shares the small card's measurement. A hass update must neither
+// drop the loaded history nor read it again.
+for (const [name, components, config] of [['HA OS, data_source native', HAOS, {data_source: 'native'}],
+  ['HA OS, backend_source', HAOS, {backend_source: 'auto'}], ['Core without Supervisor', ['ha_storage_monitor'], {}], ['HA OS, automatic', HAOS, {}]]) {
+  test('window of a small card: one history read for each opening, the chart stays: ' + name, async () => {
+    const f = await fixture({components, config: {variant: 'button', default_tab: undefined, ...config}});
+    try {
+      for (let opening = 1; opening <= 2; opening++) {
+        f.card.shadowRoot.getElementById('storage-open-full').click(); await f.settle();
+        const view = f.card._fullView, full = view._card;
+        full.shadowRoot.querySelector('.tab-button[data-tab="trend"]').click(); await f.settle();
+        const charts = () => full.shadowRoot.querySelectorAll('svg').length, drawn = charts();
+        assert.ok(drawn, 'the chart is drawn');
+        for (let i = 0; i < 20; i++) { // 30 s of the card's clock
+          f.advance(1500);
+          f.card.hass = {...f.card._hass, states: {}};
+          assert.equal(charts(), drawn, 'the chart stays during update ' + i);
+          await new Promise(resolve => setTimeout(resolve, 5));
+        }
+        f.advance(30000); await f.settle(); // 30 s with no action
+        assert.equal(charts(), drawn);
+        assert.equal(f.asked('ha_storage_monitor/history'), opening);
+        assert.ok(f.asked('ha_storage_monitor/status') <= opening);
+        f.card._closeFullView(); await f.settle();
+      }
+    } finally { f.close(); }
+  });
+}
 
 test('a household member on HA OS asks for no measurement and reads no setup instruction', async () => {
   const f = await fixture({admin: false});
