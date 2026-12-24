@@ -331,7 +331,7 @@ function smonCardOnly(hass) {
 }
 const STORAGE_MONITOR_DONATE_HTML = '<div class="donate-section" data-source="own-card" style="margin:8px 0 0;padding:4px 0;background:none;border:0;box-shadow:none;min-height:0;display:flex;gap:8px;align-items:center;flex-wrap:wrap;flex-direction:row;justify-content:flex-start;text-align:left"><a href="https://buymeacoffee.com/macsiem" target="_blank" rel="noopener noreferrer" style="font-size:11px;color:var(--secondary-text-color,#64748b);font-weight:400;text-decoration:underline">Optional support for HA Tools</a><button type="button" class="support-dismiss" aria-label="Dismiss support link" style="margin-left:auto;padding:2px 6px;min-height:0;line-height:1;border:0;background:none;color:var(--secondary-text-color,#64748b);cursor:pointer">×</button></div>';
 
-// Pinned Energy bdc90f34d868e314fd7fb86480e0ca207afe1cdd; canonical sources in shared/.
+// Energy bdc90f34d868 plus a formatter cache; canonical sources in shared/.
 // Runtime copies stay in this product closure; there is no shared Core dependency.
 // BEGIN shared/ha-tools-format.js
 // Localized presentation; raw values remain available to callers for details/export.

@@ -185,6 +185,9 @@ const CHART_547=[
 .storage-history .trend-mark:focus-visible { outline:2px solid var(--primary-color,#4263b3); outline-offset:-10px; }`],
  ['.trend-step-total {stroke:var(--primary-text-color,var(--_hat-text));stroke-width:2;stroke-dasharray:5 3;}',
   '.trend-step-total {stroke:var(--secondary-text-color,var(--_hat-text-2));stroke-width:1;}'],
+ // Declarations that the later, more specific `:host .trend-data button` already overrode.
+ ['.trend-data button { width:100%; display:grid; grid-template-columns:1fr 1fr; gap:8px; text-align:start;',
+  '.trend-data button { width:100%; text-align:start;'],
 ];
 let OLD=null;try{OLD=execFileSync('git',['show','229ebcc:ha-storage-monitor.js'],{cwd:ROOT,encoding:'utf8',stdio:['ignore','pipe','ignore']});}catch(_){}
 test('YAML without variant renders the 5.3 full card byte for byte',{skip:OLD?false:'5.3.0 source not in this checkout'},async()=>{
